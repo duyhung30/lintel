@@ -38,8 +38,10 @@ pub struct Surf {
     pub last_slot_ptr: usize,
     pub zones: Zones,
     pub mod_rects: Vec<Rect>,
+    pub damaged_rects: Vec<Rect>,
     pub dirty: bool,
     pub full_redraw: bool,
+    pub dirty_mask: u16,
     pub configured: bool,
     pub frame_pending: bool,
 }
@@ -80,8 +82,10 @@ impl Surf {
             last_slot_ptr: 0,
             zones: Zones::new(),
             mod_rects: Vec::new(),
+            damaged_rects: Vec::new(),
             dirty: false,
             full_redraw: true,
+            dirty_mask: 0xFFFF,
             configured: false,
             frame_pending: false,
         };
@@ -133,8 +137,10 @@ impl Surf {
             last_slot_ptr: 0,
             zones: Zones::new(),
             mod_rects: Vec::new(),
+            damaged_rects: Vec::new(),
             dirty: false,
             full_redraw: true,
+            dirty_mask: 0xFFFF,
             configured: false,
             frame_pending: false,
         })
@@ -182,8 +188,10 @@ impl Surf {
             last_slot_ptr: 0,
             zones: Zones::new(),
             mod_rects: Vec::new(),
+            damaged_rects: Vec::new(),
             dirty: false,
             full_redraw: true,
+            dirty_mask: 0xFFFF,
             configured: false,
             frame_pending: false,
         }

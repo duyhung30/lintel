@@ -39,6 +39,7 @@ use crate::{
     },
     font::Fonts,
     input::InputState,
+    layout::{DIRTY_ALL, DIRTY_CLOCK, DIRTY_CPU, DIRTY_TITLE, DIRTY_VOL, DIRTY_WS},
     msg::{Clock, Cpu, OsdState, PopupState, Rect, State, WorkerMsg},
     osd::{OSD_H, OSD_W},
     popup, render,
@@ -80,6 +81,14 @@ impl App {
         for surf in self.bars.values_mut() {
             surf.dirty = true;
             surf.full_redraw = true;
+            surf.dirty_mask = DIRTY_ALL;
+        }
+    }
+
+    pub fn mark_module_dirty(&mut self, bit: u16) {
+        for surf in self.bars.values_mut() {
+            surf.dirty = true;
+            surf.dirty_mask |= bit;
         }
     }
 
@@ -90,7 +99,7 @@ impl App {
                 if !was_known || vol != self.st.vol {
                     self.st.vol = vol;
                     self.st.vol_known = true;
-                    self.mark_all_dirty();
+                    self.mark_module_dirty(DIRTY_VOL);
                     if self.st.popup.as_ref().is_some_and(|p| p.kind == "sound") {
                         self.refresh_sound_popup();
                     } else if was_known {
@@ -331,7 +340,7 @@ impl App {
             };
             if changed {
                 app.st.clock = now;
-                app.mark_all_dirty();
+                app.mark_module_dirty(DIRTY_CLOCK);
             }
             TimeoutAction::ToDuration(Clock::duration_until_next_tick(app.st.set.show_seconds))
         }) {
@@ -356,7 +365,7 @@ impl App {
                         let next = reader.read();
                         if next != app.st.cpu {
                             app.st.cpu = next;
-                            app.mark_all_dirty();
+                            app.mark_module_dirty(DIRTY_CPU);
                         }
                     }
                     TimeoutAction::ToDuration(Duration::from_secs(2))
@@ -466,10 +475,17 @@ impl App {
             return;
         };
         let (ws, titles) = backend.snapshot();
-        if ws != self.st.ws || titles != self.st.titles {
+        let mut mask = 0u16;
+        if ws != self.st.ws {
             self.st.ws = ws;
+            mask |= DIRTY_WS;
+        }
+        if titles != self.st.titles {
             self.st.titles = titles;
-            self.mark_all_dirty();
+            mask |= DIRTY_TITLE;
+        }
+        if mask != 0 {
+            self.mark_module_dirty(mask);
         }
     }
 

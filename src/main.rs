@@ -11,6 +11,7 @@ mod msg;
 mod osd;
 mod popup;
 mod render;
+mod shot;
 mod surface;
 mod zones;
 
@@ -44,10 +45,27 @@ use crate::{
     },
     font::Fonts,
     input::InputState,
+    layout::DIRTY_BAT,
     msg::{Clock, State, Vol, WorkerMsg},
 };
 
 fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    match shot::parse_shot_args(&args) {
+        Ok(Some(shot_args)) => {
+            if let Err(err) = shot::render_shot(&shot_args) {
+                eprintln!("lintel --shot: {err}");
+                process::exit(1);
+            }
+            return;
+        }
+        Ok(None) => {}
+        Err(err) => {
+            eprintln!("lintel: {err}");
+            process::exit(2);
+        }
+    }
+
     if let Err(err) = run() {
         eprintln!("lintel: {err}");
         process::exit(1);
@@ -149,7 +167,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 let next = reader.read();
                 if next != app.st.bat {
                     app.st.bat = next;
-                    app.mark_all_dirty();
+                    app.mark_module_dirty(DIRTY_BAT);
                 }
             }
             TimeoutAction::ToDuration(Duration::from_secs(30))

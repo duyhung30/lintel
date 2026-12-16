@@ -61,7 +61,8 @@ pub fn draw_surf(
     };
 
     let slot_ptr = raw_bytes.as_ptr() as usize;
-    if slot_ptr != surf.last_slot_ptr {
+    let slot_switched = slot_ptr != surf.last_slot_ptr;
+    if slot_switched {
         surf.full_redraw = true;
         surf.last_slot_ptr = slot_ptr;
     }
@@ -71,25 +72,53 @@ pub fn draw_surf(
         return;
     };
 
+    let mut partial_ok = false;
     match surf.kind {
         SKind::Bar => {
-            if st.set.bar_float && !opaque {
-                cv.fill(0x0000_0000);
-                cv.rounded_rect(0, 0, surf.w, surf.h, 8, st.set.theme.bg);
-            } else {
-                cv.fill(st.set.theme.bg);
+            if !surf.full_redraw
+                && !slot_switched
+                && !st.set.bar_float
+                && surf.dirty_mask != 0
+                && !surf.mod_rects.is_empty()
+            {
+                partial_ok = layout::try_partial_redraw(
+                    &mut cv,
+                    fonts,
+                    &mut surf.zones,
+                    &surf.mod_rects,
+                    &mut surf.damaged_rects,
+                    st,
+                    &surf.out_name,
+                    surf.w,
+                    surf.h,
+                    st.set.bar_pos.is_vertical(),
+                    surf.dirty_mask,
+                );
+                if partial_ok && surf.damaged_rects.is_empty() {
+                    surf.dirty = false;
+                    surf.dirty_mask = 0;
+                    return;
+                }
             }
-            layout::draw_bar(
-                &mut cv,
-                fonts,
-                &mut surf.zones,
-                &mut surf.mod_rects,
-                st,
-                &surf.out_name,
-                surf.w,
-                surf.h,
-                st.set.bar_pos.is_vertical(),
-            );
+            if !partial_ok {
+                if st.set.bar_float && !opaque {
+                    cv.fill(0x0000_0000);
+                    cv.rounded_rect(0, 0, surf.w, surf.h, 8, st.set.theme.bg);
+                } else {
+                    cv.fill(st.set.theme.bg);
+                }
+                layout::draw_bar(
+                    &mut cv,
+                    fonts,
+                    &mut surf.zones,
+                    &mut surf.mod_rects,
+                    st,
+                    &surf.out_name,
+                    surf.w,
+                    surf.h,
+                    st.set.bar_pos.is_vertical(),
+                );
+            }
         }
         SKind::Popup => {
             popup::draw_popup(&mut cv, fonts, &mut surf.zones, st, surf.w, surf.h);
@@ -107,11 +136,25 @@ pub fn draw_surf(
         eprintln!("lintel: buffer attach failed: {err}");
         return;
     }
-    wl_surf.damage_buffer(0, 0, pw, ph);
+
+    if partial_ok {
+        for r in &surf.damaged_rects {
+            wl_surf.damage_buffer(
+                r.x.saturating_mul(scale),
+                r.y.saturating_mul(scale),
+                r.w.saturating_mul(scale),
+                r.h.saturating_mul(scale),
+            );
+        }
+    } else {
+        wl_surf.damage_buffer(0, 0, pw, ph);
+    }
+
     wl_surf.frame(qh, wl_surf.clone());
     wl_surf.commit();
     surf.frame_pending = true;
 
     surf.dirty = false;
     surf.full_redraw = false;
+    surf.dirty_mask = 0;
 }

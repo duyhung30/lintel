@@ -9,6 +9,29 @@ use crate::{
 pub const PAD_MAIN: i32 = 12;
 pub const GAP_MOD: i32 = 8;
 
+pub const DIRTY_CLOCK: u16 = 1 << 0;
+pub const DIRTY_BAT: u16 = 1 << 1;
+pub const DIRTY_CPU: u16 = 1 << 2;
+pub const DIRTY_VOL: u16 = 1 << 3;
+pub const DIRTY_WS: u16 = 1 << 4;
+pub const DIRTY_TITLE: u16 = 1 << 5;
+#[allow(dead_code)]
+pub const DIRTY_TRAY: u16 = 1 << 6;
+pub const DIRTY_ALL: u16 = 0xFFFF;
+
+pub fn module_dirty_bit(id: &str) -> u16 {
+    match id {
+        "clock" => DIRTY_CLOCK,
+        "bat" => DIRTY_BAT,
+        "cpu" => DIRTY_CPU,
+        "vol" => DIRTY_VOL,
+        "ws" => DIRTY_WS,
+        "title" => DIRTY_TITLE,
+        "tray" => DIRTY_TRAY,
+        _ => 0,
+    }
+}
+
 fn measure_group(
     ids: &[String],
     st: &State,
@@ -110,6 +133,82 @@ pub fn draw_bar(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+pub fn try_partial_redraw(
+    cv: &mut Canvas<'_>,
+    fonts: &mut Fonts,
+    zones: &mut Zones,
+    prev_rects: &[Rect],
+    damaged_out: &mut Vec<Rect>,
+    st: &State,
+    out_name: &str,
+    w: i32,
+    h: i32,
+    vertical: bool,
+    dirty_mask: u16,
+) -> bool {
+    damaged_out.clear();
+    let scale = cv.scale;
+    let start_w = measure_group(&st.set.bar_left, st, out_name, fonts, scale, vertical);
+    let center_w = measure_group(&st.set.bar_center, st, out_name, fonts, scale, vertical);
+    let end_w = measure_group(&st.set.bar_right, st, out_name, fonts, scale, vertical);
+
+    let main_len = if vertical { h } else { w };
+    let offsets = compute_group_offsets(main_len, start_w, center_w, end_w);
+    let groups = [
+        (&st.set.bar_left, offsets.start),
+        (&st.set.bar_center, offsets.center),
+        (&st.set.bar_right, offsets.end),
+    ];
+
+    // Pass 1: verify layout invariance (every active module Rect must match prev_rects).
+    let mut slot = 0usize;
+    for (ids, mut pos) in groups {
+        for id in ids {
+            let size = modules::measure_module(id, st, out_name, fonts, scale, vertical);
+            if size <= 0 {
+                continue;
+            }
+            let r = if vertical {
+                Rect { x: 0, y: pos, w, h: size }
+            } else {
+                Rect { x: pos, y: 0, w: size, h }
+            };
+            if prev_rects.get(slot) != Some(&r) {
+                return false;
+            }
+            pos += size + GAP_MOD;
+            slot += 1;
+        }
+    }
+    if slot != prev_rects.len() {
+        return false;
+    }
+
+    // Pass 2: repaint only dirty module slots in-place.
+    let mut slot = 0usize;
+    for (ids, mut pos) in groups {
+        for id in ids {
+            let size = modules::measure_module(id, st, out_name, fonts, scale, vertical);
+            if size <= 0 {
+                continue;
+            }
+            let r = prev_rects[slot];
+            if (dirty_mask & module_dirty_bit(id)) != 0 {
+                cv.clear_rect(r.x, r.y, r.w, r.h, st.set.theme.bg);
+                zones.begin_slot(slot);
+                let mut ui = Ui { cv, fonts, zones, slot, scale };
+                modules::draw_module(id, &mut ui, st, out_name, r, vertical);
+                damaged_out.push(r);
+            }
+            pos += size + GAP_MOD;
+            let _ = pos;
+            slot += 1;
+        }
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
@@ -180,5 +279,79 @@ mod tests {
         assert_eq!(rects[0].y, PAD_MAIN);
         assert!(rects[1].y > rects[0].y + rects[0].h);
         assert!(rects[2].y > rects[1].y + rects[1].h);
+    }
+
+    #[test]
+    fn partial_redraw_repaints_only_dirty_slot_and_detects_reflow() {
+        let mut fonts = Fonts::load(TEST_FONT, &[]);
+        let set = Settings {
+            bar_left: vec!["cpu".to_string()],
+            bar_center: vec!["clock".to_string()],
+            bar_right: vec!["bat".to_string()],
+            ..Settings::default()
+        };
+        let mut st = State {
+            set,
+            clock: Clock { year: 2026, month: 12, day: 16, weekday: 3, h: 12, m: 34, s: 0 },
+            bat: Some(Bat { pct: 80, charging: false }),
+            cpu: Some(Cpu { pct: 12 }),
+            vol: Vol::default(),
+            vol_known: false,
+            ws: Vec::new(),
+            titles: HashMap::new(),
+            popup: None,
+            osd: None,
+        };
+
+        let mut buf = vec![0u8; 800 * 32 * 4];
+        let mut zones = Zones::new();
+        let mut rects = Vec::new();
+        let mut damaged = Vec::new();
+        {
+            let mut cv = Canvas::new(&mut buf, 800, 32, 1, true).unwrap();
+            cv.fill(st.set.theme.bg);
+            draw_bar(&mut cv, &mut fonts, &mut zones, &mut rects, &st, "DP-1", 800, 32, false);
+        }
+
+        // Paint a sentinel pixel outside clock rect to verify partial redraw doesn't touch it
+        {
+            let mut cv = Canvas::new(&mut buf, 800, 32, 1, true).unwrap();
+            cv.rect(200, 10, 4, 4, 0xFFFF_00FF);
+            st.clock.m = 35;
+            let ok = try_partial_redraw(
+                &mut cv,
+                &mut fonts,
+                &mut zones,
+                &rects,
+                &mut damaged,
+                &st,
+                "DP-1",
+                800,
+                32,
+                false,
+                DIRTY_CLOCK,
+            );
+            assert!(ok);
+            assert_eq!(damaged, vec![rects[1]]);
+            assert_eq!(cv.pixel_at_phys(200, 10), [0xFF, 0x00, 0xFF, 0xFF]);
+        }
+
+        // Changing cpu width (12% -> 100%) triggers reflow -> partial returns false
+        st.cpu = Some(Cpu { pct: 100 });
+        let mut cv = Canvas::new(&mut buf, 800, 32, 1, true).unwrap();
+        let ok = try_partial_redraw(
+            &mut cv,
+            &mut fonts,
+            &mut zones,
+            &rects,
+            &mut damaged,
+            &st,
+            "DP-1",
+            800,
+            32,
+            false,
+            DIRTY_CPU,
+        );
+        assert!(!ok);
     }
 }
