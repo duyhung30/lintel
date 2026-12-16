@@ -15,7 +15,7 @@ const V_GAP: i32 = 2;
 
 fn format_vol(vol: &Vol) -> StackStr<8> {
     let mut s = StackStr::<8>::new();
-    let _ = write!(s, "{}", vol.value);
+    let _ = write!(s, "{}%", vol.value);
     s
 }
 

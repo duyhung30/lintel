@@ -8,6 +8,10 @@ use crate::{
 
 pub struct TempMod;
 
+const BAR_W: i32 = 4;
+const BAR_H: i32 = 11;
+const BAR_GAP: i32 = 5;
+
 fn format_temp(c: u8) -> StackStr<8> {
     let mut s = StackStr::<8>::new();
     let _ = write!(s, "{c}°");
@@ -26,7 +30,7 @@ impl Module for TempMod {
             return line_h;
         }
         let s = format_temp(temp.celsius);
-        f.measure_text(s.as_str(), st.set.font_px, scale, st.set.pixel_font)
+        BAR_W + BAR_GAP + f.measure_text(s.as_str(), st.set.font_px, scale, st.set.pixel_font)
     }
 
     fn draw(ui: &mut Ui<'_, '_>, st: &State, _out_name: &str, r: Rect, vertical: bool) {
@@ -50,7 +54,18 @@ impl Module for TempMod {
             let tw = ui.fonts.measure_text(s.as_str(), st.set.font_px, ui.scale, st.set.pixel_font);
             r.x + (r.w - tw) / 2
         } else {
-            r.x
+            let bar_y = r.y + (r.h - BAR_H) / 2;
+            ui.cv.rect(r.x, bar_y, BAR_W, BAR_H, 0xFF3A_3A3A);
+            let fill_h = ((i32::from(temp.celsius.min(100)) * BAR_H) / 100).clamp(2, BAR_H);
+            let fill_col = if temp.celsius >= 90 {
+                t.err
+            } else if temp.celsius >= 75 {
+                t.warn
+            } else {
+                t.accent
+            };
+            ui.cv.rect(r.x, bar_y + BAR_H - fill_h, BAR_W, fill_h, fill_col);
+            r.x + BAR_W + BAR_GAP
         };
         let baseline_y = r.y + (r.h - line_h) / 2 + ascent;
         ui.fonts.draw_text(
