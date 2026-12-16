@@ -6,7 +6,7 @@
   "opaque": true,
   "show_seconds": false,
   "pixel_font": true,
-  "font": "Tiny5",
+  "font": "PixelCode",
   "font_px": 14,
   "osd_timeout_ms": 1500,
   "launcher_cmd": ["anyrun"],
