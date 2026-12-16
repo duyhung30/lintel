@@ -1,6 +1,7 @@
 pub mod hyprland;
 pub mod niri;
 pub mod sysfs;
+pub mod vol;
 
 use std::{collections::HashMap, env, os::unix::net::UnixStream, path::PathBuf};
 

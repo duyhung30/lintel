@@ -2,6 +2,7 @@ pub mod bat;
 pub mod clock;
 pub mod cpu;
 pub mod title;
+pub mod vol;
 pub mod ws;
 
 use std::{
@@ -74,7 +75,8 @@ pub fn measure_module(
         cpu::CpuMod::ID => cpu::CpuMod::measure(st, out_name, f, scale, vertical),
         ws::WsMod::ID => ws::WsMod::measure(st, out_name, f, scale, vertical),
         title::TitleMod::ID => title::TitleMod::measure(st, out_name, f, scale, vertical),
-        "vol" | "tray" => 0,
+        vol::VolMod::ID => vol::VolMod::measure(st, out_name, f, scale, vertical),
+        "tray" => 0,
         other => {
             log_unknown_once(other);
             0
@@ -96,7 +98,8 @@ pub fn draw_module(
         cpu::CpuMod::ID => cpu::CpuMod::draw(ui, st, out_name, r, vertical),
         ws::WsMod::ID => ws::WsMod::draw(ui, st, out_name, r, vertical),
         title::TitleMod::ID => title::TitleMod::draw(ui, st, out_name, r, vertical),
-        "vol" | "tray" => {}
+        vol::VolMod::ID => vol::VolMod::draw(ui, st, out_name, r, vertical),
+        "tray" => {}
         other => {
             log_unknown_once(other);
         }

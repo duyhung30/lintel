@@ -91,7 +91,10 @@ mod tests {
     use std::collections::HashMap;
 
     use super::*;
-    use crate::{config::Settings, msg::Clock};
+    use crate::{
+        config::Settings,
+        msg::{Clock, Vol},
+    };
 
     const TEST_FONT: &str = "/usr/share/fonts/TTF/DejaVuSansMono.ttf";
 
@@ -108,6 +111,8 @@ mod tests {
             clock: Clock::default(),
             bat: None,
             cpu: None,
+            vol: Vol::default(),
+            vol_known: false,
             ws: Vec::new(),
             titles,
         };

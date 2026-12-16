@@ -87,6 +87,37 @@ pub struct Cpu {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AudioSink {
+    pub name: String,
+    pub desc: String,
+    pub is_default: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Vol {
+    pub value: u8,
+    pub muted: bool,
+    pub sink: String,
+    pub sinks: Vec<AudioSink>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WorkerMsg {
+    Vol(Vol),
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VolCmd {
+    Up,
+    Down,
+    MuteToggle,
+    SetPct(u8),
+    SelectSink(String),
+    Shutdown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Workspace {
     pub id: i64,
     pub idx: u32,
@@ -120,6 +151,8 @@ pub struct State {
     pub clock: Clock,
     pub bat: Option<Bat>,
     pub cpu: Option<Cpu>,
+    pub vol: Vol,
+    pub vol_known: bool,
     pub ws: Vec<Workspace>,
     pub titles: HashMap<String, String>,
 }

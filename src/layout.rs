@@ -117,7 +117,7 @@ mod tests {
     use super::*;
     use crate::{
         config::Settings,
-        msg::{Bat, Clock, Cpu},
+        msg::{Bat, Clock, Cpu, Vol},
     };
 
     const TEST_FONT: &str = "/usr/share/fonts/TTF/DejaVuSansMono.ttf";
@@ -150,6 +150,8 @@ mod tests {
             clock: Clock { year: 2026, month: 12, day: 16, weekday: 3, h: 22, m: 50, s: 10 },
             bat: Some(Bat { pct: 88, charging: false }),
             cpu: Some(Cpu { pct: 23 }),
+            vol: Vol::default(),
+            vol_known: false,
             ws: Vec::new(),
             titles: HashMap::new(),
         };

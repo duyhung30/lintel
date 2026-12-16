@@ -4,6 +4,7 @@ mod config;
 mod data;
 mod font;
 mod icons;
+mod input;
 mod layout;
 mod modules;
 mod msg;
@@ -14,6 +15,7 @@ mod zones;
 use std::{collections::HashMap, process, time::Duration};
 
 use calloop::{
+    channel::{self, Event as ChannelEvent},
     generic::Generic,
     signals::{Signal, Signals},
     timer::{TimeoutAction, Timer},
@@ -21,7 +23,7 @@ use calloop::{
 };
 use calloop_wayland_source::WaylandSource;
 use smithay_client_toolkit::{
-    compositor::CompositorState, output::OutputState, registry::RegistryState,
+    compositor::CompositorState, output::OutputState, registry::RegistryState, seat::SeatState,
     shell::wlr_layer::LayerShell, shm::Shm,
 };
 use wayland_client::{globals::registry_queue_init, Connection};
@@ -31,10 +33,12 @@ use crate::{
     config::{InotifyWatch, Settings},
     data::{
         sysfs::{BatReader, CpuReader},
+        vol::start_volume_worker,
         CompositorKind,
     },
     font::Fonts,
-    msg::{Clock, State},
+    input::InputState,
+    msg::{Clock, State, Vol, WorkerMsg},
 };
 
 fn main() {
@@ -51,8 +55,16 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let bat_reader = BatReader::open();
     let bat = bat_reader.as_ref().and_then(BatReader::read);
     let cpu_reader = if set.has_module("cpu") { CpuReader::open() } else { None };
-    let st =
-        State { set, clock: Clock::now(), bat, cpu: None, ws: Vec::new(), titles: HashMap::new() };
+    let st = State {
+        set,
+        clock: Clock::now(),
+        bat,
+        cpu: None,
+        vol: Vol::default(),
+        vol_known: false,
+        ws: Vec::new(),
+        titles: HashMap::new(),
+    };
     let compositor_kind = CompositorKind::detect();
 
     let conn = Connection::connect_to_env()?;
@@ -64,9 +76,20 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let layer_shell = LayerShell::bind(&globals, &qh)?;
     let registry_state = RegistryState::new(&globals);
     let output_state = OutputState::new(&globals, &qh);
+    let seat_state = SeatState::new(&globals, &qh);
 
     let mut event_loop: EventLoop<App> = EventLoop::try_new()?;
     let loop_handle = event_loop.handle();
+
+    // Block SIGTERM/SIGINT on the main thread BEFORE spawning any worker threads
+    // so worker threads inherit the blocked signal mask and signalfd handles shutdown.
+    let signals = Signals::new(&[Signal::SIGTERM, Signal::SIGINT])?;
+    loop_handle.insert_source(signals, |_, _, app| {
+        app.exit = true;
+    })?;
+
+    let (worker_tx, worker_rx) = channel::channel::<WorkerMsg>();
+    let vol_ctrl = start_volume_worker(worker_tx);
 
     let mut app = App {
         conn: conn.clone(),
@@ -75,13 +98,16 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         registry_state,
         compositor_state,
         output_state,
+        seat_state,
         shm,
         layer_shell,
         st,
         fonts,
+        input: InputState::new(),
         bars: HashMap::new(),
         bat_reader,
         cpu_reader,
+        vol_ctrl,
         clock_token: None,
         cpu_token: None,
         compositor_kind,
@@ -91,9 +117,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         exit: false,
     };
 
-    let signals = Signals::new(&[Signal::SIGTERM, Signal::SIGINT])?;
-    loop_handle.insert_source(signals, |_, _, app| {
-        app.exit = true;
+    loop_handle.insert_source(worker_rx, |evt, _, app| {
+        if let ChannelEvent::Msg(msg) = evt {
+            app.handle_worker_msg(msg);
+        }
     })?;
 
     WaylandSource::new(conn.clone(), event_queue).insert(loop_handle.clone())?;

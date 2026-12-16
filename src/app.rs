@@ -7,10 +7,12 @@ use calloop::{
 };
 use smithay_client_toolkit::{
     compositor::{CompositorHandler, CompositorState},
-    delegate_compositor, delegate_layer, delegate_output, delegate_registry, delegate_shm,
+    delegate_compositor, delegate_layer, delegate_output, delegate_pointer, delegate_registry,
+    delegate_seat, delegate_shm,
     output::{OutputHandler, OutputState},
     registry::{ProvidesRegistryState, RegistryState},
     registry_handlers,
+    seat::SeatState,
     shell::{
         wlr_layer::{LayerShell, LayerShellHandler, LayerSurface, LayerSurfaceConfigure},
         WaylandSurface,
@@ -27,10 +29,12 @@ use crate::{
     config::Settings,
     data::{
         sysfs::{BatReader, CpuReader},
+        vol::VolController,
         CompositorBackend, CompositorKind, ReadOutcome,
     },
     font::Fonts,
-    msg::{Clock, Cpu, State},
+    input::InputState,
+    msg::{Clock, Cpu, State, WorkerMsg},
     render,
     surface::Surf,
 };
@@ -42,13 +46,16 @@ pub struct App {
     pub registry_state: RegistryState,
     pub compositor_state: CompositorState,
     pub output_state: OutputState,
+    pub seat_state: SeatState,
     pub shm: Shm,
     pub layer_shell: LayerShell,
     pub st: State,
     pub fonts: Fonts,
+    pub input: InputState,
     pub bars: HashMap<ObjectId, Surf>,
     pub bat_reader: Option<BatReader>,
     pub cpu_reader: Option<CpuReader>,
+    pub vol_ctrl: VolController,
     pub clock_token: Option<RegistrationToken>,
     pub cpu_token: Option<RegistrationToken>,
     pub compositor_kind: Option<CompositorKind>,
@@ -63,6 +70,18 @@ impl App {
         for surf in self.bars.values_mut() {
             surf.dirty = true;
             surf.full_redraw = true;
+        }
+    }
+
+    pub fn handle_worker_msg(&mut self, msg: WorkerMsg) {
+        match msg {
+            WorkerMsg::Vol(vol) => {
+                if !self.st.vol_known || vol != self.st.vol {
+                    self.st.vol = vol;
+                    self.st.vol_known = true;
+                    self.mark_all_dirty();
+                }
+            }
         }
     }
 
@@ -438,11 +457,13 @@ impl ProvidesRegistryState for App {
         &mut self.registry_state
     }
 
-    registry_handlers![OutputState];
+    registry_handlers![OutputState, SeatState];
 }
 
 delegate_compositor!(App);
 delegate_output!(App);
+delegate_seat!(App);
+delegate_pointer!(App);
 delegate_shm!(App);
 delegate_layer!(App);
 delegate_registry!(App);
