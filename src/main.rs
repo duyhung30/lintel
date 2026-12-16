@@ -29,7 +29,10 @@ use wayland_client::{globals::registry_queue_init, Connection};
 use crate::{
     app::App,
     config::{InotifyWatch, Settings},
-    data::sysfs::{BatReader, CpuReader},
+    data::{
+        sysfs::{BatReader, CpuReader},
+        CompositorKind,
+    },
     font::Fonts,
     msg::{Clock, State},
 };
@@ -48,7 +51,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let bat_reader = BatReader::open();
     let bat = bat_reader.as_ref().and_then(BatReader::read);
     let cpu_reader = if set.has_module("cpu") { CpuReader::open() } else { None };
-    let st = State { set, clock: Clock::now(), bat, cpu: None };
+    let st =
+        State { set, clock: Clock::now(), bat, cpu: None, ws: Vec::new(), titles: HashMap::new() };
+    let compositor_kind = CompositorKind::detect();
 
     let conn = Connection::connect_to_env()?;
     let (globals, event_queue) = registry_queue_init::<App>(&conn)?;
@@ -79,6 +84,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         cpu_reader,
         clock_token: None,
         cpu_token: None,
+        compositor_kind,
+        compositor_backend: None,
+        compositor_token: None,
+        reconnect_backoff_secs: 1,
         exit: false,
     };
 
@@ -91,6 +100,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     app.install_clock_timer();
     app.sync_cpu_timer();
+    app.connect_compositor();
 
     if app.bat_reader.is_some() {
         let bat_timer = Timer::from_duration(Duration::from_secs(30));

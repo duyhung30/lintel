@@ -112,6 +112,8 @@ pub fn draw_bar(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+
     use super::*;
     use crate::{
         config::Settings,
@@ -148,6 +150,8 @@ mod tests {
             clock: Clock { year: 2026, month: 12, day: 16, weekday: 3, h: 22, m: 50, s: 10 },
             bat: Some(Bat { pct: 88, charging: false }),
             cpu: Some(Cpu { pct: 23 }),
+            ws: Vec::new(),
+            titles: HashMap::new(),
         };
 
         // Horizontal 1280x32

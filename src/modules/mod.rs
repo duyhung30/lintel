@@ -1,6 +1,8 @@
 pub mod bat;
 pub mod clock;
 pub mod cpu;
+pub mod title;
+pub mod ws;
 
 use std::{
     collections::HashSet,
@@ -70,7 +72,9 @@ pub fn measure_module(
         clock::ClockMod::ID => clock::ClockMod::measure(st, out_name, f, scale, vertical),
         bat::BatMod::ID => bat::BatMod::measure(st, out_name, f, scale, vertical),
         cpu::CpuMod::ID => cpu::CpuMod::measure(st, out_name, f, scale, vertical),
-        "ws" | "title" | "vol" | "tray" => 0,
+        ws::WsMod::ID => ws::WsMod::measure(st, out_name, f, scale, vertical),
+        title::TitleMod::ID => title::TitleMod::measure(st, out_name, f, scale, vertical),
+        "vol" | "tray" => 0,
         other => {
             log_unknown_once(other);
             0
@@ -90,7 +94,9 @@ pub fn draw_module(
         clock::ClockMod::ID => clock::ClockMod::draw(ui, st, out_name, r, vertical),
         bat::BatMod::ID => bat::BatMod::draw(ui, st, out_name, r, vertical),
         cpu::CpuMod::ID => cpu::CpuMod::draw(ui, st, out_name, r, vertical),
-        "ws" | "title" | "vol" | "tray" => {}
+        ws::WsMod::ID => ws::WsMod::draw(ui, st, out_name, r, vertical),
+        title::TitleMod::ID => title::TitleMod::draw(ui, st, out_name, r, vertical),
+        "vol" | "tray" => {}
         other => {
             log_unknown_once(other);
         }

@@ -1,8 +1,9 @@
 use std::{collections::HashMap, time::Duration};
 
 use calloop::{
+    generic::Generic,
     timer::{TimeoutAction, Timer},
-    LoopHandle, RegistrationToken,
+    Interest, LoopHandle, Mode, PostAction, RegistrationToken,
 };
 use smithay_client_toolkit::{
     compositor::{CompositorHandler, CompositorState},
@@ -24,7 +25,10 @@ use wayland_client::{
 
 use crate::{
     config::Settings,
-    data::sysfs::{BatReader, CpuReader},
+    data::{
+        sysfs::{BatReader, CpuReader},
+        CompositorBackend, CompositorKind, ReadOutcome,
+    },
     font::Fonts,
     msg::{Clock, Cpu, State},
     render,
@@ -47,6 +51,10 @@ pub struct App {
     pub cpu_reader: Option<CpuReader>,
     pub clock_token: Option<RegistrationToken>,
     pub cpu_token: Option<RegistrationToken>,
+    pub compositor_kind: Option<CompositorKind>,
+    pub compositor_backend: Option<CompositorBackend>,
+    pub compositor_token: Option<RegistrationToken>,
+    pub reconnect_backoff_secs: u64,
     pub exit: bool,
 }
 
@@ -165,6 +173,82 @@ impl App {
             self.sync_cpu_timer();
         }
         self.mark_all_dirty();
+    }
+
+    pub fn connect_compositor(&mut self) {
+        if let Some(tok) = self.compositor_token.take() {
+            self.loop_handle.remove(tok);
+        }
+        let Some(kind) = self.compositor_kind.as_ref() else {
+            return;
+        };
+
+        match CompositorBackend::connect(kind) {
+            Ok((stream, backend)) => {
+                self.reconnect_backoff_secs = 1;
+                self.compositor_backend = Some(backend);
+                self.apply_compositor_snapshot();
+
+                let source = Generic::new(stream, Interest::READ, Mode::Level);
+                match self.loop_handle.insert_source(source, |_, stream, app| {
+                    let outcome = if let Some(backend) = app.compositor_backend.as_mut() {
+                        // SAFETY: `stream` is only borrowed for non-blocking `read()`, never dropped.
+                        backend.read_available(unsafe { stream.get_mut() })
+                    } else {
+                        return Ok(PostAction::Remove);
+                    };
+
+                    match outcome {
+                        ReadOutcome::Updated => {
+                            app.apply_compositor_snapshot();
+                            Ok(PostAction::Continue)
+                        }
+                        ReadOutcome::NoChange => Ok(PostAction::Continue),
+                        ReadOutcome::Disconnected => {
+                            eprintln!("lintel: compositor IPC disconnected, scheduling reconnect");
+                            app.compositor_backend = None;
+                            app.compositor_token = None;
+                            app.schedule_compositor_reconnect();
+                            Ok(PostAction::Remove)
+                        }
+                    }
+                }) {
+                    Ok(tok) => self.compositor_token = Some(tok),
+                    Err(err) => {
+                        eprintln!("lintel: failed to register compositor socket: {err}");
+                        self.compositor_backend = None;
+                    }
+                }
+            }
+            Err(err) => {
+                eprintln!("lintel: failed to connect compositor IPC ({err}), retrying");
+                self.schedule_compositor_reconnect();
+            }
+        }
+    }
+
+    fn apply_compositor_snapshot(&mut self) {
+        let Some(backend) = self.compositor_backend.as_ref() else {
+            return;
+        };
+        let (ws, titles) = backend.snapshot();
+        if ws != self.st.ws || titles != self.st.titles {
+            self.st.ws = ws;
+            self.st.titles = titles;
+            self.mark_all_dirty();
+        }
+    }
+
+    fn schedule_compositor_reconnect(&mut self) {
+        let delay = self.reconnect_backoff_secs.clamp(1, 5);
+        self.reconnect_backoff_secs = (delay.saturating_mul(2)).min(5);
+        let timer = Timer::from_duration(Duration::from_secs(delay));
+        if let Err(err) = self.loop_handle.insert_source(timer, |_, _, app| {
+            app.connect_compositor();
+            TimeoutAction::Drop
+        }) {
+            eprintln!("lintel: failed to schedule compositor reconnect: {err}");
+        }
     }
 
     fn find_bar_by_surface(&mut self, surface: &wl_surface::WlSurface) -> Option<&mut Surf> {

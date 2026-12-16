@@ -1,4 +1,7 @@
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::{
+    collections::HashMap,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
 use crate::config::Settings;
 
@@ -83,6 +86,17 @@ pub struct Cpu {
     pub pct: u8,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Workspace {
+    pub id: i64,
+    pub idx: u32,
+    pub output: String,
+    pub name: String,
+    pub active: bool,
+    pub focused: bool,
+    pub urgent: bool,
+}
+
 #[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Act {
@@ -106,6 +120,8 @@ pub struct State {
     pub clock: Clock,
     pub bat: Option<Bat>,
     pub cpu: Option<Cpu>,
+    pub ws: Vec<Workspace>,
+    pub titles: HashMap<String, String>,
 }
 
 #[cfg(test)]
