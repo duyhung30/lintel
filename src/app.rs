@@ -18,7 +18,7 @@ use wayland_client::{
     Connection, Proxy, QueueHandle,
 };
 
-use crate::{config::Settings, render, surface::Surf};
+use crate::{config::Settings, font::Fonts, render, surface::Surf};
 
 pub struct App {
     pub conn: Connection,
@@ -29,6 +29,7 @@ pub struct App {
     pub shm: Shm,
     pub layer_shell: LayerShell,
     pub set: Settings,
+    pub fonts: Fonts,
     pub bars: HashMap<ObjectId, Surf>,
     pub exit: bool,
 }
@@ -36,7 +37,14 @@ pub struct App {
 impl App {
     pub fn draw_dirty(&mut self) {
         for surf in self.bars.values_mut() {
-            render::draw_surf(surf, &self.shm, &self.compositor_state, &self.set, &self.qh);
+            render::draw_surf(
+                surf,
+                &self.shm,
+                &self.compositor_state,
+                &self.set,
+                &mut self.fonts,
+                &self.qh,
+            );
         }
         if let Err(err) = self.conn.flush() {
             eprintln!("lintel: wayland flush error: {err}");

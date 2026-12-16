@@ -1,5 +1,8 @@
 mod app;
+mod canvas;
 mod config;
+mod font;
+mod icons;
 mod render;
 mod surface;
 
@@ -16,7 +19,7 @@ use smithay_client_toolkit::{
 };
 use wayland_client::{globals::registry_queue_init, Connection};
 
-use crate::{app::App, config::Settings};
+use crate::{app::App, config::Settings, font::Fonts};
 
 fn main() {
     if let Err(err) = run() {
@@ -27,6 +30,7 @@ fn main() {
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let set = Settings::load();
+    let fonts = Fonts::load(&set.font_path, &set.font_fallbacks);
 
     let conn = Connection::connect_to_env()?;
     let (globals, event_queue) = registry_queue_init::<App>(&conn)?;
@@ -47,6 +51,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         shm,
         layer_shell,
         set,
+        fonts,
         bars: HashMap::new(),
         exit: false,
     };

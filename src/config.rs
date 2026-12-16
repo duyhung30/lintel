@@ -131,6 +131,13 @@ fn de_color_err<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
     de_hex_or(d, DEFAULT_ERR)
 }
 
+pub const FALLBACK_FONT_PATHS: &[&str] = &[
+    "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
+    "/usr/share/fonts/TTF/DejaVuSans.ttf",
+    "/usr/share/fonts/noto/NotoSansMono-Regular.ttf",
+    "/usr/share/fonts/liberation/LiberationMono-Regular.ttf",
+];
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -139,6 +146,10 @@ pub struct Settings {
     pub bar_margin: i32,
     pub bar_float: bool,
     pub opaque: bool,
+    pub pixel_font: bool,
+    pub font_px: u32,
+    pub font_path: String,
+    pub font_fallbacks: Vec<String>,
     pub theme: Theme,
 }
 
@@ -150,6 +161,10 @@ impl Default for Settings {
             bar_margin: 0,
             bar_float: false,
             opaque: true,
+            pixel_font: false,
+            font_px: 14,
+            font_path: "/usr/share/fonts/TTF/DejaVuSansMono.ttf".to_string(),
+            font_fallbacks: Vec::new(),
             theme: Theme::default(),
         }
     }
@@ -182,6 +197,10 @@ impl Settings {
                 if s.bar_h == 0 {
                     eprintln!("lintel: bar_h must be > 0, falling back to 32");
                     s.bar_h = 32;
+                }
+                if s.font_px == 0 {
+                    eprintln!("lintel: font_px must be > 0, falling back to 14");
+                    s.font_px = 14;
                 }
                 s
             }
@@ -283,6 +302,10 @@ mod tests {
         assert_eq!(s.bar_margin, 0);
         assert!(!s.bar_float);
         assert!(s.opaque);
+        assert!(!s.pixel_font);
+        assert_eq!(s.font_px, 14);
+        assert!(!s.font_path.is_empty());
+        assert!(s.font_fallbacks.is_empty());
         assert_eq!(s.theme, Theme::default());
     }
 
