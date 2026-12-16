@@ -8,6 +8,8 @@ mod input;
 mod layout;
 mod modules;
 mod msg;
+mod osd;
+mod popup;
 mod render;
 mod surface;
 mod zones;
@@ -23,8 +25,12 @@ use calloop::{
 };
 use calloop_wayland_source::WaylandSource;
 use smithay_client_toolkit::{
-    compositor::CompositorState, output::OutputState, registry::RegistryState, seat::SeatState,
-    shell::wlr_layer::LayerShell, shm::Shm,
+    compositor::CompositorState,
+    output::OutputState,
+    registry::RegistryState,
+    seat::SeatState,
+    shell::{wlr_layer::LayerShell, xdg::XdgShell},
+    shm::Shm,
 };
 use wayland_client::{globals::registry_queue_init, Connection};
 
@@ -64,6 +70,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         vol_known: false,
         ws: Vec::new(),
         titles: HashMap::new(),
+        popup: None,
+        osd: None,
     };
     let compositor_kind = CompositorKind::detect();
 
@@ -74,6 +82,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let compositor_state = CompositorState::bind(&globals, &qh)?;
     let shm = Shm::bind(&globals, &qh)?;
     let layer_shell = LayerShell::bind(&globals, &qh)?;
+    let xdg_shell = XdgShell::bind(&globals, &qh)?;
     let registry_state = RegistryState::new(&globals);
     let output_state = OutputState::new(&globals, &qh);
     let seat_state = SeatState::new(&globals, &qh);
@@ -101,15 +110,19 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         seat_state,
         shm,
         layer_shell,
+        xdg_shell,
         st,
         fonts,
         input: InputState::new(),
         bars: HashMap::new(),
+        popup_surf: None,
+        osd_surf: None,
         bat_reader,
         cpu_reader,
         vol_ctrl,
         clock_token: None,
         cpu_token: None,
+        osd_token: None,
         compositor_kind,
         compositor_backend: None,
         compositor_token: None,

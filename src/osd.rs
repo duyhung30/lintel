@@ -1,0 +1,101 @@
+use std::fmt::Write as _;
+
+use crate::{
+    canvas::Canvas,
+    font::Fonts,
+    modules::{vol::pick_vol_icon, StackStr},
+    msg::{State, Vol},
+};
+
+pub const OSD_W: i32 = 200;
+pub const OSD_H: i32 = 44;
+
+pub fn draw_osd(cv: &mut Canvas<'_>, fonts: &mut Fonts, st: &State, w: i32, h: i32) {
+    let t = &st.set.theme;
+    cv.fill(0x0000_0000);
+    cv.rounded_rect(0, 0, w, h, 8, t.panel);
+    cv.outline(0, 0, w, h, 1, t.accent);
+
+    let (pct, muted) =
+        st.osd.as_ref().map(|o| (o.vol_pct, o.muted)).unwrap_or((st.vol.value, st.vol.muted));
+
+    let fake_vol = Vol { value: pct, muted, sink: String::new(), sinks: Vec::new() };
+    let icon = pick_vol_icon(&fake_vol);
+    let icon_col = if muted {
+        t.err
+    } else if pct > 100 {
+        t.warn
+    } else {
+        t.accent
+    };
+    cv.blit_icon_1bit(12, (h - 12) / 2, icon, icon_col);
+
+    let mut lbl = StackStr::<8>::new();
+    let _ = write!(lbl, "{pct}%");
+    let (ascent, line_h) = fonts.line_metrics(st.set.font_px, cv.scale, st.set.pixel_font);
+    let lw = fonts.measure_text(lbl.as_str(), st.set.font_px, cv.scale, st.set.pixel_font);
+    fonts.draw_text(
+        cv,
+        lbl.as_str(),
+        w - 12 - lw,
+        (h - line_h) / 2 + ascent,
+        st.set.font_px,
+        st.set.pixel_font,
+        if muted { t.dim } else { t.text },
+    );
+
+    let bar_x = 32;
+    let bar_w = (w - 12 - lw - 8 - bar_x).max(32);
+    let bar_h = 8;
+    let bar_y = (h - bar_h) / 2;
+    cv.rounded_rect(bar_x, bar_y, bar_w, bar_h, 4, t.bg);
+
+    let fill_w = (bar_w * i32::from(pct.min(100)) / 100).max(if pct > 0 { 4 } else { 0 });
+    if fill_w > 0 {
+        let fill_col = if muted {
+            t.dim
+        } else if pct > 100 {
+            t.warn
+        } else {
+            t.accent
+        };
+        cv.rounded_rect(bar_x, bar_y, fill_w, bar_h, 4, fill_col);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use super::*;
+    use crate::{
+        config::Settings,
+        msg::{Clock, Vol},
+    };
+
+    const TEST_FONT: &str = "/usr/share/fonts/TTF/DejaVuSansMono.ttf";
+
+    #[test]
+    fn renders_osd_pixels() {
+        let mut fonts = Fonts::load(TEST_FONT, &[]);
+        let st = State {
+            set: Settings::default(),
+            clock: Clock::default(),
+            bat: None,
+            cpu: None,
+            vol: Vol { value: 60, muted: false, sink: String::new(), sinks: Vec::new() },
+            vol_known: true,
+            ws: Vec::new(),
+            titles: HashMap::new(),
+            popup: None,
+            osd: None,
+        };
+        let mut buf = vec![0u8; (OSD_W * OSD_H * 4) as usize];
+        let mut cv = Canvas::new(&mut buf, OSD_W, OSD_H, 1, false).unwrap();
+        draw_osd(&mut cv, &mut fonts, &st, OSD_W, OSD_H);
+        let non_zero = (0..OSD_W)
+            .flat_map(|x| (0..OSD_H).map(move |y| (x, y)))
+            .any(|(x, y)| cv.pixel_at_phys(x, y)[3] > 0);
+        assert!(non_zero);
+    }
+}

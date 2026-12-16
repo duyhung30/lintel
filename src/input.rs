@@ -14,7 +14,8 @@ use wayland_client::{
 use crate::{
     app::App,
     data::{dispatch_cmd, CompositorCmd},
-    msg::{Act, VolCmd},
+    msg::{Act, Rect, VolCmd},
+    popup,
 };
 
 pub struct InputState {
@@ -27,6 +28,7 @@ pub struct InputState {
     pub pressed_act: Option<Act>,
     pub press_serial: u32,
     pub dragging_slider: bool,
+    pub last_slider_pct: Option<u8>,
     pub last_cursor: CursorIcon,
 }
 
@@ -42,16 +44,22 @@ impl InputState {
             pressed_act: None,
             press_serial: 0,
             dragging_slider: false,
+            last_slider_pct: None,
             last_cursor: CursorIcon::Default,
         }
     }
 }
 
 impl App {
-    fn hit_for_surface(&self, surf_id: &ObjectId, pos: (f64, f64)) -> Option<Act> {
+    fn hit_for_surface(&self, surf_id: &ObjectId, pos: (f64, f64)) -> Option<(Act, Rect)> {
+        if let Some(pop) = self.popup_surf.as_ref() {
+            if pop.wl_surface().id() == *surf_id {
+                return pop.zones.hit_with_rect(pos).map(|(r, a)| (a.clone(), r));
+            }
+        }
         for surf in self.bars.values() {
             if surf.wl_surface().id() == *surf_id {
-                return surf.zones.hit(pos).cloned();
+                return surf.zones.hit_with_rect(pos).map(|(r, a)| (a.clone(), r));
             }
         }
         None
@@ -67,7 +75,18 @@ impl App {
         }
     }
 
-    fn execute_action(&mut self, act: Act) {
+    fn apply_slider_drag(&mut self, pos_x: f64) {
+        let Some(track) = self.st.popup.as_ref().and_then(|p| p.slider_rect) else {
+            return;
+        };
+        let pct = popup::slider_pct_from_x(track, pos_x);
+        if self.input.last_slider_pct != Some(pct) {
+            self.input.last_slider_pct = Some(pct);
+            self.vol_ctrl.send(VolCmd::SetPct(pct));
+        }
+    }
+
+    fn execute_action(&mut self, act: Act, surf_id: &ObjectId, rect: Rect) {
         match act {
             Act::WsGo(id) => {
                 if let Some(kind) = self.compositor_kind.as_ref() {
@@ -88,10 +107,11 @@ impl App {
             Act::VolMute => self.vol_ctrl.send(VolCmd::MuteToggle),
             Act::VolSet(pct) => self.vol_ctrl.send(VolCmd::SetPct(pct)),
             Act::SinkSelect(name) => self.vol_ctrl.send(VolCmd::SelectSink(name)),
-            Act::Popup(_) | Act::PopupToggle(_) => {
-                // Popup UI wired in Step 6.
-            }
-            Act::CalPrevMonth | Act::CalNextMonth | Act::ClosePopup => {}
+            Act::Popup(kind) => self.open_popup(kind, surf_id, rect),
+            Act::PopupToggle(kind) => self.toggle_popup(kind, surf_id, rect),
+            Act::CalPrevMonth => self.step_cal_month(-1),
+            Act::CalNextMonth => self.step_cal_month(1),
+            Act::ClosePopup => self.close_popup(),
             Act::Quit => self.exit = true,
         }
     }
@@ -184,7 +204,9 @@ impl PointerHandler for App {
                 PointerEventKind::Motion { .. } => {
                     self.input.hover_surface = Some(surf_id.clone());
                     self.input.hover_pos = event.position;
-                    if !self.input.dragging_slider {
+                    if self.input.dragging_slider {
+                        self.apply_slider_drag(event.position.0);
+                    } else {
                         let icon = if self.hit_for_surface(&surf_id, event.position).is_some() {
                             CursorIcon::Pointer
                         } else {
@@ -198,18 +220,21 @@ impl PointerHandler for App {
                         self.input.hover_surface = None;
                     }
                     self.input.dragging_slider = false;
+                    self.input.last_slider_pct = None;
                 }
                 PointerEventKind::Press { button, serial, .. } => {
                     let hit = self.hit_for_surface(&surf_id, event.position);
                     if *button == BTN_LEFT {
                         self.input.press_serial = *serial;
-                        self.input.pressed_surface = Some(surf_id);
-                        self.input.pressed_act = hit.clone();
-                        if let Some(Act::VolSet(pct)) = hit {
+                        self.input.pressed_surface = Some(surf_id.clone());
+                        self.input.pressed_act = hit.as_ref().map(|(a, _)| a.clone());
+                        if matches!(hit, Some((Act::VolSet(_), _))) {
                             self.input.dragging_slider = true;
-                            self.vol_ctrl.send(VolCmd::SetPct(pct));
+                            self.input.last_slider_pct = None;
+                            self.apply_slider_drag(event.position.0);
                         }
-                    } else if *button == BTN_RIGHT && matches!(hit, Some(Act::PopupToggle("sound")))
+                    } else if *button == BTN_RIGHT
+                        && matches!(hit, Some((Act::PopupToggle("sound"), _)))
                     {
                         self.vol_ctrl.send(VolCmd::MuteToggle);
                     }
@@ -218,11 +243,12 @@ impl PointerHandler for App {
                     if *button == BTN_LEFT {
                         let was_dragging = self.input.dragging_slider;
                         self.input.dragging_slider = false;
+                        self.input.last_slider_pct = None;
                         if !was_dragging && self.input.pressed_surface.as_ref() == Some(&surf_id) {
                             let hit = self.hit_for_surface(&surf_id, event.position);
-                            if hit.is_some() && hit == self.input.pressed_act {
-                                if let Some(act) = hit {
-                                    self.execute_action(act);
+                            if let Some((act, rect)) = hit {
+                                if self.input.pressed_act.as_ref() == Some(&act) {
+                                    self.execute_action(act, &surf_id, rect);
                                 }
                             }
                         }
@@ -246,7 +272,7 @@ impl PointerHandler for App {
                         continue;
                     }
                     let scroll_up = dir < 0;
-                    if let Some(act) = self.hit_for_surface(&surf_id, event.position) {
+                    if let Some((act, rect)) = self.hit_for_surface(&surf_id, event.position) {
                         match act {
                             Act::PopupToggle("sound") | Act::VolMute | Act::VolSet(_) => {
                                 self.vol_ctrl.send(if scroll_up {
@@ -256,7 +282,11 @@ impl PointerHandler for App {
                                 });
                             }
                             Act::WsGo(_) => {
-                                self.execute_action(Act::WsStep(if scroll_up { -1 } else { 1 }));
+                                self.execute_action(
+                                    Act::WsStep(if scroll_up { -1 } else { 1 }),
+                                    &surf_id,
+                                    rect,
+                                );
                             }
                             _ => {}
                         }
@@ -269,7 +299,7 @@ impl PointerHandler for App {
 
 impl Dispatch<wl_keyboard::WlKeyboard, ()> for App {
     fn event(
-        _state: &mut Self,
+        state: &mut Self,
         _proxy: &wl_keyboard::WlKeyboard,
         event: wl_keyboard::Event,
         _data: &(),
@@ -282,7 +312,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for App {
             ..
         } = event
         {
-            // Escape closes popup in Step 6.
+            state.close_popup();
         }
     }
 }

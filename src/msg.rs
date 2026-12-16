@@ -3,6 +3,8 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+use wayland_client::backend::ObjectId;
+
 use crate::config::Settings;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -146,6 +148,23 @@ pub enum Act {
     Quit,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PopupState {
+    pub kind: &'static str,
+    pub out_id: ObjectId,
+    pub anchor_rect: Rect,
+    pub cal_year: i32,
+    pub cal_month: u8,
+    pub slider_rect: Option<Rect>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OsdState {
+    pub out_id: ObjectId,
+    pub vol_pct: u8,
+    pub muted: bool,
+}
+
 pub struct State {
     pub set: Settings,
     pub clock: Clock,
@@ -155,6 +174,8 @@ pub struct State {
     pub vol_known: bool,
     pub ws: Vec<Workspace>,
     pub titles: HashMap<String, String>,
+    pub popup: Option<PopupState>,
+    pub osd: Option<OsdState>,
 }
 
 #[cfg(test)]

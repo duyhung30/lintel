@@ -154,6 +154,8 @@ mod tests {
             vol_known: false,
             ws: Vec::new(),
             titles: HashMap::new(),
+            popup: None,
+            osd: None,
         };
 
         // Horizontal 1280x32

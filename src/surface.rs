@@ -1,13 +1,14 @@
 use smithay_client_toolkit::{
-    compositor::{CompositorState, Region},
+    compositor::{CompositorState, Region, Surface},
     shell::{
-        wlr_layer::{KeyboardInteractivity, Layer, LayerShell, LayerSurface},
+        wlr_layer::{Anchor, KeyboardInteractivity, Layer, LayerShell, LayerSurface, SurfaceKind},
+        xdg::{popup::Popup, XdgPositioner, XdgShell},
         WaylandSurface,
     },
     shm::slot::SlotPool,
 };
 use wayland_client::{
-    protocol::{wl_output, wl_surface},
+    protocol::{wl_output, wl_seat, wl_surface},
     QueueHandle,
 };
 
@@ -16,17 +17,18 @@ use crate::{app::App, config::Settings, msg::Rect, zones::Zones};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SKind {
     Bar,
+    Popup,
+    Osd,
 }
 
 pub enum SurfaceRole {
     Layer(LayerSurface),
+    Popup(Popup),
 }
 
 pub struct Surf {
-    #[allow(dead_code)]
     pub kind: SKind,
     pub role: SurfaceRole,
-    #[allow(dead_code)]
     pub out_id: u32,
     pub out_name: String,
     pub w: i32,
@@ -88,8 +90,109 @@ impl Surf {
         surf
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_popup(
+        qh: &QueueHandle<App>,
+        compositor: &CompositorState,
+        xdg_shell: &XdgShell,
+        parent_layer: &LayerSurface,
+        positioner: &XdgPositioner,
+        seat: Option<&wl_seat::WlSeat>,
+        press_serial: u32,
+        out_id: u32,
+        out_name: String,
+        scale: i32,
+        w: i32,
+        h: i32,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        let scale = scale.max(1);
+        let surface = Surface::new(compositor, qh)?;
+        surface.wl_surface().set_buffer_scale(scale);
+
+        let popup = Popup::from_surface(None, positioner, qh, surface, xdg_shell)?;
+        let SurfaceKind::Wlr(zwlr) = parent_layer.kind() else {
+            return Err("unsupported layer surface kind".into());
+        };
+        zwlr.get_popup(popup.xdg_popup());
+        if let Some(seat) = seat {
+            if press_serial != 0 {
+                popup.xdg_popup().grab(seat, press_serial);
+            }
+        }
+        popup.wl_surface().commit();
+
+        Ok(Self {
+            kind: SKind::Popup,
+            role: SurfaceRole::Popup(popup),
+            out_id,
+            out_name,
+            w,
+            h,
+            scale,
+            pool: None,
+            last_slot_ptr: 0,
+            zones: Zones::new(),
+            mod_rects: Vec::new(),
+            dirty: false,
+            full_redraw: true,
+            configured: false,
+            frame_pending: false,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_osd(
+        qh: &QueueHandle<App>,
+        compositor: &CompositorState,
+        layer_shell: &LayerShell,
+        output: Option<&wl_output::WlOutput>,
+        out_id: u32,
+        out_name: String,
+        scale: i32,
+        w: i32,
+        h: i32,
+    ) -> Self {
+        let scale = scale.max(1);
+        let wl_surface = compositor.create_surface(qh);
+        wl_surface.set_buffer_scale(scale);
+
+        let layer = layer_shell.create_layer_surface(
+            qh,
+            wl_surface,
+            Layer::Overlay,
+            Some("lintel-osd"),
+            output,
+        );
+        layer.set_anchor(Anchor::TOP | Anchor::RIGHT);
+        layer.set_size(w.max(1) as u32, h.max(1) as u32);
+        layer.set_margin(16, 16, 0, 0);
+        layer.set_exclusive_zone(-1);
+        layer.set_keyboard_interactivity(KeyboardInteractivity::None);
+        layer.commit();
+
+        Self {
+            kind: SKind::Osd,
+            role: SurfaceRole::Layer(layer),
+            out_id,
+            out_name,
+            w,
+            h,
+            scale,
+            pool: None,
+            last_slot_ptr: 0,
+            zones: Zones::new(),
+            mod_rects: Vec::new(),
+            dirty: false,
+            full_redraw: true,
+            configured: false,
+            frame_pending: false,
+        }
+    }
+
     pub fn apply_bar_geom(&self, set: &Settings) {
-        let SurfaceRole::Layer(layer) = &self.role;
+        let SurfaceRole::Layer(layer) = &self.role else {
+            return;
+        };
         layer.set_anchor(set.bar_pos.anchor());
         if set.bar_pos.is_vertical() {
             layer.set_size(set.bar_h, 0);
@@ -106,6 +209,7 @@ impl Surf {
     pub fn wl_surface(&self) -> &wl_surface::WlSurface {
         match &self.role {
             SurfaceRole::Layer(layer) => layer.wl_surface(),
+            SurfaceRole::Popup(popup) => popup.wl_surface(),
         }
     }
 

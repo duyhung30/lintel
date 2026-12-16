@@ -8,13 +8,18 @@ use calloop::{
 use smithay_client_toolkit::{
     compositor::{CompositorHandler, CompositorState},
     delegate_compositor, delegate_layer, delegate_output, delegate_pointer, delegate_registry,
-    delegate_seat, delegate_shm,
+    delegate_seat, delegate_shm, delegate_xdg_popup, delegate_xdg_shell,
     output::{OutputHandler, OutputState},
     registry::{ProvidesRegistryState, RegistryState},
     registry_handlers,
     seat::SeatState,
     shell::{
         wlr_layer::{LayerShell, LayerShellHandler, LayerSurface, LayerSurfaceConfigure},
+        xdg::{
+            popup::{Popup, PopupConfigure, PopupHandler},
+            window::{Window, WindowConfigure, WindowHandler},
+            XdgShell,
+        },
         WaylandSurface,
     },
     shm::{Shm, ShmHandler},
@@ -34,9 +39,10 @@ use crate::{
     },
     font::Fonts,
     input::InputState,
-    msg::{Clock, Cpu, State, WorkerMsg},
-    render,
-    surface::Surf,
+    msg::{Clock, Cpu, OsdState, PopupState, Rect, State, WorkerMsg},
+    osd::{OSD_H, OSD_W},
+    popup, render,
+    surface::{Surf, SurfaceRole},
 };
 
 pub struct App {
@@ -49,15 +55,19 @@ pub struct App {
     pub seat_state: SeatState,
     pub shm: Shm,
     pub layer_shell: LayerShell,
+    pub xdg_shell: XdgShell,
     pub st: State,
     pub fonts: Fonts,
     pub input: InputState,
     pub bars: HashMap<ObjectId, Surf>,
+    pub popup_surf: Option<Surf>,
+    pub osd_surf: Option<Surf>,
     pub bat_reader: Option<BatReader>,
     pub cpu_reader: Option<CpuReader>,
     pub vol_ctrl: VolController,
     pub clock_token: Option<RegistrationToken>,
     pub cpu_token: Option<RegistrationToken>,
+    pub osd_token: Option<RegistrationToken>,
     pub compositor_kind: Option<CompositorKind>,
     pub compositor_backend: Option<CompositorBackend>,
     pub compositor_token: Option<RegistrationToken>,
@@ -76,10 +86,16 @@ impl App {
     pub fn handle_worker_msg(&mut self, msg: WorkerMsg) {
         match msg {
             WorkerMsg::Vol(vol) => {
-                if !self.st.vol_known || vol != self.st.vol {
+                let was_known = self.st.vol_known;
+                if !was_known || vol != self.st.vol {
                     self.st.vol = vol;
                     self.st.vol_known = true;
                     self.mark_all_dirty();
+                    if self.st.popup.as_ref().is_some_and(|p| p.kind == "sound") {
+                        self.refresh_sound_popup();
+                    } else if was_known {
+                        self.show_volume_osd();
+                    }
                 }
             }
         }
@@ -91,7 +107,27 @@ impl App {
                 surf,
                 &self.shm,
                 &self.compositor_state,
-                &self.st,
+                &mut self.st,
+                &mut self.fonts,
+                &self.qh,
+            );
+        }
+        if let Some(pop) = self.popup_surf.as_mut() {
+            render::draw_surf(
+                pop,
+                &self.shm,
+                &self.compositor_state,
+                &mut self.st,
+                &mut self.fonts,
+                &self.qh,
+            );
+        }
+        if let Some(osd) = self.osd_surf.as_mut() {
+            render::draw_surf(
+                osd,
+                &self.shm,
+                &self.compositor_state,
+                &mut self.st,
                 &mut self.fonts,
                 &self.qh,
             );
@@ -99,6 +135,185 @@ impl App {
         if let Err(err) = self.conn.flush() {
             eprintln!("lintel: wayland flush error: {err}");
         }
+    }
+
+    pub fn toggle_popup(&mut self, kind: &'static str, bar_wl_id: &ObjectId, anchor_rect: Rect) {
+        if self.st.popup.as_ref().is_some_and(|p| p.kind == kind) {
+            self.close_popup();
+        } else {
+            self.open_popup(kind, bar_wl_id, anchor_rect);
+        }
+    }
+
+    pub fn open_popup(&mut self, kind: &'static str, bar_wl_id: &ObjectId, anchor_rect: Rect) {
+        let Some((out_obj_id, out_id, out_name, scale, parent_layer)) =
+            self.bars.iter().find_map(|(k, surf)| {
+                if surf.wl_surface().id() == *bar_wl_id {
+                    if let SurfaceRole::Layer(layer) = &surf.role {
+                        return Some((
+                            k.clone(),
+                            surf.out_id,
+                            surf.out_name.clone(),
+                            surf.scale,
+                            layer.clone(),
+                        ));
+                    }
+                }
+                None
+            })
+        else {
+            return;
+        };
+
+        self.close_popup();
+        if kind == "sound" {
+            self.close_osd();
+        }
+
+        let (pw, ph) = popup::popup_size(kind, &self.st);
+        let Ok(positioner) =
+            popup::build_positioner(&self.xdg_shell, self.st.set.bar_pos, anchor_rect, pw, ph)
+        else {
+            return;
+        };
+
+        let seat = self.input.seat.clone();
+        match Surf::create_popup(
+            &self.qh,
+            &self.compositor_state,
+            &self.xdg_shell,
+            &parent_layer,
+            &positioner,
+            seat.as_ref(),
+            self.input.press_serial,
+            out_id,
+            out_name,
+            scale,
+            pw,
+            ph,
+        ) {
+            Ok(surf) => {
+                self.popup_surf = Some(surf);
+                self.st.popup = Some(PopupState {
+                    kind,
+                    out_id: out_obj_id,
+                    anchor_rect,
+                    cal_year: self.st.clock.year,
+                    cal_month: self.st.clock.month,
+                    slider_rect: None,
+                });
+            }
+            Err(err) => eprintln!("lintel: failed to open popup '{kind}': {err}"),
+        }
+    }
+
+    pub fn close_popup(&mut self) {
+        self.popup_surf = None;
+        self.st.popup = None;
+        self.input.dragging_slider = false;
+        self.input.last_slider_pct = None;
+    }
+
+    pub fn step_cal_month(&mut self, delta: i8) {
+        if let Some(pop_st) = self.st.popup.as_mut() {
+            if pop_st.kind == "cal" {
+                let (ny, nm) = popup::step_month(pop_st.cal_year, pop_st.cal_month, delta);
+                pop_st.cal_year = ny;
+                pop_st.cal_month = nm;
+                if let Some(surf) = self.popup_surf.as_mut() {
+                    surf.dirty = true;
+                    surf.full_redraw = true;
+                }
+            }
+        }
+    }
+
+    fn refresh_sound_popup(&mut self) {
+        let Some(anchor_rect) = self.st.popup.as_ref().map(|p| p.anchor_rect) else {
+            return;
+        };
+        let (pw, ph) = popup::popup_size("sound", &self.st);
+        if let Some(surf) = self.popup_surf.as_mut() {
+            if surf.w != pw || surf.h != ph {
+                if let SurfaceRole::Popup(pop) = &surf.role {
+                    if let Ok(pos) = popup::build_positioner(
+                        &self.xdg_shell,
+                        self.st.set.bar_pos,
+                        anchor_rect,
+                        pw,
+                        ph,
+                    ) {
+                        pop.reposition(&pos, 1);
+                    }
+                }
+            }
+            surf.dirty = true;
+            surf.full_redraw = true;
+        }
+    }
+
+    pub fn show_volume_osd(&mut self) {
+        if self.st.popup.as_ref().is_some_and(|p| p.kind == "sound") {
+            return;
+        }
+        let focused_out_name = self.st.ws.iter().find(|w| w.focused).map(|w| w.output.as_str());
+
+        let target_bar = focused_out_name
+            .and_then(|name| self.bars.iter().find(|(_, s)| s.out_name == name))
+            .or_else(|| self.bars.iter().next());
+
+        let Some((out_obj_id, bar_surf)) = target_bar else {
+            return;
+        };
+        let out_obj_id = out_obj_id.clone();
+        let out_id = bar_surf.out_id;
+        let out_name = bar_surf.out_name.clone();
+        let scale = bar_surf.scale;
+
+        self.st.osd = Some(OsdState {
+            out_id: out_obj_id.clone(),
+            vol_pct: self.st.vol.value,
+            muted: self.st.vol.muted,
+        });
+
+        if let Some(osd) = self.osd_surf.as_mut() {
+            osd.dirty = true;
+            osd.full_redraw = true;
+        } else {
+            let wl_output = self.output_state.outputs().find(|o| o.id() == out_obj_id);
+            let surf = Surf::create_osd(
+                &self.qh,
+                &self.compositor_state,
+                &self.layer_shell,
+                wl_output.as_ref(),
+                out_id,
+                out_name,
+                scale,
+                OSD_W,
+                OSD_H,
+            );
+            self.osd_surf = Some(surf);
+        }
+
+        if let Some(tok) = self.osd_token.take() {
+            self.loop_handle.remove(tok);
+        }
+        let timeout = Duration::from_millis(self.st.set.osd_timeout_ms.max(200));
+        let timer = Timer::from_duration(timeout);
+        if let Ok(tok) = self.loop_handle.insert_source(timer, |_, _, app| {
+            app.close_osd();
+            TimeoutAction::Drop
+        }) {
+            self.osd_token = Some(tok);
+        }
+    }
+
+    pub fn close_osd(&mut self) {
+        if let Some(tok) = self.osd_token.take() {
+            self.loop_handle.remove(tok);
+        }
+        self.osd_surf = None;
+        self.st.osd = None;
     }
 
     pub fn install_clock_timer(&mut self) {
@@ -272,6 +487,16 @@ impl App {
 
     fn find_bar_by_surface(&mut self, surface: &wl_surface::WlSurface) -> Option<&mut Surf> {
         let target = surface.id();
+        if let Some(pop) = self.popup_surf.as_mut() {
+            if pop.wl_surface().id() == target {
+                return Some(pop);
+            }
+        }
+        if let Some(osd) = self.osd_surf.as_mut() {
+            if osd.wl_surface().id() == target {
+                return Some(osd);
+            }
+        }
         self.bars.values_mut().find(|s| s.wl_surface().id() == target)
     }
 }
@@ -398,13 +623,24 @@ impl OutputHandler for App {
         _qh: &QueueHandle<Self>,
         output: wl_output::WlOutput,
     ) {
-        self.bars.remove(&output.id());
+        let oid = output.id();
+        self.bars.remove(&oid);
+        if self.st.popup.as_ref().is_some_and(|p| p.out_id == oid) {
+            self.close_popup();
+        }
+        if self.st.osd.as_ref().is_some_and(|o| o.out_id == oid) {
+            self.close_osd();
+        }
     }
 }
 
 impl LayerShellHandler for App {
     fn closed(&mut self, _conn: &Connection, _qh: &QueueHandle<Self>, layer: &LayerSurface) {
         let target = layer.wl_surface().id();
+        if self.osd_surf.as_ref().is_some_and(|o| o.wl_surface().id() == target) {
+            self.close_osd();
+            return;
+        }
         self.bars.retain(|_, surf| surf.wl_surface().id() != target);
     }
 
@@ -416,9 +652,25 @@ impl LayerShellHandler for App {
         configure: LayerSurfaceConfigure,
         _serial: u32,
     ) {
+        let target = layer.wl_surface().id();
+        if let Some(osd) = self.osd_surf.as_mut() {
+            if osd.wl_surface().id() == target {
+                let (cw, ch) = configure.new_size;
+                if cw > 0 {
+                    osd.w = cw as i32;
+                }
+                if ch > 0 {
+                    osd.h = ch as i32;
+                }
+                osd.configured = true;
+                osd.dirty = true;
+                osd.full_redraw = true;
+                return;
+            }
+        }
+
         let vertical = self.st.set.bar_pos.is_vertical();
         let bar_h = self.st.set.bar_h.min(i32::MAX as u32) as i32;
-        let target = layer.wl_surface().id();
 
         if let Some(surf) = self.bars.values_mut().find(|s| s.wl_surface().id() == target) {
             let (cw, ch) = configure.new_size;
@@ -446,6 +698,52 @@ impl LayerShellHandler for App {
     }
 }
 
+impl PopupHandler for App {
+    fn configure(
+        &mut self,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+        popup: &Popup,
+        config: PopupConfigure,
+    ) {
+        let target = popup.wl_surface().id();
+        if let Some(surf) = self.popup_surf.as_mut() {
+            if surf.wl_surface().id() == target {
+                if config.width > 0 {
+                    surf.w = config.width;
+                }
+                if config.height > 0 {
+                    surf.h = config.height;
+                }
+                surf.configured = true;
+                surf.dirty = true;
+                surf.full_redraw = true;
+            }
+        }
+    }
+
+    fn done(&mut self, _conn: &Connection, _qh: &QueueHandle<Self>, popup: &Popup) {
+        let target = popup.wl_surface().id();
+        if self.popup_surf.as_ref().is_some_and(|s| s.wl_surface().id() == target) {
+            self.close_popup();
+        }
+    }
+}
+
+impl WindowHandler for App {
+    fn request_close(&mut self, _conn: &Connection, _qh: &QueueHandle<Self>, _window: &Window) {}
+
+    fn configure(
+        &mut self,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+        _window: &Window,
+        _configure: WindowConfigure,
+        _serial: u32,
+    ) {
+    }
+}
+
 impl ShmHandler for App {
     fn shm_state(&mut self) -> &mut Shm {
         &mut self.shm
@@ -466,4 +764,6 @@ delegate_seat!(App);
 delegate_pointer!(App);
 delegate_shm!(App);
 delegate_layer!(App);
+delegate_xdg_shell!(App);
+delegate_xdg_popup!(App);
 delegate_registry!(App);

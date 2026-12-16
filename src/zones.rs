@@ -29,12 +29,16 @@ impl Zones {
         self.slots[slot].push((rect, act));
     }
 
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn hit(&self, p: (f64, f64)) -> Option<&Act> {
+        self.hit_with_rect(p).map(|(_, act)| act)
+    }
+
+    pub fn hit_with_rect(&self, p: (f64, f64)) -> Option<(Rect, &Act)> {
         for slot in self.slots.iter().rev() {
             for (rect, act) in slot.iter().rev() {
                 if rect.has(p) {
-                    return Some(act);
+                    return Some((*rect, act));
                 }
             }
         }

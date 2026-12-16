@@ -115,6 +115,8 @@ mod tests {
             vol_known: false,
             ws: Vec::new(),
             titles,
+            popup: None,
+            osd: None,
         };
 
         assert_eq!(TitleMod::measure(&st, "DP-1", &fonts, 1, true), 0);

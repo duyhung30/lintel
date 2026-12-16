@@ -153,6 +153,8 @@ mod tests {
                 },
             ],
             titles: Default::default(),
+            popup: None,
+            osd: None,
         };
 
         let w = WsMod::measure(&st, "DP-1", &fonts, 1, false);
