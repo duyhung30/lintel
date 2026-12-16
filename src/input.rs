@@ -111,6 +111,17 @@ impl App {
             Act::PopupToggle(kind) => self.toggle_popup(kind, surf_id, rect),
             Act::CalPrevMonth => self.step_cal_month(-1),
             Act::CalNextMonth => self.step_cal_month(1),
+            #[cfg(feature = "tray")]
+            Act::TrayActivate(idx) => {
+                if let Some(item) = self.st.tray.get(idx) {
+                    self.tray_ctrl.activate(
+                        item.service.clone(),
+                        item.path.clone(),
+                        rect.x + rect.w / 2,
+                        rect.y + rect.h / 2,
+                    );
+                }
+            }
             Act::ClosePopup => self.close_popup(),
             Act::Quit => self.exit = true,
         }

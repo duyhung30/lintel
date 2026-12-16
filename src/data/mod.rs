@@ -1,6 +1,8 @@
 pub mod hyprland;
 pub mod niri;
 pub mod sysfs;
+#[cfg(feature = "tray")]
+pub mod tray;
 pub mod vol;
 
 use std::{collections::HashMap, env, os::unix::net::UnixStream, path::PathBuf};

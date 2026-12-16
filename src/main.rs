@@ -90,6 +90,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         titles: HashMap::new(),
         popup: None,
         osd: None,
+        #[cfg(feature = "tray")]
+        tray: Vec::new(),
     };
     let compositor_kind = CompositorKind::detect();
 
@@ -116,6 +118,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     })?;
 
     let (worker_tx, worker_rx) = channel::channel::<WorkerMsg>();
+    #[cfg(feature = "tray")]
+    let tray_ctrl = crate::data::tray::start_tray_worker(worker_tx.clone());
     let vol_ctrl = start_volume_worker(worker_tx);
 
     let mut app = App {
@@ -138,6 +142,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         bat_reader,
         cpu_reader,
         vol_ctrl,
+        #[cfg(feature = "tray")]
+        tray_ctrl,
         clock_token: None,
         cpu_token: None,
         osd_token: None,

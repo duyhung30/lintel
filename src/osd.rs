@@ -89,6 +89,8 @@ mod tests {
             titles: HashMap::new(),
             popup: None,
             osd: None,
+            #[cfg(feature = "tray")]
+            tray: Vec::new(),
         };
         let mut buf = vec![0u8; (OSD_W * OSD_H * 4) as usize];
         let mut cv = Canvas::new(&mut buf, OSD_W, OSD_H, 1, false).unwrap();

@@ -155,6 +155,8 @@ mod tests {
             titles: Default::default(),
             popup: None,
             osd: None,
+            #[cfg(feature = "tray")]
+            tray: Vec::new(),
         };
 
         let w = WsMod::measure(&st, "DP-1", &fonts, 1, false);

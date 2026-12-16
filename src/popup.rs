@@ -404,6 +404,8 @@ mod tests {
             titles: HashMap::new(),
             popup: None,
             osd: None,
+            #[cfg(feature = "tray")]
+            tray: Vec::new(),
         };
 
         let (cw, ch) = popup_size("cal", &st);

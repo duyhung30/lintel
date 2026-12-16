@@ -147,6 +147,8 @@ fn fixture_state(set: Settings) -> State {
         titles,
         popup: None,
         osd: None,
+        #[cfg(feature = "tray")]
+        tray: Vec::new(),
     }
 }
 

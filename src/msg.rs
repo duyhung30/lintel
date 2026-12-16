@@ -103,9 +103,23 @@ pub struct Vol {
     pub sinks: Vec<AudioSink>,
 }
 
+#[cfg(feature = "tray")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrayItem {
+    pub id: String,
+    pub service: String,
+    pub path: String,
+    pub title: String,
+    pub icon_w: u16,
+    pub icon_h: u16,
+    pub icon_argb: Vec<u8>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WorkerMsg {
     Vol(Vol),
+    #[cfg(feature = "tray")]
+    Tray(Vec<TrayItem>),
 }
 
 #[allow(dead_code)]
@@ -144,6 +158,8 @@ pub enum Act {
     CalNextMonth,
     WsGo(i64),
     WsStep(i8),
+    #[cfg(feature = "tray")]
+    TrayActivate(usize),
     ClosePopup,
     Quit,
 }
@@ -176,6 +192,8 @@ pub struct State {
     pub titles: HashMap<String, String>,
     pub popup: Option<PopupState>,
     pub osd: Option<OsdState>,
+    #[cfg(feature = "tray")]
+    pub tray: Vec<TrayItem>,
 }
 
 #[cfg(test)]

@@ -117,6 +117,8 @@ mod tests {
             titles,
             popup: None,
             osd: None,
+            #[cfg(feature = "tray")]
+            tray: Vec::new(),
         };
 
         assert_eq!(TitleMod::measure(&st, "DP-1", &fonts, 1, true), 0);

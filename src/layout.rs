@@ -255,6 +255,8 @@ mod tests {
             titles: HashMap::new(),
             popup: None,
             osd: None,
+            #[cfg(feature = "tray")]
+            tray: Vec::new(),
         };
 
         // Horizontal 1280x32
@@ -301,6 +303,8 @@ mod tests {
             titles: HashMap::new(),
             popup: None,
             osd: None,
+            #[cfg(feature = "tray")]
+            tray: Vec::new(),
         };
 
         let mut buf = vec![0u8; 800 * 32 * 4];

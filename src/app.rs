@@ -66,6 +66,8 @@ pub struct App {
     pub bat_reader: Option<BatReader>,
     pub cpu_reader: Option<CpuReader>,
     pub vol_ctrl: VolController,
+    #[cfg(feature = "tray")]
+    pub tray_ctrl: crate::data::tray::TrayController,
     pub clock_token: Option<RegistrationToken>,
     pub cpu_token: Option<RegistrationToken>,
     pub osd_token: Option<RegistrationToken>,
@@ -105,6 +107,13 @@ impl App {
                     } else if was_known {
                         self.show_volume_osd();
                     }
+                }
+            }
+            #[cfg(feature = "tray")]
+            WorkerMsg::Tray(items) => {
+                if items != self.st.tray {
+                    self.st.tray = items;
+                    self.mark_module_dirty(crate::layout::DIRTY_TRAY);
                 }
             }
         }

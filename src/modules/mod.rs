@@ -2,6 +2,8 @@ pub mod bat;
 pub mod clock;
 pub mod cpu;
 pub mod title;
+#[cfg(feature = "tray")]
+pub mod tray;
 pub mod vol;
 pub mod ws;
 
@@ -76,6 +78,9 @@ pub fn measure_module(
         ws::WsMod::ID => ws::WsMod::measure(st, out_name, f, scale, vertical),
         title::TitleMod::ID => title::TitleMod::measure(st, out_name, f, scale, vertical),
         vol::VolMod::ID => vol::VolMod::measure(st, out_name, f, scale, vertical),
+        #[cfg(feature = "tray")]
+        tray::TrayMod::ID => tray::TrayMod::measure(st, out_name, f, scale, vertical),
+        #[cfg(not(feature = "tray"))]
         "tray" => 0,
         other => {
             log_unknown_once(other);
@@ -99,6 +104,9 @@ pub fn draw_module(
         ws::WsMod::ID => ws::WsMod::draw(ui, st, out_name, r, vertical),
         title::TitleMod::ID => title::TitleMod::draw(ui, st, out_name, r, vertical),
         vol::VolMod::ID => vol::VolMod::draw(ui, st, out_name, r, vertical),
+        #[cfg(feature = "tray")]
+        tray::TrayMod::ID => tray::TrayMod::draw(ui, st, out_name, r, vertical),
+        #[cfg(not(feature = "tray"))]
         "tray" => {}
         other => {
             log_unknown_once(other);

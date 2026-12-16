@@ -217,6 +217,49 @@ impl<'a> Canvas<'a> {
         }
     }
 
+    #[cfg(feature = "tray")]
+    #[allow(clippy::too_many_arguments)]
+    pub fn blit_argb_scaled(
+        &mut self,
+        lx: i32,
+        ly: i32,
+        dst_w: i32,
+        dst_h: i32,
+        src_w: u16,
+        src_h: u16,
+        argb_be: &[u8],
+    ) {
+        if dst_w <= 0 || dst_h <= 0 || src_w == 0 || src_h == 0 {
+            return;
+        }
+        let sw = usize::from(src_w);
+        let sh = usize::from(src_h);
+        if argb_be.len() < sw.saturating_mul(sh).saturating_mul(4) {
+            return;
+        }
+        let s = self.scale;
+        for dy in 0..dst_h {
+            let sy = (dy as usize * sh) / (dst_h as usize);
+            let py0 = ly.saturating_add(dy).saturating_mul(s);
+            let py1 = py0.saturating_add(s);
+            for dx in 0..dst_w {
+                let sx = (dx as usize * sw) / (dst_w as usize);
+                let idx = (sy * sw + sx) * 4;
+                let a = u32::from(argb_be[idx]);
+                if a == 0 {
+                    continue;
+                }
+                let r = u32::from(argb_be[idx + 1]);
+                let g = u32::from(argb_be[idx + 2]);
+                let b = u32::from(argb_be[idx + 3]);
+                let argb = (a << 24) | (r << 16) | (g << 8) | b;
+                let px0 = lx.saturating_add(dx).saturating_mul(s);
+                let px1 = px0.saturating_add(s);
+                self.blend_phys_block(px0, py0, px1, py1, argb, 255);
+            }
+        }
+    }
+
     fn rect_phys(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, argb: u32) {
         self.blend_phys_block(x0, y0, x1, y1, argb, 255);
     }
