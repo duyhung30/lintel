@@ -1,0 +1,295 @@
+use std::{env, fs, path::PathBuf};
+
+use serde::{Deserialize, Deserializer};
+use smithay_client_toolkit::shell::wlr_layer::Anchor;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BarPos {
+    #[default]
+    Top,
+    Bottom,
+    Left,
+    Right,
+}
+
+impl BarPos {
+    pub fn is_vertical(self) -> bool {
+        matches!(self, Self::Left | Self::Right)
+    }
+
+    pub fn anchor(self) -> Anchor {
+        match self {
+            Self::Top => Anchor::TOP | Anchor::LEFT | Anchor::RIGHT,
+            Self::Bottom => Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT,
+            Self::Left => Anchor::LEFT | Anchor::TOP | Anchor::BOTTOM,
+            Self::Right => Anchor::RIGHT | Anchor::TOP | Anchor::BOTTOM,
+        }
+    }
+}
+
+const DEFAULT_BG: u32 = 0xFF18_1825;
+const DEFAULT_PANEL: u32 = 0xFF1E_1E2E;
+const DEFAULT_TEXT: u32 = 0xFFCD_D6F4;
+const DEFAULT_DIM: u32 = 0xFF6C_7086;
+const DEFAULT_ACCENT: u32 = 0xFF89_B4FA;
+const DEFAULT_OK: u32 = 0xFFA6_E3A1;
+const DEFAULT_WARN: u32 = 0xFFF9_E2AF;
+const DEFAULT_ERR: u32 = 0xFFF3_8BA8;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct Theme {
+    #[serde(deserialize_with = "de_color_bg")]
+    pub bg: u32,
+    #[serde(deserialize_with = "de_color_panel")]
+    pub panel: u32,
+    #[serde(deserialize_with = "de_color_text")]
+    pub text: u32,
+    #[serde(deserialize_with = "de_color_dim")]
+    pub dim: u32,
+    #[serde(deserialize_with = "de_color_accent")]
+    pub accent: u32,
+    #[serde(deserialize_with = "de_color_ok")]
+    pub ok: u32,
+    #[serde(deserialize_with = "de_color_warn")]
+    pub warn: u32,
+    #[serde(deserialize_with = "de_color_err")]
+    pub err: u32,
+}
+
+impl Default for Theme {
+    fn default() -> Self {
+        Self {
+            bg: DEFAULT_BG,
+            panel: DEFAULT_PANEL,
+            text: DEFAULT_TEXT,
+            dim: DEFAULT_DIM,
+            accent: DEFAULT_ACCENT,
+            ok: DEFAULT_OK,
+            warn: DEFAULT_WARN,
+            err: DEFAULT_ERR,
+        }
+    }
+}
+
+fn parse_hex_color(raw: &str) -> Option<u32> {
+    let hex = raw.trim().strip_prefix('#')?;
+    match hex.len() {
+        6 => {
+            let rgb = u32::from_str_radix(hex, 16).ok()?;
+            Some(0xFF00_0000 | rgb)
+        }
+        8 => {
+            let rgba = u32::from_str_radix(hex, 16).ok()?;
+            let rgb = rgba >> 8;
+            let a = rgba & 0xFF;
+            Some((a << 24) | rgb)
+        }
+        _ => None,
+    }
+}
+
+fn de_hex_or<'de, D>(deserializer: D, fallback: u32) -> Result<u32, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let val = serde_json::Value::deserialize(deserializer)?;
+    if let Some(s) = val.as_str() {
+        if let Some(c) = parse_hex_color(s) {
+            return Ok(c);
+        }
+        eprintln!("lintel: invalid color '{s}', falling back to default");
+        return Ok(fallback);
+    }
+    eprintln!("lintel: expected hex color string, falling back to default");
+    Ok(fallback)
+}
+
+fn de_color_bg<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    de_hex_or(d, DEFAULT_BG)
+}
+fn de_color_panel<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    de_hex_or(d, DEFAULT_PANEL)
+}
+fn de_color_text<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    de_hex_or(d, DEFAULT_TEXT)
+}
+fn de_color_dim<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    de_hex_or(d, DEFAULT_DIM)
+}
+fn de_color_accent<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    de_hex_or(d, DEFAULT_ACCENT)
+}
+fn de_color_ok<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    de_hex_or(d, DEFAULT_OK)
+}
+fn de_color_warn<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    de_hex_or(d, DEFAULT_WARN)
+}
+fn de_color_err<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    de_hex_or(d, DEFAULT_ERR)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub bar_pos: BarPos,
+    pub bar_h: u32,
+    pub bar_margin: i32,
+    pub bar_float: bool,
+    pub opaque: bool,
+    pub theme: Theme,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            bar_pos: BarPos::Top,
+            bar_h: 32,
+            bar_margin: 0,
+            bar_float: false,
+            opaque: true,
+            theme: Theme::default(),
+        }
+    }
+}
+
+impl Settings {
+    pub fn config_path() -> Option<PathBuf> {
+        if let Some(xdg) = env::var_os("XDG_CONFIG_HOME") {
+            if !xdg.is_empty() {
+                return Some(PathBuf::from(xdg).join("lintel").join("config.json"));
+            }
+        }
+        env::var_os("HOME")
+            .map(|h| PathBuf::from(h).join(".config").join("lintel").join("config.json"))
+    }
+
+    pub fn load() -> Self {
+        let Some(path) = Self::config_path() else {
+            return Self::default();
+        };
+        let Ok(raw) = fs::read_to_string(&path) else {
+            return Self::default();
+        };
+        Self::from_json_str(&raw)
+    }
+
+    pub fn from_json_str(raw: &str) -> Self {
+        match serde_json::from_str::<Settings>(raw) {
+            Ok(mut s) => {
+                if s.bar_h == 0 {
+                    eprintln!("lintel: bar_h must be > 0, falling back to 32");
+                    s.bar_h = 32;
+                }
+                s
+            }
+            Err(err) => {
+                eprintln!("lintel: invalid config.json ({err}), falling back to defaults");
+                Self::default()
+            }
+        }
+    }
+
+    pub fn exclusive_zone(&self) -> i32 {
+        let margin_excl = if self.bar_margin <= 0 {
+            0
+        } else if self.bar_float {
+            self.bar_margin.saturating_mul(2)
+        } else {
+            self.bar_margin
+        };
+        self.bar_h.min(i32::MAX as u32) as i32 + margin_excl
+    }
+
+    pub fn is_opaque(&self) -> bool {
+        self.opaque && (self.theme.bg >> 24) == 0xFF && !self.bar_float
+    }
+
+    pub fn layer_margins(&self) -> (i32, i32, i32, i32) {
+        let m = self.bar_margin.max(0);
+        if m == 0 {
+            return (0, 0, 0, 0);
+        }
+        if self.bar_float {
+            return (m, m, m, m);
+        }
+        match self.bar_pos {
+            BarPos::Top => (m, m, 0, m),
+            BarPos::Bottom => (0, m, m, m),
+            BarPos::Left => (m, 0, m, m),
+            BarPos::Right => (m, m, m, 0),
+        }
+    }
+}
+
+pub fn argb_to_xrgb_bytes(argb: u32) -> [u8; 4] {
+    let r = ((argb >> 16) & 0xFF) as u8;
+    let g = ((argb >> 8) & 0xFF) as u8;
+    let b = (argb & 0xFF) as u8;
+    [b, g, r, 0xFF]
+}
+
+pub fn argb_to_premul_bytes(argb: u32) -> [u8; 4] {
+    let a = (argb >> 24) & 0xFF;
+    let r = (((argb >> 16) & 0xFF) * a + 127) / 255;
+    let g = (((argb >> 8) & 0xFF) * a + 127) / 255;
+    let b = ((argb & 0xFF) * a + 127) / 255;
+    [b as u8, g as u8, r as u8, a as u8]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hex_parsing_and_fallback() {
+        assert_eq!(parse_hex_color("#181825"), Some(0xFF18_1825));
+        assert_eq!(parse_hex_color("#18182580"), Some(0x8018_1825));
+        assert_eq!(parse_hex_color("invalid"), None);
+        assert_eq!(parse_hex_color("#12345"), None);
+
+        let s = Settings::from_json_str(r##"{"theme":{"bg":"bad","accent":"#11223344"}}"##);
+        assert_eq!(s.theme.bg, DEFAULT_BG);
+        assert_eq!(s.theme.accent, 0x4411_2233);
+    }
+
+    #[test]
+    fn exclusive_zone_and_opaque() {
+        let mut s = Settings::default();
+        assert_eq!(s.exclusive_zone(), 32);
+        assert!(s.is_opaque());
+
+        s.bar_margin = 6;
+        assert_eq!(s.exclusive_zone(), 38);
+        assert!(s.is_opaque());
+
+        s.bar_float = true;
+        assert_eq!(s.exclusive_zone(), 44);
+        assert!(!s.is_opaque());
+
+        s.bar_float = false;
+        s.theme.bg = 0xCC18_1825;
+        assert!(!s.is_opaque());
+    }
+
+    #[test]
+    fn deserializes_example_config() {
+        let raw = include_str!("../config.example.json");
+        let s = Settings::from_json_str(raw);
+        assert_eq!(s.bar_pos, BarPos::Top);
+        assert_eq!(s.bar_h, 32);
+        assert_eq!(s.bar_margin, 0);
+        assert!(!s.bar_float);
+        assert!(s.opaque);
+        assert_eq!(s.theme, Theme::default());
+    }
+
+    #[test]
+    fn color_byte_conversion() {
+        assert_eq!(argb_to_xrgb_bytes(0x8011_2233), [0x33, 0x22, 0x11, 0xFF]);
+        assert_eq!(argb_to_premul_bytes(0xFF11_2233), [0x33, 0x22, 0x11, 0xFF]);
+        assert_eq!(argb_to_premul_bytes(0x00FF_FFFF), [0x00, 0x00, 0x00, 0x00]);
+    }
+}
