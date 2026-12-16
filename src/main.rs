@@ -1,16 +1,23 @@
 mod app;
 mod canvas;
 mod config;
+mod data;
 mod font;
 mod icons;
+mod layout;
+mod modules;
+mod msg;
 mod render;
 mod surface;
+mod zones;
 
-use std::{collections::HashMap, process};
+use std::{collections::HashMap, process, time::Duration};
 
 use calloop::{
+    generic::Generic,
     signals::{Signal, Signals},
-    EventLoop,
+    timer::{TimeoutAction, Timer},
+    EventLoop, Interest, Mode, PostAction,
 };
 use calloop_wayland_source::WaylandSource;
 use smithay_client_toolkit::{
@@ -19,7 +26,13 @@ use smithay_client_toolkit::{
 };
 use wayland_client::{globals::registry_queue_init, Connection};
 
-use crate::{app::App, config::Settings, font::Fonts};
+use crate::{
+    app::App,
+    config::{InotifyWatch, Settings},
+    data::sysfs::{BatReader, CpuReader},
+    font::Fonts,
+    msg::{Clock, State},
+};
 
 fn main() {
     if let Err(err) = run() {
@@ -32,6 +45,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let set = Settings::load();
     let fonts = Fonts::load(&set.font_path, &set.font_fallbacks);
 
+    let bat_reader = BatReader::open();
+    let bat = bat_reader.as_ref().and_then(BatReader::read);
+    let cpu_reader = if set.has_module("cpu") { CpuReader::open() } else { None };
+    let st = State { set, clock: Clock::now(), bat, cpu: None };
+
     let conn = Connection::connect_to_env()?;
     let (globals, event_queue) = registry_queue_init::<App>(&conn)?;
     let qh = event_queue.handle();
@@ -42,29 +60,66 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let registry_state = RegistryState::new(&globals);
     let output_state = OutputState::new(&globals, &qh);
 
+    let mut event_loop: EventLoop<App> = EventLoop::try_new()?;
+    let loop_handle = event_loop.handle();
+
     let mut app = App {
         conn: conn.clone(),
         qh,
+        loop_handle: loop_handle.clone(),
         registry_state,
         compositor_state,
         output_state,
         shm,
         layer_shell,
-        set,
+        st,
         fonts,
         bars: HashMap::new(),
+        bat_reader,
+        cpu_reader,
+        clock_token: None,
+        cpu_token: None,
         exit: false,
     };
-
-    let mut event_loop: EventLoop<App> = EventLoop::try_new()?;
-    let loop_handle = event_loop.handle();
 
     let signals = Signals::new(&[Signal::SIGTERM, Signal::SIGINT])?;
     loop_handle.insert_source(signals, |_, _, app| {
         app.exit = true;
     })?;
 
-    WaylandSource::new(conn.clone(), event_queue).insert(loop_handle)?;
+    WaylandSource::new(conn.clone(), event_queue).insert(loop_handle.clone())?;
+
+    app.install_clock_timer();
+    app.sync_cpu_timer();
+
+    if app.bat_reader.is_some() {
+        let bat_timer = Timer::from_duration(Duration::from_secs(30));
+        loop_handle.insert_source(bat_timer, |_, _, app| {
+            if let Some(reader) = app.bat_reader.as_ref() {
+                let next = reader.read();
+                if next != app.st.bat {
+                    app.st.bat = next;
+                    app.mark_all_dirty();
+                }
+            }
+            TimeoutAction::ToDuration(Duration::from_secs(30))
+        })?;
+    }
+
+    if let Some(dir) = Settings::config_dir() {
+        if let Some(watch) = InotifyWatch::new(dir) {
+            let source = Generic::new(watch, Interest::READ, Mode::Level);
+            loop_handle.insert_source(source, |_, watch, app| {
+                // SAFETY: `watch` is only mutated (not dropped or closed) via its inner fields.
+                let changed = unsafe { watch.get_mut() }.poll_config_changed("config.json");
+                if changed {
+                    let new_set = Settings::load();
+                    app.apply_config_reload(new_set);
+                }
+                Ok(PostAction::Continue)
+            })?;
+        }
+    }
 
     conn.flush()?;
 

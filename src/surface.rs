@@ -11,7 +11,7 @@ use wayland_client::{
     QueueHandle,
 };
 
-use crate::{app::App, config::Settings};
+use crate::{app::App, config::Settings, msg::Rect, zones::Zones};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SKind {
@@ -34,6 +34,8 @@ pub struct Surf {
     pub scale: i32,
     pub pool: Option<SlotPool>,
     pub last_slot_ptr: usize,
+    pub zones: Zones,
+    pub mod_rects: Vec<Rect>,
     pub dirty: bool,
     pub full_redraw: bool,
     pub configured: bool,
@@ -64,6 +66,30 @@ impl Surf {
             Some(output),
         );
 
+        let surf = Self {
+            kind: SKind::Bar,
+            role: SurfaceRole::Layer(layer),
+            out_id,
+            out_name,
+            w: 0,
+            h: 0,
+            scale,
+            pool: None,
+            last_slot_ptr: 0,
+            zones: Zones::new(),
+            mod_rects: Vec::new(),
+            dirty: false,
+            full_redraw: true,
+            configured: false,
+            frame_pending: false,
+        };
+        surf.apply_bar_geom(set);
+        surf.wl_surface().commit();
+        surf
+    }
+
+    pub fn apply_bar_geom(&self, set: &Settings) {
+        let SurfaceRole::Layer(layer) = &self.role;
         layer.set_anchor(set.bar_pos.anchor());
         if set.bar_pos.is_vertical() {
             layer.set_size(set.bar_h, 0);
@@ -75,23 +101,6 @@ impl Surf {
         layer.set_margin(mt, mr, mb, ml);
         layer.set_exclusive_zone(set.exclusive_zone());
         layer.set_keyboard_interactivity(KeyboardInteractivity::None);
-        layer.commit();
-
-        Self {
-            kind: SKind::Bar,
-            role: SurfaceRole::Layer(layer),
-            out_id,
-            out_name,
-            w: 0,
-            h: 0,
-            scale,
-            pool: None,
-            last_slot_ptr: 0,
-            dirty: false,
-            full_redraw: true,
-            configured: false,
-            frame_pending: false,
-        }
     }
 
     pub fn wl_surface(&self) -> &wl_surface::WlSurface {

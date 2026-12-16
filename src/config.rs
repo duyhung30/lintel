@@ -1,4 +1,14 @@
-use std::{env, fs, path::PathBuf};
+use std::{
+    collections::HashMap,
+    env,
+    ffi::CString,
+    fs,
+    os::{
+        fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd},
+        unix::ffi::OsStrExt,
+    },
+    path::{Path, PathBuf},
+};
 
 use serde::{Deserialize, Deserializer};
 use smithay_client_toolkit::shell::wlr_layer::Anchor;
@@ -146,26 +156,41 @@ pub struct Settings {
     pub bar_margin: i32,
     pub bar_float: bool,
     pub opaque: bool,
+    pub show_seconds: bool,
     pub pixel_font: bool,
+    pub osd_timeout_ms: u64,
+    pub bar_left: Vec<String>,
+    pub bar_center: Vec<String>,
+    pub bar_right: Vec<String>,
     pub font_px: u32,
     pub font_path: String,
     pub font_fallbacks: Vec<String>,
     pub theme: Theme,
+    pub popup: HashMap<String, String>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
+        let mut popup = HashMap::new();
+        popup.insert("clock".to_string(), "cal".to_string());
+        popup.insert("vol".to_string(), "sound".to_string());
         Self {
             bar_pos: BarPos::Top,
             bar_h: 32,
             bar_margin: 0,
             bar_float: false,
             opaque: true,
+            show_seconds: false,
             pixel_font: false,
+            osd_timeout_ms: 1500,
+            bar_left: vec!["ws".to_string(), "title".to_string()],
+            bar_center: vec!["clock".to_string()],
+            bar_right: vec!["cpu".to_string(), "vol".to_string(), "bat".to_string()],
             font_px: 14,
             font_path: "/usr/share/fonts/TTF/DejaVuSansMono.ttf".to_string(),
             font_fallbacks: Vec::new(),
             theme: Theme::default(),
+            popup,
         }
     }
 }
@@ -179,6 +204,16 @@ impl Settings {
         }
         env::var_os("HOME")
             .map(|h| PathBuf::from(h).join(".config").join("lintel").join("config.json"))
+    }
+
+    pub fn config_dir() -> Option<PathBuf> {
+        Self::config_path().and_then(|p| p.parent().map(Path::to_path_buf))
+    }
+
+    pub fn has_module(&self, id: &str) -> bool {
+        self.bar_left.iter().any(|m| m == id)
+            || self.bar_center.iter().any(|m| m == id)
+            || self.bar_right.iter().any(|m| m == id)
     }
 
     pub fn load() -> Self {
@@ -258,6 +293,126 @@ pub fn argb_to_premul_bytes(argb: u32) -> [u8; 4] {
     [b as u8, g as u8, r as u8, a as u8]
 }
 
+pub struct InotifyWatch {
+    fd: OwnedFd,
+    wd: i32,
+    watching_parent: bool,
+    dir: PathBuf,
+}
+
+impl AsFd for InotifyWatch {
+    fn as_fd(&self) -> BorrowedFd<'_> {
+        self.fd.as_fd()
+    }
+}
+
+impl InotifyWatch {
+    pub fn new(dir: PathBuf) -> Option<Self> {
+        // SAFETY: `inotify_init1` takes integer flags and returns a new fd or -1.
+        let raw_fd = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
+        if raw_fd < 0 {
+            return None;
+        }
+        // SAFETY: `raw_fd` was just returned as a valid owned fd by `inotify_init1`.
+        let fd = unsafe { OwnedFd::from_raw_fd(raw_fd) };
+
+        if dir.is_dir() {
+            let wd = add_watch(
+                fd.as_raw_fd(),
+                &dir,
+                libc::IN_CLOSE_WRITE | libc::IN_MOVED_TO | libc::IN_CREATE,
+            );
+            if wd < 0 {
+                return None;
+            }
+            return Some(Self { fd, wd, watching_parent: false, dir });
+        }
+
+        if let Some(parent) = dir.parent() {
+            if parent.is_dir() {
+                let wd = add_watch(fd.as_raw_fd(), parent, libc::IN_CREATE | libc::IN_MOVED_TO);
+                if wd >= 0 {
+                    return Some(Self { fd, wd, watching_parent: true, dir });
+                }
+            }
+        }
+        None
+    }
+
+    pub fn poll_config_changed(&mut self, target_file: &str) -> bool {
+        let mut buf = [0u8; 4096];
+        let mut changed = false;
+
+        loop {
+            // SAFETY: reading into valid stack buffer from valid owned inotify fd.
+            let n = unsafe { libc::read(self.fd.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len()) };
+            if n < 0 {
+                let err = std::io::Error::last_os_error();
+                if err.kind() == std::io::ErrorKind::Interrupted {
+                    continue;
+                }
+                break;
+            }
+            if n == 0 {
+                break;
+            }
+
+            let total = n as usize;
+            let mut offset = 0usize;
+            let header_size = std::mem::size_of::<libc::inotify_event>();
+
+            while offset + header_size <= total {
+                // SAFETY: `offset + header_size <= total` guarantees bounds for unaligned read.
+                let ev = unsafe {
+                    std::ptr::read_unaligned(buf.as_ptr().add(offset).cast::<libc::inotify_event>())
+                };
+                let name_start = offset + header_size;
+                let name_len = ev.len as usize;
+                let next_offset = name_start.saturating_add(name_len).min(total);
+                let name_slice = &buf[name_start..next_offset];
+                let end = name_slice.iter().position(|&b| b == 0).unwrap_or(name_slice.len());
+                let name = &name_slice[..end];
+
+                if self.watching_parent {
+                    if self.dir.is_dir() {
+                        let new_wd = add_watch(
+                            self.fd.as_raw_fd(),
+                            &self.dir,
+                            libc::IN_CLOSE_WRITE | libc::IN_MOVED_TO | libc::IN_CREATE,
+                        );
+                        if new_wd >= 0 {
+                            // SAFETY: removing old watch descriptor on valid inotify fd.
+                            unsafe { libc::inotify_rm_watch(self.fd.as_raw_fd(), self.wd) };
+                            self.wd = new_wd;
+                            self.watching_parent = false;
+                            if self.dir.join(target_file).exists() {
+                                changed = true;
+                            }
+                        }
+                    }
+                } else if name == target_file.as_bytes() {
+                    changed = true;
+                }
+
+                offset = next_offset;
+                if name_len == 0 && offset == name_start {
+                    offset = name_start;
+                }
+            }
+        }
+
+        changed
+    }
+}
+
+fn add_watch(inotify_fd: i32, path: &Path, mask: u32) -> i32 {
+    let Ok(c_path) = CString::new(path.as_os_str().as_bytes()) else {
+        return -1;
+    };
+    // SAFETY: `c_path` is NUL-terminated and `inotify_fd` is valid.
+    unsafe { libc::inotify_add_watch(inotify_fd, c_path.as_ptr(), mask) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -306,7 +461,34 @@ mod tests {
         assert_eq!(s.font_px, 14);
         assert!(!s.font_path.is_empty());
         assert!(s.font_fallbacks.is_empty());
+        assert_eq!(s.bar_left, vec!["ws", "title"]);
+        assert_eq!(s.bar_center, vec!["clock"]);
+        assert_eq!(s.bar_right, vec!["cpu", "vol", "bat"]);
+        assert!(s.has_module("cpu"));
+        assert!(!s.has_module("tray"));
         assert_eq!(s.theme, Theme::default());
+    }
+
+    #[test]
+    fn inotify_detects_atomic_rename_saves() {
+        let dir = std::env::temp_dir().join(format!("lintel-inotify-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let mut watch = InotifyWatch::new(dir.clone()).unwrap();
+        let tmp = dir.join("config.json.tmp");
+        let target = dir.join("config.json");
+
+        fs::write(&tmp, br#"{"bar_h":36}"#).unwrap();
+        fs::rename(&tmp, &target).unwrap();
+        assert!(watch.poll_config_changed("config.json"));
+        assert!(!watch.poll_config_changed("config.json"));
+
+        fs::write(&tmp, br#"{"bar_h":40}"#).unwrap();
+        fs::rename(&tmp, &target).unwrap();
+        assert!(watch.poll_config_changed("config.json"));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

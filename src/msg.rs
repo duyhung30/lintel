@@ -1,0 +1,146 @@
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use crate::config::Settings;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Rect {
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+}
+
+impl Rect {
+    #[allow(dead_code)]
+    pub fn has(&self, p: (f64, f64)) -> bool {
+        if self.w <= 0 || self.h <= 0 {
+            return false;
+        }
+        let x0 = f64::from(self.x);
+        let y0 = f64::from(self.y);
+        let x1 = f64::from(self.x + self.w);
+        let y1 = f64::from(self.y + self.h);
+        p.0 >= x0 && p.0 < x1 && p.1 >= y0 && p.1 < y1
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Clock {
+    pub year: i32,
+    pub month: u8,
+    pub day: u8,
+    pub weekday: u8,
+    pub h: u8,
+    pub m: u8,
+    pub s: u8,
+}
+
+impl Clock {
+    pub fn now() -> Self {
+        let now_secs = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs() as libc::time_t)
+            .unwrap_or(0);
+        // SAFETY: `tm` is zero-initialized and `localtime_r` writes into valid stack memory.
+        let tm = unsafe {
+            let mut tm: libc::tm = std::mem::zeroed();
+            libc::localtime_r(&now_secs, &mut tm);
+            tm
+        };
+        Self {
+            year: tm.tm_year + 1900,
+            month: (tm.tm_mon + 1).clamp(1, 12) as u8,
+            day: tm.tm_mday.clamp(1, 31) as u8,
+            weekday: tm.tm_wday.clamp(0, 6) as u8,
+            h: tm.tm_hour.clamp(0, 23) as u8,
+            m: tm.tm_min.clamp(0, 59) as u8,
+            s: tm.tm_sec.clamp(0, 60) as u8,
+        }
+    }
+
+    pub fn duration_until_next_tick(show_seconds: bool) -> Duration {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or(Duration::ZERO);
+        let subsec = Duration::from_nanos(u64::from(now.subsec_nanos()));
+        if show_seconds {
+            Duration::from_secs(1).saturating_sub(subsec).saturating_add(Duration::from_millis(5))
+        } else {
+            let sec_in_min = now.as_secs() % 60;
+            Duration::from_secs(60 - sec_in_min)
+                .saturating_sub(subsec)
+                .saturating_add(Duration::from_millis(5))
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Bat {
+    pub pct: u8,
+    pub charging: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Cpu {
+    pub pct: u8,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Act {
+    Popup(&'static str),
+    PopupToggle(&'static str),
+    VolUp,
+    VolDown,
+    VolMute,
+    VolSet(u8),
+    SinkSelect(String),
+    CalPrevMonth,
+    CalNextMonth,
+    WsGo(i64),
+    WsStep(i8),
+    ClosePopup,
+    Quit,
+}
+
+pub struct State {
+    pub set: Settings,
+    pub clock: Clock,
+    pub bat: Option<Bat>,
+    pub cpu: Option<Cpu>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rect_hit_test() {
+        let r = Rect { x: 10, y: 20, w: 30, h: 12 };
+        assert!(r.has((10.0, 20.0)));
+        assert!(r.has((39.9, 31.9)));
+        assert!(!r.has((9.9, 20.0)));
+        assert!(!r.has((40.0, 20.0)));
+        assert!(!r.has((10.0, 32.0)));
+        let empty = Rect { x: 0, y: 0, w: 0, h: 10 };
+        assert!(!empty.has((0.0, 0.0)));
+    }
+
+    #[test]
+    fn clock_tick_durations_within_bounds() {
+        let min_d = Clock::duration_until_next_tick(false);
+        assert!(min_d <= Duration::from_secs(61));
+        assert!(min_d >= Duration::from_millis(5));
+
+        let sec_d = Clock::duration_until_next_tick(true);
+        assert!(sec_d <= Duration::from_millis(1100));
+        assert!(sec_d >= Duration::from_millis(5));
+    }
+
+    #[test]
+    fn clock_now_valid_ranges() {
+        let c = Clock::now();
+        assert!(c.year >= 1970);
+        assert!((1..=12).contains(&c.month));
+        assert!((1..=31).contains(&c.day));
+        assert!(c.h <= 23 && c.m <= 59 && c.s <= 60);
+    }
+}
