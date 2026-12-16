@@ -65,10 +65,10 @@ impl Module for PowerMod {
     const ID: &'static str = "power";
 
     fn measure(st: &State, _out_name: &str, f: &Fonts, scale: i32, vertical: bool) -> i32 {
-        measure_with_label("PWR", st, f, scale, vertical)
+        measure_with_label("BAT", st, f, scale, vertical)
     }
 
     fn draw(ui: &mut Ui<'_, '_>, st: &State, _out_name: &str, r: Rect, vertical: bool) {
-        draw_with_label("PWR", ui, st, r, vertical);
+        draw_with_label("BAT", ui, st, r, vertical);
     }
 }

@@ -12,19 +12,6 @@ const PAD_X: i32 = 10;
 const BOX_H: i32 = 22;
 const V_LINE_GAP: i32 = 2;
 
-fn weekday_abbr(wd: u8) -> &'static str {
-    match wd {
-        0 => "SU",
-        1 => "MO",
-        2 => "TU",
-        3 => "WE",
-        4 => "TH",
-        5 => "FR",
-        6 => "SA",
-        _ => "--",
-    }
-}
-
 fn format_time(st: &State) -> StackStr<12> {
     let mut s = StackStr::<12>::new();
     if st.set.show_seconds {
@@ -35,10 +22,10 @@ fn format_time(st: &State) -> StackStr<12> {
     s
 }
 
-fn format_date(st: &State) -> StackStr<16> {
-    let mut s = StackStr::<16>::new();
+fn format_date(st: &State) -> StackStr<12> {
+    let mut s = StackStr::<12>::new();
     let _ =
-        write!(s, " {} {:02}.{:02}", weekday_abbr(st.clock.weekday), st.clock.day, st.clock.month);
+        write!(s, "{:02}.{:02}.{:02}", st.clock.day, st.clock.month, st.clock.year.rem_euclid(100));
     s
 }
 
@@ -61,7 +48,7 @@ impl Module for ClockMod {
         let d_s = format_date(st);
         let tw = f.measure_text(t_s.as_str(), st.set.font_px, scale, st.set.pixel_font);
         let dw = f.measure_text(d_s.as_str(), st.set.font_px, scale, st.set.pixel_font);
-        PAD_X + tw + 6 + 2 + 4 + dw + PAD_X
+        PAD_X + tw + 6 + 2 + 6 + dw + PAD_X
     }
 
     fn draw(ui: &mut Ui<'_, '_>, st: &State, _out_name: &str, r: Rect, vertical: bool) {
@@ -143,7 +130,7 @@ impl Module for ClockMod {
         x += 6;
         // Crisp 2x2 pixel dot separator
         ui.cv.rect(x, by + (bh - 2) / 2, 2, 2, t.dim);
-        x += 2 + 4;
+        x += 2 + 6;
         ui.fonts.draw_text(
             ui.cv,
             d_s.as_str(),

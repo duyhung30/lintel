@@ -196,6 +196,7 @@ impl Default for Settings {
             osd_timeout_ms: 1500,
             bar_left: vec![
                 "launcher".to_string(),
+                "sep".to_string(),
                 "ws".to_string(),
                 "sep".to_string(),
                 "title".to_string(),
@@ -212,7 +213,7 @@ impl Default for Settings {
                 "sep".to_string(),
                 "power".to_string(),
             ],
-            font: Some("PixelCode-DemiBold".to_string()),
+            font: Some("PixelCode".to_string()),
             font_px: 14,
             font_path: String::new(),
             font_fallbacks: Vec::new(),
@@ -594,10 +595,10 @@ mod tests {
         assert!(!s.bar_float);
         assert!(s.opaque);
         assert!(s.pixel_font);
-        assert_eq!(s.font.as_deref(), Some("PixelCode-DemiBold"));
+        assert_eq!(s.font.as_deref(), Some("PixelCode"));
         assert_eq!(s.font_px, 14);
         assert!(s.font_fallbacks.is_empty());
-        assert_eq!(s.bar_left, vec!["launcher", "ws", "sep", "title"]);
+        assert_eq!(s.bar_left, vec!["launcher", "sep", "ws", "sep", "title"]);
         assert_eq!(s.bar_center, vec!["clock"]);
         assert_eq!(
             s.bar_right,

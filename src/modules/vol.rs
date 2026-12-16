@@ -10,7 +10,7 @@ use crate::{
 pub struct VolMod;
 
 const ICON_W: i32 = 12;
-const H_GAP: i32 = 3;
+const H_GAP: i32 = 5;
 const V_GAP: i32 = 2;
 
 fn format_vol(vol: &Vol) -> StackStr<8> {

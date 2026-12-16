@@ -76,13 +76,13 @@ pub fn popup_action_for(st: &State, mod_id: &str) -> Option<Act> {
     }
 }
 
-const SEG_COUNT: i32 = 8;
-const SEG_W: i32 = 2;
+const SEG_COUNT: i32 = 5;
+const SEG_W: i32 = 5;
 const SEG_H: i32 = 10;
 const SEG_GAP: i32 = 2;
 const SEG_TOTAL_W: i32 = SEG_COUNT * SEG_W + (SEG_COUNT - 1) * SEG_GAP;
-const METER_GAP_L: i32 = 4;
-const METER_GAP_R: i32 = 5;
+const METER_GAP_L: i32 = 5;
+const METER_GAP_R: i32 = 6;
 
 pub fn measure_segmented_meter(
     label: &str,
@@ -144,14 +144,10 @@ pub fn draw_segmented_meter(
     x += ui.fonts.draw_text(ui.cv, label, x, baseline_y, st.set.font_px, st.set.pixel_font, t.dim);
     x += METER_GAP_L;
 
-    let lit = if pct == 0 {
-        0
-    } else {
-        ((i32::from(pct.min(100)) * SEG_COUNT + 99) / 100).clamp(1, SEG_COUNT)
-    };
+    let lit = ((i32::from(pct.min(100)) * SEG_COUNT + 50) / 100).clamp(0, SEG_COUNT);
     let bar_y = r.y + (r.h - SEG_H) / 2;
     for i in 0..SEG_COUNT {
-        let col = if i < lit { active_col } else { 0xFF26_2626 };
+        let col = if i < lit { active_col } else { 0xFF3A_3A3A };
         ui.cv.rect(x + i * (SEG_W + SEG_GAP), bar_y, SEG_W, SEG_H, col);
     }
     x += SEG_TOTAL_W + METER_GAP_R;

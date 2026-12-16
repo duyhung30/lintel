@@ -9,8 +9,9 @@ use crate::{
 
 pub struct BacklightMod;
 
-const ICON_W: i32 = 12;
-const H_GAP: i32 = 4;
+const ICON_W: i32 = icons::BRIGHTNESS.w as i32;
+const ICON_H: i32 = icons::BRIGHTNESS.h as i32;
+const H_GAP: i32 = 5;
 const V_GAP: i32 = 2;
 
 fn format_bl(pct: u8) -> StackStr<8> {
@@ -28,7 +29,7 @@ impl Module for BacklightMod {
         };
         if vertical {
             let (_, line_h) = f.line_metrics(st.set.font_px, scale, st.set.pixel_font);
-            return ICON_W + V_GAP + line_h;
+            return ICON_H + V_GAP + line_h;
         }
         let s = format_bl(bl.pct);
         ICON_W + H_GAP + f.measure_text(s.as_str(), st.set.font_px, scale, st.set.pixel_font)
@@ -50,7 +51,7 @@ impl Module for BacklightMod {
                 ui.cv,
                 s.as_str(),
                 r.x + (r.w - tw) / 2,
-                r.y + ICON_W + V_GAP + ascent,
+                r.y + ICON_H + V_GAP + ascent,
                 st.set.font_px,
                 st.set.pixel_font,
                 t.text,
@@ -58,7 +59,7 @@ impl Module for BacklightMod {
             return;
         }
 
-        ui.cv.blit_icon_1bit(r.x, r.y + (r.h - ICON_W) / 2, &icons::BRIGHTNESS, t.text);
+        ui.cv.blit_icon_1bit(r.x, r.y + (r.h - ICON_H) / 2, &icons::BRIGHTNESS, t.text);
         ui.fonts.draw_text(
             ui.cv,
             s.as_str(),
