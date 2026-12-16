@@ -78,6 +78,7 @@ pub fn draw_surf(
             if !surf.full_redraw
                 && !slot_switched
                 && !st.set.bar_float
+                && st.popup.is_none()
                 && surf.dirty_mask != 0
                 && !surf.mod_rects.is_empty()
             {

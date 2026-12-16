@@ -2,9 +2,10 @@ use std::{
     fs::{self, File},
     os::fd::AsRawFd,
     path::Path,
+    process::{Command, Stdio},
 };
 
-use crate::msg::{Bat, Cpu};
+use crate::msg::{Backlight, Bat, Cpu, Ram, Temp};
 
 fn pread_stack(file: &File, buf: &mut [u8]) -> usize {
     // SAFETY: `file` is open and `buf` is valid writable memory of `buf.len()` bytes.
@@ -159,6 +160,167 @@ pub fn parse_proc_stat(bytes: &[u8]) -> Option<(u64, u64)> {
     Some((total, busy))
 }
 
+pub struct MemReader {
+    fd: File,
+}
+
+impl MemReader {
+    pub fn open() -> Option<Self> {
+        let fd = File::open("/proc/meminfo").ok()?;
+        Some(Self { fd })
+    }
+
+    pub fn read(&self) -> Option<Ram> {
+        let mut buf = [0u8; 512];
+        let n = pread_stack(&self.fd, &mut buf);
+        parse_meminfo(&buf[..n])
+    }
+}
+
+pub fn parse_meminfo(bytes: &[u8]) -> Option<Ram> {
+    let mut total_kb: Option<u64> = None;
+    let mut avail_kb: Option<u64> = None;
+
+    for line in bytes.split(|&b| b == b'\n') {
+        if let Some(rest) = line.strip_prefix(b"MemTotal:") {
+            total_kb = parse_first_u64(rest);
+        } else if let Some(rest) = line.strip_prefix(b"MemAvailable:") {
+            avail_kb = parse_first_u64(rest);
+        }
+        if total_kb.is_some() && avail_kb.is_some() {
+            break;
+        }
+    }
+
+    let total = total_kb?;
+    if total == 0 {
+        return None;
+    }
+    let avail = avail_kb.unwrap_or(0).min(total);
+    let used = total.saturating_sub(avail);
+    let pct = (used.saturating_mul(100) / total).min(100) as u8;
+    let used_mb = (used / 1024) as u32;
+    let total_mb = (total / 1024) as u32;
+    Some(Ram { pct, used_mb, total_mb })
+}
+
+fn parse_first_u64(bytes: &[u8]) -> Option<u64> {
+    let mut i = 0usize;
+    while i < bytes.len() && !bytes[i].is_ascii_digit() {
+        i += 1;
+    }
+    if i >= bytes.len() {
+        return None;
+    }
+    let mut val = 0u64;
+    while i < bytes.len() && bytes[i].is_ascii_digit() {
+        val = val.saturating_mul(10).saturating_add(u64::from(bytes[i] - b'0'));
+        i += 1;
+    }
+    Some(val)
+}
+
+pub struct TempReader {
+    fd: File,
+}
+
+impl TempReader {
+    pub fn open() -> Option<Self> {
+        let hwmon = Path::new("/sys/class/hwmon");
+        if let Ok(entries) = fs::read_dir(hwmon) {
+            let mut dirs: Vec<_> = entries.flatten().map(|e| e.path()).collect();
+            dirs.sort();
+            let priorities = ["k10temp", "coretemp", "zenpower", "cpu_thermal", "acpitz"];
+            for target_name in priorities {
+                for dir in &dirs {
+                    let Ok(name_raw) = fs::read_to_string(dir.join("name")) else {
+                        continue;
+                    };
+                    if name_raw.trim() == target_name {
+                        if let Ok(fd) = File::open(dir.join("temp1_input")) {
+                            return Some(Self { fd });
+                        }
+                    }
+                }
+            }
+            for dir in &dirs {
+                if let Ok(fd) = File::open(dir.join("temp1_input")) {
+                    return Some(Self { fd });
+                }
+            }
+        }
+        let fd = File::open("/sys/class/thermal/thermal_zone0/temp").ok()?;
+        Some(Self { fd })
+    }
+
+    pub fn read(&self) -> Option<Temp> {
+        let mut buf = [0u8; 32];
+        let n = pread_stack(&self.fd, &mut buf);
+        parse_millideg_c(&buf[..n]).map(|celsius| Temp { celsius })
+    }
+}
+
+pub fn parse_millideg_c(bytes: &[u8]) -> Option<u8> {
+    let val = parse_first_u64(trim_ascii(bytes))?;
+    let deg = if val >= 1000 { val / 1000 } else { val };
+    Some(deg.min(255) as u8)
+}
+
+pub struct BacklightReader {
+    fd: File,
+    max_brightness: u64,
+}
+
+impl BacklightReader {
+    pub fn open() -> Option<Self> {
+        let dir = Path::new("/sys/class/backlight");
+        let entries = fs::read_dir(dir).ok()?;
+        let mut paths: Vec<_> = entries.flatten().map(|e| e.path()).collect();
+        paths.sort();
+
+        for base in paths {
+            let Ok(max_raw) = fs::read_to_string(base.join("max_brightness")) else {
+                continue;
+            };
+            let Ok(max_brightness) = max_raw.trim().parse::<u64>() else {
+                continue;
+            };
+            if max_brightness == 0 {
+                continue;
+            }
+            let Ok(fd) = File::open(base.join("brightness")) else {
+                continue;
+            };
+            return Some(Self { fd, max_brightness });
+        }
+        None
+    }
+
+    pub fn read(&self) -> Option<Backlight> {
+        let mut buf = [0u8; 32];
+        let n = pread_stack(&self.fd, &mut buf);
+        let cur = parse_first_u64(trim_ascii(&buf[..n]))?;
+        let pct = (cur.saturating_mul(100) / self.max_brightness).min(100) as u8;
+        Some(Backlight { pct })
+    }
+}
+
+pub fn adjust_backlight(delta: i8) {
+    let arg = if delta >= 0 { "5%+" } else { "5%-" };
+    if let Ok(mut child) = Command::new("brightnessctl")
+        .env("LC_ALL", "C")
+        .args(["set", arg])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -189,5 +351,29 @@ mod tests {
         let mut reader = CpuReader::open().expect("/proc/stat should be readable");
         let sample = reader.read().expect("reading /proc/stat should succeed");
         assert!(sample.pct <= 100);
+    }
+
+    #[test]
+    fn parses_meminfo_and_millideg() {
+        let sample = b"MemTotal:       32768000 kB\nMemFree:         1000000 kB\nMemAvailable:   28672000 kB\n";
+        let ram = parse_meminfo(sample).unwrap();
+        assert_eq!(ram.total_mb, 32000);
+        assert_eq!(ram.used_mb, 4000);
+        assert_eq!(ram.pct, 12);
+
+        assert_eq!(parse_millideg_c(b"35250\n"), Some(35));
+        assert_eq!(parse_millideg_c(b"42\n"), Some(42));
+    }
+
+    #[test]
+    fn mem_and_temp_readers_open_live() {
+        let mem = MemReader::open().expect("/proc/meminfo should open");
+        let r = mem.read().expect("ram read should succeed");
+        assert!(r.total_mb > 0 && r.pct <= 100);
+
+        if let Some(tr) = TempReader::open() {
+            let t = tr.read().expect("temp read should succeed");
+            assert!(t.celsius > 0);
+        }
     }
 }

@@ -2,24 +2,43 @@ use std::fmt::Write as _;
 
 use crate::{
     font::Fonts,
-    icons,
-    modules::{Module, StackStr, Ui},
-    msg::{Act, Rect, State},
+    modules::{popup_action_for, Module, StackStr, Ui},
+    msg::{Rect, State},
 };
 
 pub struct ClockMod;
 
-const ICON_W: i32 = 12;
-const ICON_GAP: i32 = 5;
+const PAD_X: i32 = 10;
+const BOX_H: i32 = 22;
 const V_LINE_GAP: i32 = 2;
 
-fn format_clock(st: &State) -> StackStr<16> {
-    let mut s = StackStr::<16>::new();
+fn weekday_abbr(wd: u8) -> &'static str {
+    match wd {
+        0 => "SU",
+        1 => "MO",
+        2 => "TU",
+        3 => "WE",
+        4 => "TH",
+        5 => "FR",
+        6 => "SA",
+        _ => "--",
+    }
+}
+
+fn format_time(st: &State) -> StackStr<12> {
+    let mut s = StackStr::<12>::new();
     if st.set.show_seconds {
         let _ = write!(s, "{:02}:{:02}:{:02}", st.clock.h, st.clock.m, st.clock.s);
     } else {
         let _ = write!(s, "{:02}:{:02}", st.clock.h, st.clock.m);
     }
+    s
+}
+
+fn format_date(st: &State) -> StackStr<16> {
+    let mut s = StackStr::<16>::new();
+    let _ =
+        write!(s, " {} {:02}.{:02}", weekday_abbr(st.clock.weekday), st.clock.day, st.clock.month);
     s
 }
 
@@ -36,22 +55,29 @@ impl Module for ClockMod {
         if vertical {
             let (_, line_h) = f.line_metrics(st.set.font_px, scale, st.set.pixel_font);
             let lines = if st.set.show_seconds { 3 } else { 2 };
-            return line_h * lines + V_LINE_GAP * (lines - 1);
+            return line_h * lines + V_LINE_GAP * (lines - 1) + 8;
         }
-        let s = format_clock(st);
-        let tw = f.measure_text(s.as_str(), st.set.font_px, scale, st.set.pixel_font);
-        ICON_W + ICON_GAP + tw
+        let t_s = format_time(st);
+        let d_s = format_date(st);
+        let tw = f.measure_text(t_s.as_str(), st.set.font_px, scale, st.set.pixel_font);
+        let dw = f.measure_text(d_s.as_str(), st.set.font_px, scale, st.set.pixel_font);
+        PAD_X + tw + 6 + 2 + 4 + dw + PAD_X
     }
 
     fn draw(ui: &mut Ui<'_, '_>, st: &State, _out_name: &str, r: Rect, vertical: bool) {
-        ui.zones.push(ui.slot, r, Act::PopupToggle("cal"));
+        if let Some(act) = popup_action_for(st, Self::ID) {
+            ui.zones.push(ui.slot, r, act);
+        }
         let (ascent, line_h) = ui.fonts.line_metrics(st.set.font_px, ui.scale, st.set.pixel_font);
         let t = &st.set.theme;
 
         if vertical {
+            ui.cv.rect(r.x + 3, r.y, r.w - 6, r.h, 0xFF12_1212);
+            ui.cv.outline(r.x + 3, r.y, r.w - 6, r.h, 1, t.border);
+
             let hh = format_two(st.clock.h);
             let mm = format_two(st.clock.m);
-            let mut y = r.y;
+            let mut y = r.y + 4;
 
             let hw =
                 ui.fonts.measure_text(hh.as_str(), st.set.font_px, ui.scale, st.set.pixel_font);
@@ -75,7 +101,7 @@ impl Module for ClockMod {
                 y + ascent,
                 st.set.font_px,
                 st.set.pixel_font,
-                t.accent,
+                t.dim,
             );
 
             if st.set.show_seconds {
@@ -96,18 +122,36 @@ impl Module for ClockMod {
             return;
         }
 
-        let s = format_clock(st);
-        let icon_y = r.y + (r.h - ICON_W) / 2;
-        let baseline_y = r.y + (r.h - line_h) / 2 + ascent;
-        ui.cv.blit_icon_1bit(r.x, icon_y, &icons::CLOCK, t.accent);
-        ui.fonts.draw_text(
+        let bh = BOX_H.min(r.h - 4).max(line_h + 4);
+        let by = r.y + (r.h - bh) / 2;
+        ui.cv.rect(r.x, by, r.w, bh, 0xFF12_1212);
+        ui.cv.outline(r.x, by, r.w, bh, 1, 0xFF33_3333);
+
+        let t_s = format_time(st);
+        let d_s = format_date(st);
+        let baseline_y = by + (bh - line_h) / 2 + ascent;
+        let mut x = r.x + PAD_X;
+        x += ui.fonts.draw_text(
             ui.cv,
-            s.as_str(),
-            r.x + ICON_W + ICON_GAP,
+            t_s.as_str(),
+            x,
             baseline_y,
             st.set.font_px,
             st.set.pixel_font,
             t.text,
+        );
+        x += 6;
+        // Crisp 2x2 pixel dot separator
+        ui.cv.rect(x, by + (bh - 2) / 2, 2, 2, t.dim);
+        x += 2 + 4;
+        ui.fonts.draw_text(
+            ui.cv,
+            d_s.as_str(),
+            x,
+            baseline_y,
+            st.set.font_px,
+            st.set.pixel_font,
+            t.dim,
         );
     }
 }

@@ -39,14 +39,14 @@ use crate::{
     app::App,
     config::{InotifyWatch, Settings},
     data::{
-        sysfs::{BatReader, CpuReader},
+        sysfs::{BacklightReader, BatReader, CpuReader, MemReader, TempReader},
         vol::start_volume_worker,
         CompositorKind,
     },
     font::Fonts,
     input::InputState,
     layout::DIRTY_BAT,
-    msg::{Clock, State, Vol, WorkerMsg},
+    msg::{Clock, State, SysHistory, Vol, WorkerMsg},
 };
 
 fn main() {
@@ -74,16 +74,35 @@ fn main() {
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let set = Settings::load();
-    let fonts = Fonts::load(&set.font_path, &set.font_fallbacks);
+    let fonts = Fonts::load_from_settings(&set);
 
     let bat_reader = BatReader::open();
     let bat = bat_reader.as_ref().and_then(BatReader::read);
     let cpu_reader = if set.has_module("cpu") { CpuReader::open() } else { None };
+    let mem_reader = if set.has_module("ram") { MemReader::open() } else { None };
+    let temp_reader = if set.has_module("temp") { TempReader::open() } else { None };
+    let backlight_reader = if set.has_module("backlight") { BacklightReader::open() } else { None };
+
+    let ram = mem_reader.as_ref().and_then(MemReader::read);
+    let temp = temp_reader.as_ref().and_then(TempReader::read);
+    let backlight = backlight_reader.as_ref().and_then(BacklightReader::read);
+    let mut sys_hist = SysHistory::default();
+    if let Some(r) = ram {
+        sys_hist.push_ram(r.pct);
+    }
+    if let Some(t) = temp {
+        sys_hist.push_temp(t.celsius);
+    }
+
     let st = State {
         set,
         clock: Clock::now(),
         bat,
         cpu: None,
+        ram,
+        temp,
+        backlight,
+        sys_hist,
         vol: Vol::default(),
         vol_known: false,
         ws: Vec::new(),
@@ -141,11 +160,16 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         osd_surf: None,
         bat_reader,
         cpu_reader,
+        mem_reader,
+        temp_reader,
+        backlight_reader,
         vol_ctrl,
         #[cfg(feature = "tray")]
         tray_ctrl,
         clock_token: None,
-        cpu_token: None,
+        sys_token: None,
+        bl_token: None,
+        bl_refresh_token: None,
         osd_token: None,
         compositor_kind,
         compositor_backend: None,
@@ -163,7 +187,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     WaylandSource::new(conn.clone(), event_queue).insert(loop_handle.clone())?;
 
     app.install_clock_timer();
-    app.sync_cpu_timer();
+    app.sync_sys_timer();
+    app.sync_backlight_timer();
     app.connect_compositor();
 
     if app.bat_reader.is_some() {

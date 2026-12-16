@@ -1,5 +1,6 @@
 use crate::{
     canvas::Canvas,
+    config::BarPos,
     font::Fonts,
     modules::{self, Ui},
     msg::{Rect, State},
@@ -17,13 +18,19 @@ pub const DIRTY_WS: u16 = 1 << 4;
 pub const DIRTY_TITLE: u16 = 1 << 5;
 #[allow(dead_code)]
 pub const DIRTY_TRAY: u16 = 1 << 6;
+pub const DIRTY_RAM: u16 = 1 << 7;
+pub const DIRTY_TEMP: u16 = 1 << 8;
+pub const DIRTY_BACKLIGHT: u16 = 1 << 9;
 pub const DIRTY_ALL: u16 = 0xFFFF;
 
 pub fn module_dirty_bit(id: &str) -> u16 {
     match id {
         "clock" => DIRTY_CLOCK,
-        "bat" => DIRTY_BAT,
+        "bat" | "power" => DIRTY_BAT,
         "cpu" => DIRTY_CPU,
+        "ram" => DIRTY_RAM,
+        "temp" => DIRTY_TEMP,
+        "backlight" => DIRTY_BACKLIGHT,
         "vol" => DIRTY_VOL,
         "ws" => DIRTY_WS,
         "title" => DIRTY_TITLE,
@@ -131,6 +138,26 @@ pub fn draw_bar(
             slot += 1;
         }
     }
+
+    if !st.set.bar_float {
+        let border = st.set.theme.border;
+        match st.set.bar_pos {
+            BarPos::Top => cv.rect(0, (h - 1).max(0), w, 1, border),
+            BarPos::Bottom => cv.rect(0, 0, w, 1, border),
+            BarPos::Left => cv.rect((w - 1).max(0), 0, 1, h, border),
+            BarPos::Right => cv.rect(0, 0, 1, h, border),
+        }
+    }
+
+    if let Some(p) = st.popup.as_ref().filter(|p| p.out_name == out_name) {
+        let accent = st.set.theme.accent;
+        match st.set.bar_pos {
+            BarPos::Top => cv.rect(p.anchor_rect.x, (h - 1).max(0), p.anchor_rect.w, 1, accent),
+            BarPos::Bottom => cv.rect(p.anchor_rect.x, 0, p.anchor_rect.w, 1, accent),
+            BarPos::Left => cv.rect((w - 1).max(0), p.anchor_rect.y, 1, p.anchor_rect.h, accent),
+            BarPos::Right => cv.rect(0, p.anchor_rect.y, 1, p.anchor_rect.h, accent),
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -195,11 +222,21 @@ pub fn try_partial_redraw(
             }
             let r = prev_rects[slot];
             if (dirty_mask & module_dirty_bit(id)) != 0 {
-                cv.clear_rect(r.x, r.y, r.w, r.h, st.set.theme.bg);
+                let cr = if st.set.bar_float {
+                    r
+                } else {
+                    match st.set.bar_pos {
+                        BarPos::Top => Rect { x: r.x, y: r.y, w: r.w, h: (r.h - 1).max(0) },
+                        BarPos::Bottom => Rect { x: r.x, y: r.y + 1, w: r.w, h: (r.h - 1).max(0) },
+                        BarPos::Left => Rect { x: r.x, y: r.y, w: (r.w - 1).max(0), h: r.h },
+                        BarPos::Right => Rect { x: r.x + 1, y: r.y, w: (r.w - 1).max(0), h: r.h },
+                    }
+                };
+                cv.clear_rect(cr.x, cr.y, cr.w, cr.h, st.set.theme.bg);
                 zones.begin_slot(slot);
                 let mut ui = Ui { cv, fonts, zones, slot, scale };
                 modules::draw_module(id, &mut ui, st, out_name, r, vertical);
-                damaged_out.push(r);
+                damaged_out.push(cr);
             }
             pos += size + GAP_MOD;
             let _ = pos;
@@ -216,7 +253,7 @@ mod tests {
     use super::*;
     use crate::{
         config::Settings,
-        msg::{Bat, Clock, Cpu, Vol},
+        msg::{Bat, Clock, Cpu, SysHistory, Vol},
     };
 
     const TEST_FONT: &str = "/usr/share/fonts/TTF/DejaVuSansMono.ttf";
@@ -249,6 +286,10 @@ mod tests {
             clock: Clock { year: 2026, month: 12, day: 16, weekday: 3, h: 22, m: 50, s: 10 },
             bat: Some(Bat { pct: 88, charging: false }),
             cpu: Some(Cpu { pct: 23 }),
+            ram: None,
+            temp: None,
+            backlight: None,
+            sys_hist: SysHistory::default(),
             vol: Vol::default(),
             vol_known: false,
             ws: Vec::new(),
@@ -297,6 +338,10 @@ mod tests {
             clock: Clock { year: 2026, month: 12, day: 16, weekday: 3, h: 12, m: 34, s: 0 },
             bat: Some(Bat { pct: 80, charging: false }),
             cpu: Some(Cpu { pct: 12 }),
+            ram: None,
+            temp: None,
+            backlight: None,
+            sys_hist: SysHistory::default(),
             vol: Vol::default(),
             vol_known: false,
             ws: Vec::new(),
@@ -336,7 +381,10 @@ mod tests {
                 DIRTY_CLOCK,
             );
             assert!(ok);
-            assert_eq!(damaged, vec![rects[1]]);
+            assert_eq!(
+                damaged,
+                vec![Rect { x: rects[1].x, y: 0, w: rects[1].w, h: rects[1].h - 1 }]
+            );
             assert_eq!(cv.pixel_at_phys(200, 10), [0xFF, 0x00, 0xFF, 0xFF]);
         }
 

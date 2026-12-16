@@ -3,19 +3,19 @@ use std::fmt::Write as _;
 use crate::{
     font::Fonts,
     icons::{self, Icon1Bit},
-    modules::{Module, StackStr, Ui},
+    modules::{popup_action_for, Module, StackStr, Ui},
     msg::{Act, Rect, State, Vol},
 };
 
 pub struct VolMod;
 
 const ICON_W: i32 = 12;
-const H_GAP: i32 = 4;
-const V_GAP: i32 = 3;
+const H_GAP: i32 = 3;
+const V_GAP: i32 = 2;
 
 fn format_vol(vol: &Vol) -> StackStr<8> {
     let mut s = StackStr::<8>::new();
-    let _ = write!(s, "{}%", vol.value);
+    let _ = write!(s, "{}", vol.value);
     s
 }
 
@@ -45,7 +45,8 @@ impl Module for VolMod {
     }
 
     fn draw(ui: &mut Ui<'_, '_>, st: &State, _out_name: &str, r: Rect, vertical: bool) {
-        ui.zones.push(ui.slot, r, Act::PopupToggle("sound"));
+        let act = popup_action_for(st, Self::ID).unwrap_or(Act::VolMute);
+        ui.zones.push(ui.slot, r, act);
         let t = &st.set.theme;
         let icon = pick_vol_icon(&st.vol);
         let (icon_color, text_color) = if st.vol.muted {
@@ -53,7 +54,7 @@ impl Module for VolMod {
         } else if st.vol.value > 100 {
             (t.warn, t.warn)
         } else {
-            (t.accent, t.text)
+            (t.text, t.text)
         };
 
         let s = format_vol(&st.vol);

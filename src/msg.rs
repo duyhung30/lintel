@@ -88,6 +88,49 @@ pub struct Cpu {
     pub pct: u8,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Ram {
+    pub pct: u8,
+    pub used_mb: u32,
+    pub total_mb: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Temp {
+    pub celsius: u8,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Backlight {
+    pub pct: u8,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SysHistory {
+    pub cpu: [u8; 20],
+    pub ram: [u8; 20],
+    pub temp: [u8; 20],
+}
+
+impl SysHistory {
+    fn push(arr: &mut [u8; 20], val: u8) {
+        arr.copy_within(1..20, 0);
+        arr[19] = val;
+    }
+
+    pub fn push_cpu(&mut self, val: u8) {
+        Self::push(&mut self.cpu, val);
+    }
+
+    pub fn push_ram(&mut self, val: u8) {
+        Self::push(&mut self.ram, val);
+    }
+
+    pub fn push_temp(&mut self, val: u8) {
+        Self::push(&mut self.temp, val);
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AudioSink {
     pub name: String,
@@ -158,6 +201,8 @@ pub enum Act {
     CalNextMonth,
     WsGo(i64),
     WsStep(i8),
+    Launch,
+    BacklightStep(i8),
     #[cfg(feature = "tray")]
     TrayActivate(usize),
     ClosePopup,
@@ -168,6 +213,7 @@ pub enum Act {
 pub struct PopupState {
     pub kind: &'static str,
     pub out_id: ObjectId,
+    pub out_name: String,
     pub anchor_rect: Rect,
     pub cal_year: i32,
     pub cal_month: u8,
@@ -186,6 +232,10 @@ pub struct State {
     pub clock: Clock,
     pub bat: Option<Bat>,
     pub cpu: Option<Cpu>,
+    pub ram: Option<Ram>,
+    pub temp: Option<Temp>,
+    pub backlight: Option<Backlight>,
+    pub sys_hist: SysHistory,
     pub vol: Vol,
     pub vol_known: bool,
     pub ws: Vec<Workspace>,

@@ -8,7 +8,7 @@ use crate::{
 
 pub struct TitleMod;
 
-const MAX_TITLE_PX: i32 = 360;
+const MAX_TITLE_PX: i32 = 340;
 
 fn truncate_title(
     raw: &str,
@@ -72,7 +72,7 @@ impl Module for TitleMod {
         let (ascent, line_h) = ui.fonts.line_metrics(st.set.font_px, ui.scale, st.set.pixel_font);
         let baseline_y = r.y + (r.h - line_h) / 2 + ascent;
         let is_focused_output = st.ws.iter().any(|w| w.output == out_name && w.focused);
-        let color = if is_focused_output { st.set.theme.text } else { st.set.theme.dim };
+        let color = if is_focused_output { 0xFF90_9090 } else { st.set.theme.dim };
 
         ui.fonts.draw_text(
             ui.cv,
@@ -93,7 +93,7 @@ mod tests {
     use super::*;
     use crate::{
         config::Settings,
-        msg::{Clock, Vol},
+        msg::{Clock, SysHistory, Vol},
     };
 
     const TEST_FONT: &str = "/usr/share/fonts/TTF/DejaVuSansMono.ttf";
@@ -104,13 +104,17 @@ mod tests {
         let mut titles = HashMap::new();
         titles.insert(
             "DP-1".to_string(),
-            "A very long window title that definitely exceeds three hundred sixty pixels across the top bar".to_string(),
+            "A very long window title that definitely exceeds three hundred forty pixels across the top bar".to_string(),
         );
         let st = State {
             set: Settings::default(),
             clock: Clock::default(),
             bat: None,
             cpu: None,
+            ram: None,
+            temp: None,
+            backlight: None,
+            sys_hist: SysHistory::default(),
             vol: Vol::default(),
             vol_known: false,
             ws: Vec::new(),

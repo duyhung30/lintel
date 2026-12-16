@@ -38,12 +38,13 @@ impl BarPos {
     }
 }
 
-const DEFAULT_BG: u32 = 0xFF18_1825;
-const DEFAULT_PANEL: u32 = 0xFF1E_1E2E;
-const DEFAULT_TEXT: u32 = 0xFFCD_D6F4;
-const DEFAULT_DIM: u32 = 0xFF6C_7086;
-const DEFAULT_ACCENT: u32 = 0xFF89_B4FA;
-const DEFAULT_OK: u32 = 0xFFA6_E3A1;
+const DEFAULT_BG: u32 = 0xFF0E_0E0E;
+const DEFAULT_PANEL: u32 = 0xFF11_1111;
+const DEFAULT_BORDER: u32 = 0xFF2A_2A2A;
+const DEFAULT_TEXT: u32 = 0xFFF0_F0F0;
+const DEFAULT_DIM: u32 = 0xFF70_7070;
+const DEFAULT_ACCENT: u32 = 0xFFF0_F0F0;
+const DEFAULT_OK: u32 = 0xFFD4_D4D4;
 const DEFAULT_WARN: u32 = 0xFFF9_E2AF;
 const DEFAULT_ERR: u32 = 0xFFF3_8BA8;
 
@@ -54,6 +55,8 @@ pub struct Theme {
     pub bg: u32,
     #[serde(deserialize_with = "de_color_panel")]
     pub panel: u32,
+    #[serde(deserialize_with = "de_color_border")]
+    pub border: u32,
     #[serde(deserialize_with = "de_color_text")]
     pub text: u32,
     #[serde(deserialize_with = "de_color_dim")]
@@ -73,6 +76,7 @@ impl Default for Theme {
         Self {
             bg: DEFAULT_BG,
             panel: DEFAULT_PANEL,
+            border: DEFAULT_BORDER,
             text: DEFAULT_TEXT,
             dim: DEFAULT_DIM,
             accent: DEFAULT_ACCENT,
@@ -122,6 +126,9 @@ fn de_color_bg<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
 fn de_color_panel<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
     de_hex_or(d, DEFAULT_PANEL)
 }
+fn de_color_border<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    de_hex_or(d, DEFAULT_BORDER)
+}
 fn de_color_text<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
     de_hex_or(d, DEFAULT_TEXT)
 }
@@ -162,9 +169,11 @@ pub struct Settings {
     pub bar_left: Vec<String>,
     pub bar_center: Vec<String>,
     pub bar_right: Vec<String>,
+    pub font: Option<String>,
     pub font_px: u32,
     pub font_path: String,
     pub font_fallbacks: Vec<String>,
+    pub launcher_cmd: Vec<String>,
     pub theme: Theme,
     pub popup: HashMap<String, String>,
 }
@@ -173,22 +182,41 @@ impl Default for Settings {
     fn default() -> Self {
         let mut popup = HashMap::new();
         popup.insert("clock".to_string(), "cal".to_string());
-        popup.insert("vol".to_string(), "sound".to_string());
+        popup.insert("cpu".to_string(), "sys".to_string());
+        popup.insert("ram".to_string(), "sys".to_string());
+        popup.insert("temp".to_string(), "sys".to_string());
         Self {
             bar_pos: BarPos::Top,
-            bar_h: 32,
+            bar_h: 34,
             bar_margin: 0,
             bar_float: false,
             opaque: true,
             show_seconds: false,
-            pixel_font: false,
+            pixel_font: true,
             osd_timeout_ms: 1500,
-            bar_left: vec!["ws".to_string(), "title".to_string()],
+            bar_left: vec![
+                "launcher".to_string(),
+                "ws".to_string(),
+                "sep".to_string(),
+                "title".to_string(),
+            ],
             bar_center: vec!["clock".to_string()],
-            bar_right: vec!["cpu".to_string(), "vol".to_string(), "bat".to_string()],
+            bar_right: vec![
+                "cpu".to_string(),
+                "ram".to_string(),
+                "temp".to_string(),
+                "sep".to_string(),
+                "vol".to_string(),
+                "sep".to_string(),
+                "backlight".to_string(),
+                "sep".to_string(),
+                "power".to_string(),
+            ],
+            font: Some("Tiny5".to_string()),
             font_px: 14,
-            font_path: "/usr/share/fonts/TTF/DejaVuSansMono.ttf".to_string(),
+            font_path: String::new(),
             font_fallbacks: Vec::new(),
+            launcher_cmd: vec!["anyrun".to_string()],
             theme: Theme::default(),
             popup,
         }
@@ -216,6 +244,14 @@ impl Settings {
             || self.bar_right.iter().any(|m| m == id)
     }
 
+    pub fn has_sys_monitor(&self) -> bool {
+        self.has_module("cpu") || self.has_module("ram") || self.has_module("temp")
+    }
+
+    pub fn resolved_font_path(&self) -> String {
+        resolve_font_path(self.font.as_deref(), &self.font_path)
+    }
+
     pub fn load() -> Self {
         let Some(path) = Self::config_path() else {
             return Self::default();
@@ -230,8 +266,8 @@ impl Settings {
         match serde_json::from_str::<Settings>(raw) {
             Ok(mut s) => {
                 if s.bar_h == 0 {
-                    eprintln!("lintel: bar_h must be > 0, falling back to 32");
-                    s.bar_h = 32;
+                    eprintln!("lintel: bar_h must be > 0, falling back to 34");
+                    s.bar_h = 34;
                 }
                 if s.font_px == 0 {
                     eprintln!("lintel: font_px must be > 0, falling back to 14");
@@ -275,6 +311,106 @@ impl Settings {
             BarPos::Left => (m, 0, m, m),
             BarPos::Right => (m, m, m, 0),
         }
+    }
+}
+
+pub fn resolve_font_path(font_name: Option<&str>, explicit_path: &str) -> String {
+    if !explicit_path.is_empty() && Path::new(explicit_path).is_file() {
+        return explicit_path.to_string();
+    }
+
+    if let Some(name) = font_name.map(str::trim).filter(|s| !s.is_empty()) {
+        if Path::new(name).is_file() {
+            return name.to_string();
+        }
+        let mut search_dirs: Vec<PathBuf> = Vec::new();
+        if let Some(home) = env::var_os("HOME") {
+            let h = PathBuf::from(home);
+            search_dirs.push(h.join(".fonts"));
+            search_dirs.push(h.join(".local/share/fonts"));
+        }
+        search_dirs.push(PathBuf::from("/usr/share/fonts/TTF"));
+        search_dirs.push(PathBuf::from("/usr/share/fonts/OTF"));
+        search_dirs.push(PathBuf::from("/usr/share/fonts"));
+
+        if let Some(found) = find_font_in_dirs(name, &search_dirs) {
+            return found;
+        }
+    }
+
+    for &fb in FALLBACK_FONT_PATHS {
+        if Path::new(fb).is_file() {
+            return fb.to_string();
+        }
+    }
+    explicit_path.to_string()
+}
+
+fn find_font_in_dirs(name: &str, dirs: &[PathBuf]) -> Option<String> {
+    let needle: String =
+        name.chars().filter(|c| c.is_ascii_alphanumeric()).flat_map(char::to_lowercase).collect();
+    if needle.is_empty() {
+        return None;
+    }
+
+    let mut best: Option<(u8, PathBuf)> = None;
+    for dir in dirs {
+        let Ok(entries) = fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                if let Ok(sub) = fs::read_dir(&path) {
+                    for sub_entry in sub.flatten() {
+                        consider_font_file(&sub_entry.path(), &needle, &mut best);
+                    }
+                }
+            } else {
+                consider_font_file(&path, &needle, &mut best);
+            }
+        }
+        if matches!(best, Some((0, _))) {
+            break;
+        }
+    }
+    best.map(|(_, p)| p.to_string_lossy().into_owned())
+}
+
+fn consider_font_file(path: &Path, needle: &str, best: &mut Option<(u8, PathBuf)>) {
+    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+        return;
+    };
+    if !ext.eq_ignore_ascii_case("ttf") && !ext.eq_ignore_ascii_case("otf") {
+        return;
+    }
+    let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+        return;
+    };
+    let lower = stem.to_ascii_lowercase();
+    let norm: String =
+        stem.chars().filter(|c| c.is_ascii_alphanumeric()).flat_map(char::to_lowercase).collect();
+    if !norm.starts_with(needle) {
+        return;
+    }
+
+    let rank = if norm == format!("{needle}regular") || norm == needle {
+        0
+    } else if !lower.contains("italic")
+        && !lower.contains("bold")
+        && !lower.contains("thin")
+        && !lower.contains("light")
+        && !lower.contains("medium")
+    {
+        1
+    } else if !lower.contains("italic") {
+        2
+    } else {
+        3
+    };
+
+    if best.as_ref().is_none_or(|(r, _)| rank < *r) {
+        *best = Some((rank, path.to_path_buf()));
     }
 }
 
@@ -432,15 +568,15 @@ mod tests {
     #[test]
     fn exclusive_zone_and_opaque() {
         let mut s = Settings::default();
-        assert_eq!(s.exclusive_zone(), 32);
+        assert_eq!(s.exclusive_zone(), 34);
         assert!(s.is_opaque());
 
         s.bar_margin = 6;
-        assert_eq!(s.exclusive_zone(), 38);
+        assert_eq!(s.exclusive_zone(), 40);
         assert!(s.is_opaque());
 
         s.bar_float = true;
-        assert_eq!(s.exclusive_zone(), 44);
+        assert_eq!(s.exclusive_zone(), 46);
         assert!(!s.is_opaque());
 
         s.bar_float = false;
@@ -453,20 +589,25 @@ mod tests {
         let raw = include_str!("../config.example.json");
         let s = Settings::from_json_str(raw);
         assert_eq!(s.bar_pos, BarPos::Top);
-        assert_eq!(s.bar_h, 32);
+        assert_eq!(s.bar_h, 34);
         assert_eq!(s.bar_margin, 0);
         assert!(!s.bar_float);
         assert!(s.opaque);
-        assert!(!s.pixel_font);
+        assert!(s.pixel_font);
+        assert_eq!(s.font.as_deref(), Some("Tiny5"));
         assert_eq!(s.font_px, 14);
-        assert!(!s.font_path.is_empty());
         assert!(s.font_fallbacks.is_empty());
-        assert_eq!(s.bar_left, vec!["ws", "title"]);
+        assert_eq!(s.bar_left, vec!["launcher", "ws", "sep", "title"]);
         assert_eq!(s.bar_center, vec!["clock"]);
-        assert_eq!(s.bar_right, vec!["cpu", "vol", "bat"]);
+        assert_eq!(
+            s.bar_right,
+            vec!["cpu", "ram", "temp", "sep", "vol", "sep", "backlight", "sep", "power"]
+        );
         assert!(s.has_module("cpu"));
+        assert!(s.has_sys_monitor());
         assert!(!s.has_module("tray"));
         assert_eq!(s.theme, Theme::default());
+        assert!(!s.resolved_font_path().is_empty());
     }
 
     #[test]

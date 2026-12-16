@@ -33,13 +33,17 @@ use wayland_client::{
 use crate::{
     config::Settings,
     data::{
-        sysfs::{BatReader, CpuReader},
+        sysfs::{BacklightReader, BatReader, CpuReader, MemReader, TempReader},
         vol::VolController,
         CompositorBackend, CompositorKind, ReadOutcome,
     },
     font::Fonts,
     input::InputState,
-    layout::{DIRTY_ALL, DIRTY_CLOCK, DIRTY_CPU, DIRTY_TITLE, DIRTY_VOL, DIRTY_WS},
+    layout::{
+        DIRTY_ALL, DIRTY_BACKLIGHT, DIRTY_CLOCK, DIRTY_CPU, DIRTY_RAM, DIRTY_TEMP, DIRTY_TITLE,
+        DIRTY_VOL, DIRTY_WS,
+    },
+    modules,
     msg::{Clock, Cpu, OsdState, PopupState, Rect, State, WorkerMsg},
     osd::{OSD_H, OSD_W},
     popup, render,
@@ -65,11 +69,16 @@ pub struct App {
     pub osd_surf: Option<Surf>,
     pub bat_reader: Option<BatReader>,
     pub cpu_reader: Option<CpuReader>,
+    pub mem_reader: Option<MemReader>,
+    pub temp_reader: Option<TempReader>,
+    pub backlight_reader: Option<BacklightReader>,
     pub vol_ctrl: VolController,
     #[cfg(feature = "tray")]
     pub tray_ctrl: crate::data::tray::TrayController,
     pub clock_token: Option<RegistrationToken>,
-    pub cpu_token: Option<RegistrationToken>,
+    pub sys_token: Option<RegistrationToken>,
+    pub bl_token: Option<RegistrationToken>,
+    pub bl_refresh_token: Option<RegistrationToken>,
     pub osd_token: Option<RegistrationToken>,
     pub compositor_kind: Option<CompositorKind>,
     pub compositor_backend: Option<CompositorBackend>,
@@ -188,6 +197,12 @@ impl App {
             self.close_osd();
         }
 
+        let anchor_rect = if kind == "sys" {
+            self.sys_anchor_union(&out_name, scale, anchor_rect)
+        } else {
+            anchor_rect
+        };
+
         let (pw, ph) = popup::popup_size(kind, &self.st);
         let Ok(positioner) =
             popup::build_positioner(&self.xdg_shell, self.st.set.bar_pos, anchor_rect, pw, ph)
@@ -205,7 +220,7 @@ impl App {
             seat.as_ref(),
             self.input.press_serial,
             out_id,
-            out_name,
+            out_name.clone(),
             scale,
             pw,
             ph,
@@ -215,19 +230,73 @@ impl App {
                 self.st.popup = Some(PopupState {
                     kind,
                     out_id: out_obj_id,
+                    out_name,
                     anchor_rect,
                     cal_year: self.st.clock.year,
                     cal_month: self.st.clock.month,
                     slider_rect: None,
                 });
+                self.mark_all_dirty();
             }
             Err(err) => eprintln!("lintel: failed to open popup '{kind}': {err}"),
         }
     }
 
+    fn sys_anchor_union(&self, out_name: &str, scale: i32, fallback: Rect) -> Rect {
+        let Some(surf) = self.bars.values().find(|s| s.out_name == out_name) else {
+            return fallback;
+        };
+        let vertical = self.st.set.bar_pos.is_vertical();
+        let mut idx = 0usize;
+        for ids in [&self.st.set.bar_left, &self.st.set.bar_center, &self.st.set.bar_right] {
+            let mut union: Option<Rect> = None;
+            let mut found_anchor = false;
+            for id in ids {
+                if modules::measure_module(
+                    id,
+                    &self.st,
+                    &surf.out_name,
+                    &self.fonts,
+                    scale,
+                    vertical,
+                ) <= 0
+                {
+                    continue;
+                }
+                let Some(&mr) = surf.mod_rects.get(idx) else {
+                    break;
+                };
+                idx += 1;
+                if mr == fallback {
+                    found_anchor = true;
+                }
+                let is_sys = matches!(id.as_str(), "cpu" | "ram" | "temp")
+                    || self.st.set.popup.get(id.as_str()).is_some_and(|p| p == "sys");
+                if is_sys {
+                    union = Some(match union {
+                        None => mr,
+                        Some(u) => {
+                            let x1 = u.x.min(mr.x);
+                            let y1 = u.y.min(mr.y);
+                            let x2 = (u.x + u.w).max(mr.x + mr.w);
+                            let y2 = (u.y + u.h).max(mr.y + mr.h);
+                            Rect { x: x1, y: y1, w: x2 - x1, h: y2 - y1 }
+                        }
+                    });
+                }
+            }
+            if found_anchor {
+                return union.unwrap_or(fallback);
+            }
+        }
+        fallback
+    }
+
     pub fn close_popup(&mut self) {
         self.popup_surf = None;
-        self.st.popup = None;
+        if self.st.popup.take().is_some() {
+            self.mark_all_dirty();
+        }
         self.input.dragging_slider = false;
         self.input.last_slider_pct = None;
     }
@@ -358,8 +427,55 @@ impl App {
         }
     }
 
-    pub fn sync_cpu_timer(&mut self) {
-        if self.st.set.has_module("cpu") {
+    pub fn poll_sys_once(&mut self) {
+        let mut dirty_bits = 0u16;
+        if let Some(reader) = self.cpu_reader.as_mut() {
+            let next = reader.read();
+            if let Some(c) = next {
+                self.st.sys_hist.push_cpu(c.pct);
+            }
+            if next != self.st.cpu {
+                self.st.cpu = next;
+                dirty_bits |= DIRTY_CPU;
+            }
+        }
+        if let Some(reader) = self.mem_reader.as_ref() {
+            let next = reader.read();
+            if let Some(r) = next {
+                self.st.sys_hist.push_ram(r.pct);
+            }
+            if next != self.st.ram {
+                self.st.ram = next;
+                dirty_bits |= DIRTY_RAM;
+            }
+        }
+        if let Some(reader) = self.temp_reader.as_ref() {
+            let next = reader.read();
+            if let Some(t) = next {
+                self.st.sys_hist.push_temp(t.celsius);
+            }
+            if next != self.st.temp {
+                self.st.temp = next;
+                dirty_bits |= DIRTY_TEMP;
+            }
+        }
+        if dirty_bits != 0 {
+            self.mark_module_dirty(dirty_bits);
+        }
+        if self.st.popup.as_ref().is_some_and(|p| p.kind == "sys") {
+            if let Some(surf) = self.popup_surf.as_mut() {
+                surf.dirty = true;
+                surf.full_redraw = true;
+            }
+        }
+    }
+
+    pub fn sync_sys_timer(&mut self) {
+        let want_cpu = self.st.set.has_module("cpu");
+        let want_ram = self.st.set.has_module("ram");
+        let want_temp = self.st.set.has_module("temp");
+
+        if want_cpu {
             if self.cpu_reader.is_none() {
                 self.cpu_reader = CpuReader::open();
             }
@@ -367,29 +483,123 @@ impl App {
                 self.st.cpu = Some(Cpu { pct: 0 });
                 self.mark_all_dirty();
             }
-            if self.cpu_token.is_none() && self.cpu_reader.is_some() {
-                let timer = Timer::from_duration(Duration::from_secs(2));
-                match self.loop_handle.insert_source(timer, |_, _, app| {
-                    if let Some(reader) = app.cpu_reader.as_mut() {
-                        let next = reader.read();
-                        if next != app.st.cpu {
-                            app.st.cpu = next;
-                            app.mark_module_dirty(DIRTY_CPU);
-                        }
-                    }
-                    TimeoutAction::ToDuration(Duration::from_secs(2))
-                }) {
-                    Ok(tok) => self.cpu_token = Some(tok),
-                    Err(err) => eprintln!("lintel: failed to insert cpu timer: {err}"),
-                }
-            }
         } else {
-            if let Some(tok) = self.cpu_token.take() {
-                self.loop_handle.remove(tok);
-            }
+            self.cpu_reader = None;
             if self.st.cpu.take().is_some() {
                 self.mark_all_dirty();
             }
+        }
+
+        if want_ram {
+            if self.mem_reader.is_none() {
+                self.mem_reader = MemReader::open();
+            }
+            if self.st.ram.is_none() {
+                if let Some(r) = self.mem_reader.as_ref().and_then(MemReader::read) {
+                    self.st.sys_hist.push_ram(r.pct);
+                    self.st.ram = Some(r);
+                    self.mark_all_dirty();
+                }
+            }
+        } else {
+            self.mem_reader = None;
+            if self.st.ram.take().is_some() {
+                self.mark_all_dirty();
+            }
+        }
+
+        if want_temp {
+            if self.temp_reader.is_none() {
+                self.temp_reader = TempReader::open();
+            }
+            if self.st.temp.is_none() {
+                if let Some(t) = self.temp_reader.as_ref().and_then(TempReader::read) {
+                    self.st.sys_hist.push_temp(t.celsius);
+                    self.st.temp = Some(t);
+                    self.mark_all_dirty();
+                }
+            }
+        } else {
+            self.temp_reader = None;
+            if self.st.temp.take().is_some() {
+                self.mark_all_dirty();
+            }
+        }
+
+        let any_active =
+            self.cpu_reader.is_some() || self.mem_reader.is_some() || self.temp_reader.is_some();
+        if self.st.set.has_sys_monitor() && any_active {
+            if self.sys_token.is_none() {
+                let timer = Timer::from_duration(Duration::from_secs(2));
+                match self.loop_handle.insert_source(timer, |_, _, app| {
+                    app.poll_sys_once();
+                    TimeoutAction::ToDuration(Duration::from_secs(2))
+                }) {
+                    Ok(tok) => self.sys_token = Some(tok),
+                    Err(err) => eprintln!("lintel: failed to insert sys timer: {err}"),
+                }
+            }
+        } else if let Some(tok) = self.sys_token.take() {
+            self.loop_handle.remove(tok);
+        }
+    }
+
+    pub fn poll_backlight_once(&mut self) {
+        if let Some(reader) = self.backlight_reader.as_ref() {
+            let next = reader.read();
+            if next != self.st.backlight {
+                self.st.backlight = next;
+                self.mark_module_dirty(DIRTY_BACKLIGHT);
+            }
+        }
+    }
+
+    pub fn sync_backlight_timer(&mut self) {
+        if self.st.set.has_module("backlight") {
+            if self.backlight_reader.is_none() {
+                self.backlight_reader = BacklightReader::open();
+            }
+            if self.st.backlight.is_none() {
+                if let Some(bl) = self.backlight_reader.as_ref().and_then(BacklightReader::read) {
+                    self.st.backlight = Some(bl);
+                    self.mark_all_dirty();
+                }
+            }
+            if self.bl_token.is_none() && self.backlight_reader.is_some() {
+                let timer = Timer::from_duration(Duration::from_secs(5));
+                match self.loop_handle.insert_source(timer, |_, _, app| {
+                    app.poll_backlight_once();
+                    TimeoutAction::ToDuration(Duration::from_secs(5))
+                }) {
+                    Ok(tok) => self.bl_token = Some(tok),
+                    Err(err) => eprintln!("lintel: failed to insert backlight timer: {err}"),
+                }
+            }
+        } else {
+            if let Some(tok) = self.bl_token.take() {
+                self.loop_handle.remove(tok);
+            }
+            if let Some(tok) = self.bl_refresh_token.take() {
+                self.loop_handle.remove(tok);
+            }
+            self.backlight_reader = None;
+            if self.st.backlight.take().is_some() {
+                self.mark_all_dirty();
+            }
+        }
+    }
+
+    pub fn schedule_backlight_refresh(&mut self) {
+        if let Some(tok) = self.bl_refresh_token.take() {
+            self.loop_handle.remove(tok);
+        }
+        let timer = Timer::from_duration(Duration::from_millis(80));
+        if let Ok(tok) = self.loop_handle.insert_source(timer, |_, _, app| {
+            app.poll_backlight_once();
+            app.bl_refresh_token = None;
+            TimeoutAction::Drop
+        }) {
+            self.bl_refresh_token = Some(tok);
         }
     }
 
@@ -397,19 +607,24 @@ impl App {
         if new_set == self.st.set {
             return;
         }
-        let fonts_changed = new_set.font_path != self.st.set.font_path
-            || new_set.font_fallbacks != self.st.set.font_fallbacks;
+        let fonts_changed = new_set.font != self.st.set.font
+            || new_set.font_path != self.st.set.font_path
+            || new_set.font_fallbacks != self.st.set.font_fallbacks
+            || new_set.pixel_font != self.st.set.pixel_font;
         let geom_changed = new_set.bar_pos != self.st.set.bar_pos
             || new_set.bar_h != self.st.set.bar_h
             || new_set.bar_margin != self.st.set.bar_margin
             || new_set.bar_float != self.st.set.bar_float;
         let sec_changed = new_set.show_seconds != self.st.set.show_seconds;
-        let cpu_changed = new_set.has_module("cpu") != self.st.set.has_module("cpu");
+        let sys_changed = new_set.has_module("cpu") != self.st.set.has_module("cpu")
+            || new_set.has_module("ram") != self.st.set.has_module("ram")
+            || new_set.has_module("temp") != self.st.set.has_module("temp");
+        let bl_changed = new_set.has_module("backlight") != self.st.set.has_module("backlight");
 
         self.st.set = new_set;
 
         if fonts_changed {
-            self.fonts = Fonts::load(&self.st.set.font_path, &self.st.set.font_fallbacks);
+            self.fonts = Fonts::load_from_settings(&self.st.set);
         }
         if geom_changed {
             for surf in self.bars.values() {
@@ -418,11 +633,14 @@ impl App {
             }
         }
         if sec_changed {
-            self.st.clock = Clock::now();
+            self.st.clock = crate::msg::Clock::now();
             self.install_clock_timer();
         }
-        if cpu_changed {
-            self.sync_cpu_timer();
+        if sys_changed {
+            self.sync_sys_timer();
+        }
+        if bl_changed {
+            self.sync_backlight_timer();
         }
         self.mark_all_dirty();
     }

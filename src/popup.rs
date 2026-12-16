@@ -16,7 +16,9 @@ use crate::{
 };
 
 pub const CAL_W: i32 = 248;
-pub const CAL_H: i32 = 218;
+pub const CAL_H: i32 = 216;
+pub const SYS_W: i32 = 272;
+pub const SYS_H: i32 = 228;
 pub const SOUND_W: i32 = 264;
 const SOUND_TOP_H: i32 = 76;
 const SINK_ROW_H: i32 = 26;
@@ -66,18 +68,18 @@ pub fn step_month(year: i32, month: u8, delta: i8) -> (i32, u8) {
 
 fn month_name(month: u8) -> &'static str {
     match month {
-        1 => "Jan",
-        2 => "Feb",
-        3 => "Mar",
-        4 => "Apr",
-        5 => "May",
-        6 => "Jun",
-        7 => "Jul",
-        8 => "Aug",
-        9 => "Sep",
-        10 => "Oct",
-        11 => "Nov",
-        12 => "Dec",
+        1 => "JANUARY",
+        2 => "FEBRUARY",
+        3 => "MARCH",
+        4 => "APRIL",
+        5 => "MAY",
+        6 => "JUNE",
+        7 => "JULY",
+        8 => "AUGUST",
+        9 => "SEPTEMBER",
+        10 => "OCTOBER",
+        11 => "NOVEMBER",
+        12 => "DECEMBER",
         _ => "???",
     }
 }
@@ -85,6 +87,7 @@ fn month_name(month: u8) -> &'static str {
 pub fn popup_size(kind: &str, st: &State) -> (i32, i32) {
     match kind {
         "cal" => (CAL_W, CAL_H),
+        "sys" => (SYS_W, SYS_H),
         "sound" => {
             let rows = st.vol.sinks.len().max(1) as i32;
             (SOUND_W, SOUND_TOP_H + rows * SINK_ROW_H + SOUND_PAD_B)
@@ -107,22 +110,22 @@ pub fn build_positioner(
         BarPos::Top => {
             pos.set_anchor(PosAnchor::Bottom);
             pos.set_gravity(Gravity::Bottom);
-            pos.set_offset(0, 6);
+            pos.set_offset(0, 0);
         }
         BarPos::Bottom => {
             pos.set_anchor(PosAnchor::Top);
             pos.set_gravity(Gravity::Top);
-            pos.set_offset(0, -6);
+            pos.set_offset(0, 0);
         }
         BarPos::Left => {
             pos.set_anchor(PosAnchor::Right);
             pos.set_gravity(Gravity::Right);
-            pos.set_offset(6, 0);
+            pos.set_offset(0, 0);
         }
         BarPos::Right => {
             pos.set_anchor(PosAnchor::Left);
             pos.set_gravity(Gravity::Left);
-            pos.set_offset(-6, 0);
+            pos.set_offset(0, 0);
         }
     }
     pos.set_constraint_adjustment(
@@ -146,13 +149,13 @@ pub fn draw_popup(
     zones.begin_slot(0);
 
     let t = &st.set.theme;
-    cv.fill(0x0000_0000);
-    cv.rounded_rect(0, 0, w, h, 8, t.panel);
-    cv.outline(0, 0, w, h, 1, t.dim);
+    cv.fill(t.panel);
+    cv.outline(0, 0, w, h, 1, t.border);
 
     let kind = st.popup.as_ref().map(|p| p.kind).unwrap_or("cal");
     match kind {
         "cal" => draw_cal_popup(cv, fonts, zones, st, w),
+        "sys" => draw_sys_popup(cv, fonts, st, w),
         "sound" => draw_sound_popup(cv, fonts, zones, st, w),
         _ => {}
     }
@@ -167,29 +170,29 @@ fn draw_cal_popup(cv: &mut Canvas<'_>, fonts: &mut Fonts, zones: &mut Zones, st:
         .unwrap_or((st.clock.year, st.clock.month));
     let (ascent, line_h) = fonts.line_metrics(st.set.font_px, cv.scale, st.set.pixel_font);
 
-    let prev_r = Rect { x: 12, y: 12, w: 24, h: 24 };
-    let next_r = Rect { x: w - 36, y: 12, w: 24, h: 24 };
-    cv.rounded_rect(prev_r.x, prev_r.y, prev_r.w, prev_r.h, 4, t.bg);
-    cv.rounded_rect(next_r.x, next_r.y, next_r.w, next_r.h, 4, t.bg);
-    cv.blit_icon_1bit(prev_r.x + 6, prev_r.y + 6, &icons::CHEVRON_LEFT, t.text);
-    cv.blit_icon_1bit(next_r.x + 6, next_r.y + 6, &icons::CHEVRON_RIGHT, t.text);
+    let mut header = StackStr::<24>::new();
+    let _ = write!(header, "{} {}", month_name(month), year);
+    let hy = 12 + (20 - line_h) / 2 + ascent;
+    fonts.draw_text(cv, header.as_str(), 16, hy, st.set.font_px, st.set.pixel_font, t.text);
+
+    // Subtle month step controls on the right side of header
+    let prev_r = Rect { x: w - 48, y: 12, w: 18, h: 20 };
+    let next_r = Rect { x: w - 26, y: 12, w: 18, h: 20 };
+    cv.blit_icon_1bit(prev_r.x + 3, prev_r.y + 4, &icons::CHEVRON_LEFT, t.dim);
+    cv.blit_icon_1bit(next_r.x + 3, next_r.y + 4, &icons::CHEVRON_RIGHT, t.dim);
     zones.push(0, prev_r, Act::CalPrevMonth);
     zones.push(0, next_r, Act::CalNextMonth);
 
-    let mut header = StackStr::<24>::new();
-    let _ = write!(header, "{} {}", month_name(month), year);
-    let hw = fonts.measure_text(header.as_str(), st.set.font_px, cv.scale, st.set.pixel_font);
-    let hx = (w - hw) / 2;
-    let hy = 12 + (24 - line_h) / 2 + ascent;
-    fonts.draw_text(cv, header.as_str(), hx, hy, st.set.font_px, st.set.pixel_font, t.text);
+    // 1px hairline divider below header
+    cv.rect(12, 38, w - 24, 1, t.border);
 
-    let col_w = 32;
+    let col_w = 30;
     let x0 = (w - col_w * 7) / 2;
-    let weekdays = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
+    let weekdays = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
     for (col, wd) in weekdays.iter().enumerate() {
         let tw = fonts.measure_text(wd, st.set.font_px, cv.scale, st.set.pixel_font);
         let tx = x0 + (col as i32) * col_w + (col_w - tw) / 2;
-        fonts.draw_text(cv, wd, tx, 42 + ascent, st.set.font_px, st.set.pixel_font, t.dim);
+        fonts.draw_text(cv, wd, tx, 48 + ascent, st.set.font_px, st.set.pixel_font, t.dim);
     }
 
     let first_col = i32::from(first_weekday_mon0(year, month));
@@ -199,11 +202,11 @@ fn draw_cal_popup(cv: &mut Canvas<'_>, fonts: &mut Fonts, zones: &mut Zones, st:
         let col = idx % 7;
         let row = idx / 7;
         let cell_x = x0 + col * col_w;
-        let cell_y = 64 + row * 24;
+        let cell_y = 68 + row * 23;
 
         let is_today = year == st.clock.year && month == st.clock.month && day == st.clock.day;
         let fg = if is_today {
-            cv.rounded_rect(cell_x + 2, cell_y, col_w - 4, 22, 4, t.accent);
+            cv.rect(cell_x + 2, cell_y, col_w - 4, 21, t.accent);
             t.bg
         } else if col >= 5 {
             t.dim
@@ -218,12 +221,141 @@ fn draw_cal_popup(cv: &mut Canvas<'_>, fonts: &mut Fonts, zones: &mut Zones, st:
             cv,
             dstr.as_str(),
             cell_x + (col_w - dw) / 2,
-            cell_y + (22 - line_h) / 2 + ascent,
+            cell_y + (21 - line_h) / 2 + ascent,
             st.set.font_px,
             st.set.pixel_font,
             fg,
         );
     }
+}
+
+struct SysCard<'a> {
+    x: i32,
+    y: i32,
+    w: i32,
+    title: &'a str,
+    val: &'a str,
+    samples: &'a [u8; 20],
+    max_val: u8,
+    bar_col: u32,
+}
+
+fn draw_sys_card(cv: &mut Canvas<'_>, fonts: &mut Fonts, st: &State, c: &SysCard<'_>) {
+    let card_h = 64;
+    let t = &st.set.theme;
+    cv.rect(c.x, c.y, c.w, card_h, t.bg);
+    cv.outline(c.x, c.y, c.w, card_h, 1, t.border);
+
+    let (ascent, _) = fonts.line_metrics(st.set.font_px, cv.scale, st.set.pixel_font);
+    let ty = c.y + 9 + ascent;
+    fonts.draw_text(cv, c.title, c.x + 10, ty, st.set.font_px, st.set.pixel_font, t.dim);
+    let vw = fonts.measure_text(c.val, st.set.font_px, cv.scale, st.set.pixel_font);
+    fonts.draw_text(cv, c.val, c.x + c.w - 10 - vw, ty, st.set.font_px, st.set.pixel_font, t.text);
+
+    let bar_w = 7;
+    let gap = 5;
+    let chart_w = 20 * bar_w + 19 * gap;
+    let bx0 = c.x + (c.w - chart_w) / 2;
+    let base_y = c.y + card_h - 10;
+    let max_h = 22;
+    let denom = i32::from(c.max_val.max(1));
+
+    for (i, &sample) in c.samples.iter().enumerate() {
+        let bx = bx0 + (i as i32) * (bar_w + gap);
+        let bh = ((i32::from(sample.min(c.max_val)) * max_h) / denom).clamp(3, max_h);
+        cv.rect(bx, base_y - bh, bar_w, bh, c.bar_col);
+    }
+}
+
+fn draw_sys_popup(cv: &mut Canvas<'_>, fonts: &mut Fonts, st: &State, w: i32) {
+    let t = &st.set.theme;
+    let card_x = 10;
+    let card_w = w - 20;
+
+    let mut cpu_s = StackStr::<8>::new();
+    match st.cpu {
+        Some(c) => {
+            let _ = write!(cpu_s, "{}%", c.pct);
+        }
+        None => {
+            let _ = cpu_s.write_str("--");
+        }
+    }
+    draw_sys_card(
+        cv,
+        fonts,
+        st,
+        &SysCard {
+            x: card_x,
+            y: 10,
+            w: card_w,
+            title: "CPU",
+            val: cpu_s.as_str(),
+            samples: &st.sys_hist.cpu,
+            max_val: 100,
+            bar_col: 0xFFD8_D8D8,
+        },
+    );
+
+    let mut ram_s = StackStr::<20>::new();
+    match st.ram {
+        Some(r) => {
+            let used_tenths = (r.used_mb.min(999_999) * 10 + 512) / 1024;
+            let tot_gb = (r.total_mb + 512) / 1024;
+            let _ = write!(ram_s, "{}.{}/{} GB", used_tenths / 10, used_tenths % 10, tot_gb);
+        }
+        None => {
+            let _ = ram_s.write_str("--");
+        }
+    }
+    draw_sys_card(
+        cv,
+        fonts,
+        st,
+        &SysCard {
+            x: card_x,
+            y: 82,
+            w: card_w,
+            title: "MEMORY",
+            val: ram_s.as_str(),
+            samples: &st.sys_hist.ram,
+            max_val: 100,
+            bar_col: 0xFFC0_C0C0,
+        },
+    );
+
+    let mut temp_s = StackStr::<8>::new();
+    let temp_col = match st.temp {
+        Some(tp) => {
+            let _ = write!(temp_s, "{}°C", tp.celsius);
+            if tp.celsius >= 85 {
+                t.err
+            } else if tp.celsius >= 75 {
+                t.warn
+            } else {
+                0xFF90_9090
+            }
+        }
+        None => {
+            let _ = temp_s.write_str("--");
+            t.dim
+        }
+    };
+    draw_sys_card(
+        cv,
+        fonts,
+        st,
+        &SysCard {
+            x: card_x,
+            y: 154,
+            w: card_w,
+            title: "TEMP",
+            val: temp_s.as_str(),
+            samples: &st.sys_hist.temp,
+            max_val: 100,
+            bar_col: temp_col,
+        },
+    );
 }
 
 fn draw_sound_popup(
@@ -238,11 +370,12 @@ fn draw_sound_popup(
 
     // Mute button
     let mute_r = Rect { x: 12, y: 12, w: 86, h: 24 };
-    cv.rounded_rect(mute_r.x, mute_r.y, mute_r.w, mute_r.h, 4, t.bg);
+    cv.rect(mute_r.x, mute_r.y, mute_r.w, mute_r.h, t.bg);
+    cv.outline(mute_r.x, mute_r.y, mute_r.w, mute_r.h, 1, t.border);
     let icon = pick_vol_icon(&st.vol);
     let icon_col = if st.vol.muted { t.err } else { t.accent };
     cv.blit_icon_1bit(mute_r.x + 6, mute_r.y + 6, icon, icon_col);
-    let mute_lbl = if st.vol.muted { "Muted" } else { "Mute" };
+    let mute_lbl = if st.vol.muted { "MUTED" } else { "MUTE" };
     fonts.draw_text(
         cv,
         mute_lbl,
@@ -274,7 +407,8 @@ fn draw_sound_popup(
     if let Some(p) = st.popup.as_mut() {
         p.slider_rect = Some(track_r);
     }
-    cv.rounded_rect(track_r.x, track_r.y, track_r.w, track_r.h, 4, t.bg);
+    cv.rect(track_r.x, track_r.y, track_r.w, track_r.h, t.bg);
+    cv.outline(track_r.x, track_r.y, track_r.w, track_r.h, 1, t.border);
     let fill_pct = i32::from(st.vol.value.min(100));
     let fill_w = (track_r.w * fill_pct / 100).max(if fill_pct > 0 { 4 } else { 0 });
     let fill_col = if st.vol.muted {
@@ -285,10 +419,10 @@ fn draw_sound_popup(
         t.accent
     };
     if fill_w > 0 {
-        cv.rounded_rect(track_r.x, track_r.y, fill_w, track_r.h, 4, fill_col);
+        cv.rect(track_r.x, track_r.y, fill_w, track_r.h, fill_col);
     }
-    let knob_x = (track_r.x + fill_w - 3).clamp(track_r.x, track_r.x + track_r.w - 6);
-    cv.rounded_rect(knob_x, track_r.y - 2, 6, track_r.h + 4, 2, t.text);
+    let knob_x = (track_r.x + fill_w - 2).clamp(track_r.x, track_r.x + track_r.w - 4);
+    cv.rect(knob_x, track_r.y - 2, 4, track_r.h + 4, t.text);
     zones.push(0, hit_r, Act::VolSet(st.vol.value));
 
     // Sink list
@@ -296,7 +430,7 @@ fn draw_sound_popup(
     if st.vol.sinks.is_empty() {
         fonts.draw_text(
             cv,
-            "No output sinks",
+            "NO OUTPUT SINKS",
             12,
             y + (SINK_ROW_H - line_h) / 2 + ascent,
             st.set.font_px,
@@ -309,8 +443,9 @@ fn draw_sound_popup(
     for sink in &st.vol.sinks {
         let row_r = Rect { x: 12, y, w: w - 24, h: SINK_ROW_H - 2 };
         if sink.is_default {
-            cv.rounded_rect(row_r.x, row_r.y, row_r.w, row_r.h, 4, t.bg);
-            cv.blit_icon_1bit(row_r.x + 4, row_r.y + 6, &icons::SINK_CHECK, t.ok);
+            cv.rect(row_r.x, row_r.y, row_r.w, row_r.h, t.bg);
+            cv.outline(row_r.x, row_r.y, row_r.w, row_r.h, 1, t.border);
+            cv.blit_icon_1bit(row_r.x + 4, row_r.y + 6, &icons::SINK_CHECK, t.accent);
         }
 
         let text_x = row_r.x + 20;
@@ -360,7 +495,7 @@ mod tests {
     use super::*;
     use crate::{
         config::Settings,
-        msg::{AudioSink, Clock, Vol},
+        msg::{AudioSink, Clock, Cpu, Ram, SysHistory, Temp, Vol},
     };
 
     const TEST_FONT: &str = "/usr/share/fonts/TTF/DejaVuSansMono.ttf";
@@ -379,13 +514,23 @@ mod tests {
     }
 
     #[test]
-    fn draws_cal_and_sound_popups_cleanly() {
+    fn draws_cal_sys_and_sound_popups_cleanly() {
         let mut fonts = Fonts::load(TEST_FONT, &[]);
+        let mut sys_hist = SysHistory::default();
+        for i in 0..20 {
+            sys_hist.push_cpu((i * 4 + 5) as u8);
+            sys_hist.push_ram(42);
+            sys_hist.push_temp(35);
+        }
         let mut st = State {
             set: Settings::default(),
             clock: Clock { year: 2026, month: 12, day: 16, weekday: 3, h: 23, m: 10, s: 0 },
             bat: None,
-            cpu: None,
+            cpu: Some(Cpu { pct: 12 }),
+            ram: Some(Ram { pct: 42, used_mb: 4200, total_mb: 31744 }),
+            temp: Some(Temp { celsius: 35 }),
+            backlight: None,
+            sys_hist,
             vol: Vol {
                 value: 45,
                 muted: false,
@@ -413,8 +558,14 @@ mod tests {
         let mut cv = Canvas::new(&mut buf, cw, ch, 1, false).unwrap();
         let mut zones = Zones::new();
         draw_popup(&mut cv, &mut fonts, &mut zones, &mut st, cw, ch);
-        assert_eq!(zones.hit((20.0, 20.0)), Some(&Act::CalPrevMonth));
-        assert_eq!(zones.hit((f64::from(cw - 20), 20.0)), Some(&Act::CalNextMonth));
+        assert_eq!(zones.hit((f64::from(cw - 40), 20.0)), Some(&Act::CalPrevMonth));
+        assert_eq!(zones.hit((f64::from(cw - 18), 20.0)), Some(&Act::CalNextMonth));
+
+        let (sysw, sysh) = popup_size("sys", &st);
+        assert_eq!((sysw, sysh), (SYS_W, SYS_H));
+        let mut sys_buf = vec![0u8; (sysw * sysh * 4) as usize];
+        let mut syscv = Canvas::new(&mut sys_buf, sysw, sysh, 1, false).unwrap();
+        draw_sys_popup(&mut syscv, &mut fonts, &st, sysw);
 
         let (sw, sh) = popup_size("sound", &st);
         assert!(sh > SOUND_TOP_H + SINK_ROW_H);

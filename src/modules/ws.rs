@@ -8,7 +8,7 @@ use crate::{
 
 pub struct WsMod;
 
-const PAD_X: i32 = 6;
+const BOX_SZ: i32 = 22;
 const BADGE_GAP: i32 = 4;
 
 fn format_ws_label<'a>(ws: &'a Workspace, buf: &'a mut StackStr<24>) -> &'a str {
@@ -36,12 +36,12 @@ impl Module for WsMod {
                 total += BADGE_GAP;
             }
             if vertical {
-                total += line_h + 6;
+                total += BOX_SZ.max(line_h + 6);
             } else {
                 let mut buf = StackStr::<24>::new();
                 let label = format_ws_label(ws, &mut buf);
                 let tw = f.measure_text(label, st.set.font_px, scale, st.set.pixel_font);
-                total += tw + PAD_X * 2;
+                total += (tw + 10).max(BOX_SZ);
             }
         }
         total
@@ -58,36 +58,28 @@ impl Module for WsMod {
             let tw = ui.fonts.measure_text(label, st.set.font_px, ui.scale, st.set.pixel_font);
 
             let badge = if vertical {
-                let bw = (r.w - 8).max(8);
-                let bh = line_h + 6;
+                let bw = (r.w - 8).max(BOX_SZ);
+                let bh = BOX_SZ.max(line_h + 6);
                 Rect { x: r.x + (r.w - bw) / 2, y: pos, w: bw, h: bh }
             } else {
-                let bw = tw + PAD_X * 2;
-                let bh = (r.h - 8).max(line_h + 2).min(r.h);
+                let bw = (tw + 10).max(BOX_SZ);
+                let bh = BOX_SZ.min(r.h - 4).max(line_h + 2);
                 Rect { x: pos, y: r.y + (r.h - bh) / 2, w: bw, h: bh }
             };
 
             let fg = if ws.urgent {
-                ui.cv.rounded_rect(badge.x, badge.y, badge.w, badge.h, 4, t.err);
+                ui.cv.rect(badge.x, badge.y, badge.w, badge.h, t.err);
                 t.bg
             } else if ws.focused {
-                ui.cv.rounded_rect(badge.x, badge.y, badge.w, badge.h, 4, t.accent);
+                ui.cv.rect(badge.x, badge.y, badge.w, badge.h, t.accent);
                 t.bg
             } else if ws.active {
-                ui.cv.rounded_rect(badge.x, badge.y, badge.w, badge.h, 4, t.panel);
-                if vertical {
-                    ui.cv.rect(badge.x, badge.y + 3, 2, (badge.h - 6).max(2), t.accent);
-                } else {
-                    ui.cv.rect(
-                        badge.x + 3,
-                        badge.y + badge.h - 2,
-                        (badge.w - 6).max(2),
-                        2,
-                        t.accent,
-                    );
-                }
+                ui.cv.rect(badge.x, badge.y, badge.w, badge.h, 0xFF1A_1A1A);
+                ui.cv.outline(badge.x, badge.y, badge.w, badge.h, 1, t.accent);
                 t.text
             } else {
+                ui.cv.rect(badge.x, badge.y, badge.w, badge.h, 0xFF14_1414);
+                ui.cv.outline(badge.x, badge.y, badge.w, badge.h, 1, t.border);
                 t.dim
             };
 
@@ -107,7 +99,7 @@ mod tests {
     use crate::{
         canvas::Canvas,
         config::Settings,
-        msg::{Clock, Vol},
+        msg::{Clock, SysHistory, Vol},
         zones::Zones,
     };
 
@@ -121,6 +113,10 @@ mod tests {
             clock: Clock::default(),
             bat: None,
             cpu: None,
+            ram: None,
+            temp: None,
+            backlight: None,
+            sys_hist: SysHistory::default(),
             vol: Vol::default(),
             vol_known: false,
             ws: vec![
@@ -160,17 +156,17 @@ mod tests {
         };
 
         let w = WsMod::measure(&st, "DP-1", &fonts, 1, false);
-        assert!(w > 0);
+        assert!(w >= BOX_SZ * 2 + BADGE_GAP);
 
-        let mut buf = vec![0u8; 400 * 32 * 4];
-        let mut cv = Canvas::new(&mut buf, 400, 32, 1, true).unwrap();
+        let mut buf = vec![0u8; 400 * 34 * 4];
+        let mut cv = Canvas::new(&mut buf, 400, 34, 1, true).unwrap();
         cv.fill(st.set.theme.bg);
         let mut zones = Zones::new();
         zones.begin_slot(0);
         let mut ui = Ui { cv: &mut cv, fonts: &mut fonts, zones: &mut zones, slot: 0, scale: 1 };
-        WsMod::draw(&mut ui, &st, "DP-1", Rect { x: 12, y: 0, w, h: 32 }, false);
+        WsMod::draw(&mut ui, &st, "DP-1", Rect { x: 12, y: 0, w, h: 34 }, false);
 
-        assert_eq!(zones.hit((15.0, 16.0)), Some(&Act::WsGo(10)));
-        assert_eq!(zones.hit((12.0 + f64::from(w) - 3.0, 16.0)), Some(&Act::WsGo(20)));
+        assert_eq!(zones.hit((15.0, 17.0)), Some(&Act::WsGo(10)));
+        assert_eq!(zones.hit((12.0 + f64::from(w) - 3.0, 17.0)), Some(&Act::WsGo(20)));
     }
 }

@@ -2,7 +2,10 @@ use std::{collections::HashMap, fs};
 
 use ab_glyph::{point, Font, FontArc, GlyphId, ScaleFont};
 
-use crate::{canvas::Canvas, config::FALLBACK_FONT_PATHS};
+use crate::{
+    canvas::Canvas,
+    config::{Settings, FALLBACK_FONT_PATHS},
+};
 
 pub const MAX_ARENA_BYTES: usize = 1024 * 1024;
 pub const MAX_GLYPHS: usize = 512;
@@ -12,6 +15,7 @@ struct GlyphKey {
     font_idx: u8,
     glyph_id: u16,
     px_size: u16,
+    crisp: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -36,6 +40,22 @@ pub struct Fonts {
 }
 
 impl Fonts {
+    pub fn load_from_settings(set: &Settings) -> Self {
+        let primary = set.resolved_font_path();
+        if set.font_fallbacks.is_empty() {
+            let mut fbs = Vec::new();
+            for &fb in FALLBACK_FONT_PATHS {
+                if fb != primary && std::path::Path::new(fb).is_file() {
+                    fbs.push(fb.to_string());
+                    break;
+                }
+            }
+            Self::load(&primary, &fbs)
+        } else {
+            Self::load(&primary, &set.font_fallbacks)
+        }
+    }
+
     pub fn load(primary: &str, fallbacks: &[String]) -> Self {
         let mut fonts = Vec::new();
         if let Some(font) = try_load_font(primary) {
@@ -164,7 +184,7 @@ impl Fonts {
             };
             pen += kern;
 
-            let key = GlyphKey { font_idx, glyph_id: gid.0, px_size: px_u16 };
+            let key = GlyphKey { font_idx, glyph_id: gid.0, px_size: px_u16, crisp: pixel_font };
 
             if let Some(entry) = self.get_or_rasterize(key) {
                 if entry.w > 0 && entry.h > 0 && entry.offset + entry.len <= self.arena.len() {
@@ -268,7 +288,15 @@ impl Fonts {
         outlined.draw(|x, y, cov| {
             if x < gw_u && y < gh_u {
                 let idx = (y as usize) * (gw_u as usize) + (x as usize);
-                self.raster_scratch[idx] = (cov.clamp(0.0, 1.0) * 255.0).round() as u8;
+                self.raster_scratch[idx] = if key.crisp {
+                    if cov >= 0.45 {
+                        255
+                    } else {
+                        0
+                    }
+                } else {
+                    (cov.clamp(0.0, 1.0) * 255.0).round() as u8
+                };
             }
         });
 

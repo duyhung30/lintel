@@ -12,8 +12,7 @@ pub const OSD_H: i32 = 44;
 
 pub fn draw_osd(cv: &mut Canvas<'_>, fonts: &mut Fonts, st: &State, w: i32, h: i32) {
     let t = &st.set.theme;
-    cv.fill(0x0000_0000);
-    cv.rounded_rect(0, 0, w, h, 8, t.panel);
+    cv.fill(t.panel);
     cv.outline(0, 0, w, h, 1, t.accent);
 
     let (pct, muted) =
@@ -48,9 +47,10 @@ pub fn draw_osd(cv: &mut Canvas<'_>, fonts: &mut Fonts, st: &State, w: i32, h: i
     let bar_w = (w - 12 - lw - 8 - bar_x).max(32);
     let bar_h = 8;
     let bar_y = (h - bar_h) / 2;
-    cv.rounded_rect(bar_x, bar_y, bar_w, bar_h, 4, t.bg);
+    cv.rect(bar_x, bar_y, bar_w, bar_h, t.bg);
+    cv.outline(bar_x, bar_y, bar_w, bar_h, 1, t.border);
 
-    let fill_w = (bar_w * i32::from(pct.min(100)) / 100).max(if pct > 0 { 4 } else { 0 });
+    let fill_w = (bar_w * i32::from(pct.min(100)) / 100).max(if pct > 0 { 2 } else { 0 });
     if fill_w > 0 {
         let fill_col = if muted {
             t.dim
@@ -59,7 +59,7 @@ pub fn draw_osd(cv: &mut Canvas<'_>, fonts: &mut Fonts, st: &State, w: i32, h: i
         } else {
             t.accent
         };
-        cv.rounded_rect(bar_x, bar_y, fill_w, bar_h, 4, fill_col);
+        cv.rect(bar_x, bar_y, fill_w, bar_h, fill_col);
     }
 }
 
@@ -70,7 +70,7 @@ mod tests {
     use super::*;
     use crate::{
         config::Settings,
-        msg::{Clock, Vol},
+        msg::{Clock, SysHistory, Vol},
     };
 
     const TEST_FONT: &str = "/usr/share/fonts/TTF/DejaVuSansMono.ttf";
@@ -83,6 +83,10 @@ mod tests {
             clock: Clock::default(),
             bat: None,
             cpu: None,
+            ram: None,
+            temp: None,
+            backlight: None,
+            sys_hist: SysHistory::default(),
             vol: Vol { value: 60, muted: false, sink: String::new(), sinks: Vec::new() },
             vol_known: true,
             ws: Vec::new(),

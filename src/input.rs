@@ -111,6 +111,16 @@ impl App {
             Act::PopupToggle(kind) => self.toggle_popup(kind, surf_id, rect),
             Act::CalPrevMonth => self.step_cal_month(-1),
             Act::CalNextMonth => self.step_cal_month(1),
+            Act::Launch => {
+                let cmd = self.st.set.launcher_cmd.clone();
+                spawn_detached(&cmd);
+            }
+            Act::BacklightStep(delta) => {
+                if delta != 0 {
+                    crate::data::sysfs::adjust_backlight(delta);
+                    self.schedule_backlight_refresh();
+                }
+            }
             #[cfg(feature = "tray")]
             Act::TrayActivate(idx) => {
                 if let Some(item) = self.st.tray.get(idx) {
@@ -299,6 +309,13 @@ impl PointerHandler for App {
                                     rect,
                                 );
                             }
+                            Act::BacklightStep(_) => {
+                                self.execute_action(
+                                    Act::BacklightStep(if scroll_up { 5 } else { -5 }),
+                                    &surf_id,
+                                    rect,
+                                );
+                            }
                             _ => {}
                         }
                     }
@@ -325,5 +342,26 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for App {
         {
             state.close_popup();
         }
+    }
+}
+
+fn spawn_detached(cmd: &[String]) {
+    let Some(prog) = cmd.first() else {
+        return;
+    };
+    let args = &cmd[1..];
+    match std::process::Command::new(prog)
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+    {
+        Ok(mut child) => {
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+        }
+        Err(err) => eprintln!("lintel: failed to launch '{prog}': {err}"),
     }
 }

@@ -5,7 +5,7 @@ use crate::{
     config::{BarPos, Settings},
     font::Fonts,
     layout,
-    msg::{AudioSink, Bat, Clock, Cpu, State, Vol, Workspace},
+    msg::{AudioSink, Backlight, Bat, Clock, Cpu, Ram, State, SysHistory, Temp, Vol, Workspace},
     zones::Zones,
 };
 
@@ -76,7 +76,7 @@ pub fn render_shot(args: &ShotArgs) -> Result<(i32, i32), Box<dyn std::error::Er
     let h = args.height.unwrap_or_else(|| if vertical { 800 } else { set.bar_h.max(20) as i32 });
     let scale = args.scale.max(1);
 
-    let mut fonts = Fonts::load(&set.font_path, &set.font_fallbacks);
+    let mut fonts = Fonts::load_from_settings(&set);
     let st = fixture_state(set);
     let bytes = render_fixture_bytes(&st, &mut fonts, w, h, scale)?;
 
@@ -89,14 +89,24 @@ pub fn render_shot(args: &ShotArgs) -> Result<(i32, i32), Box<dyn std::error::Er
 
 fn fixture_state(set: Settings) -> State {
     let mut titles = HashMap::new();
-    titles.insert("DP-1".to_string(), "lintel — Wayland status bar".to_string());
+    titles.insert("DP-1".to_string(), "FIREFOX CACHYOS".to_string());
+    let mut sys_hist = SysHistory::default();
+    for i in 0..20usize {
+        sys_hist.push_cpu(((i * 3 + 1) % 35) as u8);
+        sys_hist.push_ram(13);
+        sys_hist.push_temp(35);
+    }
     State {
         set,
-        clock: Clock { year: 2026, month: 12, day: 16, weekday: 3, h: 12, m: 34, s: 56 },
+        clock: Clock { year: 2026, month: 11, day: 13, weekday: 5, h: 0, m: 21, s: 0 },
         bat: Some(Bat { pct: 84, charging: false }),
-        cpu: Some(Cpu { pct: 18 }),
+        cpu: Some(Cpu { pct: 1 }),
+        ram: Some(Ram { pct: 13, used_mb: 4200, total_mb: 31744 }),
+        temp: Some(Temp { celsius: 35 }),
+        backlight: Some(Backlight { pct: 100 }),
+        sys_hist,
         vol: Vol {
-            value: 65,
+            value: 100,
             muted: false,
             sink: "default".to_string(),
             sinks: vec![AudioSink {
@@ -297,7 +307,7 @@ mod tests {
         ];
         let parsed = parse_shot_args(&args_h).unwrap().unwrap();
         let st = fixture_state(Settings::default());
-        let mut fonts = Fonts::load(&st.set.font_path, &st.set.font_fallbacks);
+        let mut fonts = Fonts::load_from_settings(&st.set);
         let bytes = render_fixture_bytes(&st, &mut fonts, 640, 32, parsed.scale).unwrap();
         let png = encode_png_bgra(1280, 64, &bytes, true);
         assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
