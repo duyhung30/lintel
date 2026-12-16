@@ -1,0 +1,12 @@
+# Rust build artifacts
+/target/
+**/*.rs.bk
+
+# Offline screenshot test outputs
+/*.png
+
+# Editor / OS temp files
+*.swp
+*.swo
+*~
+.DS_Store

@@ -1,0 +1,30 @@
+{
+  "bar_pos": "top",
+  "bar_h": 32,
+  "bar_margin": 0,
+  "bar_float": false,
+  "opaque": true,
+  "show_seconds": false,
+  "pixel_font": false,
+  "osd_timeout_ms": 1500,
+  "bar_left": ["ws", "title"],
+  "bar_center": ["clock"],
+  "bar_right": ["cpu", "vol", "bat"],
+  "font_px": 14,
+  "font_path": "/usr/share/fonts/TTF/JetBrainsMono-Regular.ttf",
+  "font_fallbacks": [],
+  "theme": {
+    "bg": "#181825",
+    "panel": "#1e1e2e",
+    "text": "#cdd6f4",
+    "dim": "#6c7086",
+    "accent": "#89b4fa",
+    "ok": "#a6e3a1",
+    "warn": "#f9e2af",
+    "err": "#f38ba8"
+  },
+  "popup": {
+    "clock": "cal",
+    "vol": "sound"
+  }
+}
