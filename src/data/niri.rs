@@ -8,7 +8,7 @@ use std::{
 use serde::Deserialize;
 
 use crate::{
-    data::{CompositorCmd, ReadOutcome},
+    data::{clean_app_name, CompositorCmd, ReadOutcome},
     msg::Workspace,
 };
 
@@ -32,6 +32,8 @@ struct RawWorkspace {
 struct RawWindow {
     id: u64,
     title: Option<String>,
+    #[serde(default)]
+    app_id: Option<String>,
     workspace_id: Option<i64>,
     #[serde(default)]
     is_focused: bool,
@@ -268,13 +270,22 @@ impl NiriState {
 
             if raw.is_active {
                 if let Some(wid) = raw.active_window_id {
-                    if let Some(title) = self
-                        .windows
-                        .get(&wid)
-                        .and_then(|w| w.title.as_deref())
-                        .filter(|t| !t.is_empty())
-                    {
-                        titles.insert(output.clone(), title.to_string());
+                    if let Some(win) = self.windows.get(&wid) {
+                        let app_label = win
+                            .app_id
+                            .as_deref()
+                            .map(clean_app_name)
+                            .filter(|s| !s.is_empty())
+                            .or_else(|| {
+                                win.title
+                                    .as_deref()
+                                    .map(str::trim)
+                                    .filter(|t| !t.is_empty())
+                                    .map(str::to_string)
+                            });
+                        if let Some(label) = app_label {
+                            titles.insert(output.clone(), label);
+                        }
                     }
                 }
             }
@@ -347,15 +358,15 @@ mod tests {
         let mut st = NiriState::new();
         let ev1 = r#"{"Ok":"Handled"}
 {"WorkspacesChanged":{"workspaces":[{"id":1,"idx":1,"name":"1","output":"DP-1","is_active":true,"is_focused":true,"active_window_id":10},{"id":2,"idx":2,"name":"2","output":"DP-1","is_active":false,"is_focused":false,"active_window_id":11},{"id":3,"idx":1,"name":"code","output":"eDP-1","is_active":true,"is_focused":false,"active_window_id":20}]}}
-{"WindowsChanged":{"windows":[{"id":10,"title":"Browser","workspace_id":1,"is_focused":true},{"id":11,"title":"Term","workspace_id":2,"is_focused":false},{"id":20,"title":"Editor","workspace_id":3,"is_focused":false}]}}
+{"WindowsChanged":{"windows":[{"id":10,"title":"Browser","app_id":"org.mozilla.firefox","workspace_id":1,"is_focused":true},{"id":11,"title":"Term","app_id":"com.mitchellh.ghostty","workspace_id":2,"is_focused":false},{"id":20,"title":"Editor","app_id":"ai.mistral.lechat.desktop","workspace_id":3,"is_focused":false}]}}
 "#;
         // Feed in two arbitrary split chunks: chunk 1 only completes {"Ok":"Handled"}
         assert!(!st.feed_bytes(&ev1.as_bytes()[..40]));
         assert!(st.feed_bytes(&ev1.as_bytes()[40..]));
 
         let (ws, titles) = st.snapshot();
-        assert_eq!(titles.get("DP-1").map(String::as_str), Some("Browser"));
-        assert_eq!(titles.get("eDP-1").map(String::as_str), Some("Editor"));
+        assert_eq!(titles.get("DP-1").map(String::as_str), Some("FIREFOX"));
+        assert_eq!(titles.get("eDP-1").map(String::as_str), Some("LECHAT"));
         assert!(ws.iter().find(|w| w.id == 1).unwrap().focused);
 
         // Activate ws 2 on DP-1 with focused=true; eDP-1 ws 3 remains active on eDP-1
@@ -368,8 +379,15 @@ mod tests {
         assert!(!w1.active && !w1.focused);
         assert!(w2.active && w2.focused);
         assert!(w3.active && !w3.focused && w3.urgent);
-        assert_eq!(titles2.get("DP-1").map(String::as_str), Some("Term"));
-        assert_eq!(titles2.get("eDP-1").map(String::as_str), Some("Editor"));
+        assert_eq!(titles2.get("DP-1").map(String::as_str), Some("GHOSTTY"));
+        assert_eq!(titles2.get("eDP-1").map(String::as_str), Some("LECHAT"));
+
+        // Window without app_id falls back to title
+        assert!(st.feed_line(
+            r#"{"WindowOpenedOrChanged":{"window":{"id":11,"title":"Fallback Title","workspace_id":2,"is_focused":true}}}"#
+        ));
+        let (_, titles_fb) = st.snapshot();
+        assert_eq!(titles_fb.get("DP-1").map(String::as_str), Some("Fallback Title"));
 
         // Close window 11 -> DP-1 title disappears
         assert!(st.feed_line(r#"{"WindowClosed":{"id":11}}"#));

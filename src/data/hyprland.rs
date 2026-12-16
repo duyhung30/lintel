@@ -10,7 +10,7 @@ use std::{
 use serde::Deserialize;
 
 use crate::{
-    data::{CompositorCmd, ReadOutcome},
+    data::{clean_app_name, CompositorCmd, ReadOutcome},
     msg::Workspace,
 };
 
@@ -34,7 +34,16 @@ struct RawWorkspace {
     name: String,
     monitor: String,
     #[serde(default)]
+    lastwindow: String,
+    #[serde(default)]
     lastwindowtitle: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct RawClient {
+    address: String,
+    #[serde(default)]
+    class: String,
 }
 
 #[derive(Debug, Clone)]
@@ -48,6 +57,7 @@ struct HyprWs {
     id: i64,
     name: String,
     monitor: String,
+    last_window: String,
     last_title: String,
     urgent: bool,
 }
@@ -87,10 +97,33 @@ impl HyprState {
                         id: w.id,
                         name: w.name,
                         monitor: w.monitor,
+                        last_window: w.lastwindow,
                         last_title: w.lastwindowtitle,
                         urgent: false,
                     },
                 );
+            }
+        }
+    }
+
+    pub fn load_initial_clients_json(&mut self, clients_json: &str) {
+        let Ok(clients) = serde_json::from_str::<Vec<RawClient>>(clients_json) else {
+            return;
+        };
+        let addr_to_app: HashMap<String, String> = clients
+            .into_iter()
+            .filter_map(|c| {
+                let app = clean_app_name(&c.class);
+                if app.is_empty() {
+                    None
+                } else {
+                    Some((c.address, app))
+                }
+            })
+            .collect();
+        for ws in self.workspaces.values_mut() {
+            if let Some(app) = addr_to_app.get(&ws.last_window) {
+                ws.last_title = app.clone();
             }
         }
     }
@@ -185,6 +218,7 @@ impl HyprState {
                         id,
                         name: name.to_string(),
                         monitor: focused_mon.unwrap_or_default(),
+                        last_window: String::new(),
                         last_title: String::new(),
                         urgent: false,
                     });
@@ -224,6 +258,7 @@ impl HyprState {
                     id,
                     name: name.to_string(),
                     monitor: mon,
+                    last_window: String::new(),
                     last_title: String::new(),
                     urgent: false,
                 });
@@ -269,7 +304,7 @@ impl HyprState {
                 false
             }
             "activewindow" => {
-                let Some((_, title)) = data.split_once(',') else {
+                let Some((class, title)) = data.split_once(',') else {
                     return false;
                 };
                 let Some(active_id) =
@@ -278,7 +313,8 @@ impl HyprState {
                     return false;
                 };
                 if let Some(ws) = self.workspaces.get_mut(&active_id) {
-                    ws.last_title = title.to_string();
+                    let app = clean_app_name(class);
+                    ws.last_title = if app.is_empty() { title.trim().to_string() } else { app };
                     return true;
                 }
                 false
@@ -353,7 +389,9 @@ pub fn connect_and_init(
     let mut state = HyprState::new();
     let mons = query_cmd_sock(cmd_sock, b"j/monitors").unwrap_or_default();
     let wss = query_cmd_sock(cmd_sock, b"j/workspaces").unwrap_or_default();
+    let clients = query_cmd_sock(cmd_sock, b"j/clients").unwrap_or_default();
     state.load_initial_json(&mons, &wss);
+    state.load_initial_clients_json(&clients);
 
     let stream = UnixStream::connect(evt_sock)?;
     stream.set_nonblocking(true)?;
@@ -401,7 +439,7 @@ mod tests {
         assert!(st.feed_line("activewindow>>firefox,Rust Docs"));
         assert!(st.feed_line("focusedmonv2>>eDP-1,3"));
         let (ws2, titles2) = st.snapshot();
-        assert_eq!(titles2.get("DP-1").map(String::as_str), Some("Rust Docs"));
+        assert_eq!(titles2.get("DP-1").map(String::as_str), Some("FIREFOX"));
         assert!(ws2.iter().find(|w| w.id == 2).unwrap().active);
         assert!(ws2.iter().find(|w| w.id == 3).unwrap().focused);
 

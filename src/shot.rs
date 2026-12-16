@@ -89,7 +89,7 @@ pub fn render_shot(args: &ShotArgs) -> Result<(i32, i32), Box<dyn std::error::Er
 
 fn fixture_state(set: Settings) -> State {
     let mut titles = HashMap::new();
-    titles.insert("DP-1".to_string(), "FIREFOX CACHYOS".to_string());
+    titles.insert("DP-1".to_string(), "FIREFOX".to_string());
     let mut sys_hist = SysHistory::default();
     for i in 0..20usize {
         sys_hist.push_cpu(((i * 3 + 1) % 35) as u8);
