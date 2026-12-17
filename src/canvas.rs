@@ -127,6 +127,83 @@ impl<'a> Canvas<'a> {
         }
     }
 
+    #[cfg(feature = "ttf")]
+    pub fn blit_alpha_phys(
+        &mut self,
+        px0: i32,
+        py0: i32,
+        gw: i32,
+        gh: i32,
+        mask: &[u8],
+        argb: u32,
+    ) {
+        if gw <= 0 || gh <= 0 {
+            return;
+        }
+        let expected = (gw as usize).saturating_mul(gh as usize);
+        if mask.len() < expected {
+            return;
+        }
+        let x0 = px0.max(0);
+        let y0 = py0.max(0);
+        let x1 = px0.saturating_add(gw).min(self.pw);
+        let y1 = py0.saturating_add(gh).min(self.ph);
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+
+        let pw = self.pw as usize;
+        let gw_u = gw as usize;
+        for py in y0..y1 {
+            let my = (py - py0) as usize;
+            let dst_row = py as usize * pw;
+            let mask_row = my * gw_u;
+            for px in x0..x1 {
+                let mx = (px - px0) as usize;
+                let ma = mask[mask_row + mx];
+                if ma != 0 {
+                    let idx = dst_row + px as usize;
+                    self.px[idx] = blend_pixel(self.px[idx], argb, ma, self.opaque);
+                }
+            }
+        }
+    }
+
+    #[cfg(feature = "ttf")]
+    pub fn blit_alpha_scaled(
+        &mut self,
+        lx: i32,
+        ly: i32,
+        gw: i32,
+        gh: i32,
+        mask: &[u8],
+        argb: u32,
+    ) {
+        if gw <= 0 || gh <= 0 {
+            return;
+        }
+        let expected = (gw as usize).saturating_mul(gh as usize);
+        if mask.len() < expected {
+            return;
+        }
+        let s = self.scale;
+        let gw_u = gw as usize;
+        for gy in 0..gh {
+            let mask_row = (gy as usize) * gw_u;
+            let py0 = ly.saturating_add(gy).saturating_mul(s);
+            let py1 = py0.saturating_add(s);
+            for gx in 0..gw {
+                let ma = mask[mask_row + gx as usize];
+                if ma == 0 {
+                    continue;
+                }
+                let px0 = lx.saturating_add(gx).saturating_mul(s);
+                let px1 = px0.saturating_add(s);
+                self.blend_phys_block(px0, py0, px1, py1, argb, ma);
+            }
+        }
+    }
+
     pub fn blit_icon_1bit(&mut self, lx: i32, ly: i32, icon: &Icon1Bit, argb: u32) {
         let s = self.scale;
         for y in 0..icon.h {

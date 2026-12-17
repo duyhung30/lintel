@@ -1,7 +1,17 @@
-//! Built-in 3x5 pixel bitmap font (0 allocation, 0 external deps).
-//! Designed for crisp integer scaling (scale = 1, 2, 3...) onto an Xrgb8888/Argb8888 u32 buffer.
+//! Dual font backend:
+//! - Default (`"font": "pixel3x5"`): built-in 3x5 pixel ASCII bitmap font (0 allocation, 0 deps).
+//! - Optional (`feature = "ttf"`): `ab_glyph` `.ttf`/`.otf` rasterizer + <= 1 MB LRU glyph arena.
 
 use crate::{canvas::Canvas, config::Settings};
+
+#[cfg(feature = "ttf")]
+use std::{collections::HashMap, fs};
+
+#[cfg(feature = "ttf")]
+use ab_glyph::{point, Font, FontArc, GlyphId, ScaleFont};
+
+#[cfg(feature = "ttf")]
+use crate::config::FALLBACK_FONT_PATHS;
 
 pub const GLYPH_H: i32 = 5;
 
@@ -139,7 +149,6 @@ pub fn draw(
         let gl = glyph_for(ch);
         let gw = gl.w as i32;
 
-        // Skip drawing if glyph is completely outside horizontally
         if cx + gw * scale > 0 && cx < buf_w {
             for row in 0..GLYPH_H {
                 let row_bits = (gl.bits >> ((4 - row) * 3)) & 0b111;
@@ -187,24 +196,78 @@ pub const fn pixel_scale(font_px: u32) -> i32 {
     }
 }
 
-pub struct Fonts;
+enum FontBackend {
+    Builtin3x5,
+    #[cfg(feature = "ttf")]
+    Ttf(Box<TtfFonts>),
+}
+
+pub struct Fonts {
+    backend: FontBackend,
+}
 
 impl Fonts {
     pub fn new() -> Self {
-        Self
+        Self { backend: FontBackend::Builtin3x5 }
     }
 
-    pub fn load_from_settings(_set: &Settings) -> Self {
-        Self::new()
+    pub fn load_from_settings(set: &Settings) -> Self {
+        if set.uses_builtin_pixel_font() {
+            return Self::new();
+        }
+        #[cfg(feature = "ttf")]
+        {
+            let primary = set.resolved_font_path();
+            let ttf = if set.font_fallbacks.is_empty() {
+                let mut fbs = Vec::new();
+                for &fb in FALLBACK_FONT_PATHS {
+                    if fb != primary && std::path::Path::new(fb).is_file() {
+                        fbs.push(fb.to_string());
+                        break;
+                    }
+                }
+                TtfFonts::load(&primary, &fbs)
+            } else {
+                TtfFonts::load(&primary, &set.font_fallbacks)
+            };
+            if ttf.fonts.is_empty() {
+                eprintln!("lintel: no readable TTF fonts found, falling back to built-in pixel3x5");
+                Self::new()
+            } else {
+                Self { backend: FontBackend::Ttf(Box::new(ttf)) }
+            }
+        }
+        #[cfg(not(feature = "ttf"))]
+        {
+            eprintln!(
+                "lintel: built without 'ttf' feature, using built-in pixel3x5 instead of '{}'",
+                set.font
+            );
+            Self::new()
+        }
     }
 
-    pub fn line_metrics(&self, font_px: u32, _scale: i32, _pixel_font: bool) -> (i32, i32) {
-        let h = height(pixel_scale(font_px));
-        (h, h)
+    pub fn line_metrics(&self, font_px: u32, scale: i32, pixel_font: bool) -> (i32, i32) {
+        match &self.backend {
+            FontBackend::Builtin3x5 => {
+                let _ = (scale, pixel_font);
+                let h = height(pixel_scale(font_px));
+                (h, h)
+            }
+            #[cfg(feature = "ttf")]
+            FontBackend::Ttf(ttf) => ttf.line_metrics(font_px, scale, pixel_font),
+        }
     }
 
-    pub fn measure_text(&self, text: &str, font_px: u32, _scale: i32, _pixel_font: bool) -> i32 {
-        measure(text, pixel_scale(font_px))
+    pub fn measure_text(&self, text: &str, font_px: u32, scale: i32, pixel_font: bool) -> i32 {
+        match &self.backend {
+            FontBackend::Builtin3x5 => {
+                let _ = (scale, pixel_font);
+                measure(text, pixel_scale(font_px))
+            }
+            #[cfg(feature = "ttf")]
+            FontBackend::Ttf(ttf) => ttf.measure_text(text, font_px, scale, pixel_font),
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -215,37 +278,400 @@ impl Fonts {
         lx: i32,
         ly_baseline: i32,
         font_px: u32,
-        _pixel_font: bool,
+        pixel_font: bool,
         argb: u32,
     ) -> i32 {
-        if text.is_empty() {
-            return 0;
+        match &mut self.backend {
+            FontBackend::Builtin3x5 => {
+                let _ = pixel_font;
+                draw_builtin_canvas(canvas, text, lx, ly_baseline, font_px, argb)
+            }
+            #[cfg(feature = "ttf")]
+            FontBackend::Ttf(ttf) => {
+                ttf.draw_text(canvas, text, lx, ly_baseline, font_px, pixel_font, argb)
+            }
         }
-        let ps = pixel_scale(font_px);
-        let top_y = ly_baseline - height(ps);
-        let mut cx = lx;
+    }
+}
 
-        for ch in text.chars() {
-            let gl = glyph_for(ch);
-            let gw = i32::from(gl.w);
+fn draw_builtin_canvas(
+    canvas: &mut Canvas<'_>,
+    text: &str,
+    lx: i32,
+    ly_baseline: i32,
+    font_px: u32,
+    argb: u32,
+) -> i32 {
+    if text.is_empty() {
+        return 0;
+    }
+    let ps = pixel_scale(font_px);
+    let top_y = ly_baseline - height(ps);
+    let mut cx = lx;
 
-            for row in 0..GLYPH_H {
-                let row_bits = (gl.bits >> ((4 - row) * 3)) & 0b111;
-                if row_bits == 0 {
+    for ch in text.chars() {
+        let gl = glyph_for(ch);
+        let gw = i32::from(gl.w);
+
+        for row in 0..GLYPH_H {
+            let row_bits = (gl.bits >> ((4 - row) * 3)) & 0b111;
+            if row_bits == 0 {
+                continue;
+            }
+            let gy = top_y + row * ps;
+            for col in 0..gw {
+                if (row_bits & (0b100 >> col)) != 0 {
+                    canvas.rect(cx + col * ps, gy, ps, ps, argb);
+                }
+            }
+        }
+        cx += (gw + 1) * ps;
+    }
+
+    ((cx - lx) - ps).max(0)
+}
+
+#[cfg(feature = "ttf")]
+pub const MAX_ARENA_BYTES: usize = 1024 * 1024;
+#[cfg(feature = "ttf")]
+pub const MAX_GLYPHS: usize = 512;
+
+#[cfg(feature = "ttf")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct GlyphKey {
+    font_idx: u8,
+    glyph_id: u16,
+    px_size: u16,
+    crisp: bool,
+}
+
+#[cfg(feature = "ttf")]
+#[derive(Debug, Clone, Copy)]
+struct GlyphEntry {
+    offset: usize,
+    len: usize,
+    w: i32,
+    h: i32,
+    bearing_x: i32,
+    bearing_y: i32,
+    last_used: u64,
+}
+
+#[cfg(feature = "ttf")]
+struct TtfFonts {
+    fonts: Vec<FontArc>,
+    arena: Vec<u8>,
+    live_bytes: usize,
+    entries: HashMap<GlyphKey, GlyphEntry>,
+    compact_scratch: Vec<(GlyphKey, usize, usize)>,
+    raster_scratch: Vec<u8>,
+    tick: u64,
+}
+
+#[cfg(feature = "ttf")]
+impl TtfFonts {
+    fn load(primary: &str, fallbacks: &[String]) -> Self {
+        let mut fonts = Vec::new();
+        if let Some(font) = try_load_font(primary) {
+            fonts.push(font);
+        } else {
+            eprintln!("lintel: failed to load primary font '{primary}', trying system fallbacks");
+            for &path in FALLBACK_FONT_PATHS {
+                if path == primary {
                     continue;
                 }
-                let gy = top_y + row * ps;
-                for col in 0..gw {
-                    if (row_bits & (0b100 >> col)) != 0 {
-                        canvas.rect(cx + col * ps, gy, ps, ps, argb);
+                if let Some(font) = try_load_font(path) {
+                    fonts.push(font);
+                    break;
+                }
+            }
+        }
+
+        for path in fallbacks {
+            if let Some(font) = try_load_font(path) {
+                fonts.push(font);
+            } else {
+                eprintln!("lintel: failed to load fallback font '{path}'");
+            }
+        }
+
+        Self {
+            fonts,
+            arena: Vec::new(),
+            live_bytes: 0,
+            entries: HashMap::with_capacity(MAX_GLYPHS),
+            compact_scratch: Vec::with_capacity(MAX_GLYPHS),
+            raster_scratch: Vec::new(),
+            tick: 0,
+        }
+    }
+
+    fn line_metrics(&self, font_px: u32, scale: i32, pixel_font: bool) -> (i32, i32) {
+        let Some(font) = self.fonts.first() else {
+            let h = font_px.max(1) as i32;
+            return (h, h);
+        };
+        let scale_f = scale.max(1) as f32;
+        let px_size =
+            if pixel_font { font_px.max(1) as f32 } else { (font_px.max(1) as f32) * scale_f };
+        let sf = font.as_scaled(px_size);
+        let div = if pixel_font { 1.0 } else { scale_f };
+        let ascent = (sf.ascent() / div).ceil() as i32;
+        let height = (sf.height() / div).ceil() as i32;
+        (ascent, height.max(1))
+    }
+
+    fn measure_text(&self, text: &str, font_px: u32, scale: i32, pixel_font: bool) -> i32 {
+        if text.is_empty() || self.fonts.is_empty() {
+            return 0;
+        }
+        let scale = scale.max(1);
+        let px_size = if pixel_font {
+            font_px.max(1) as f32
+        } else {
+            (font_px.max(1) as f32) * (scale as f32)
+        };
+
+        let mut pen = 0.0_f32;
+        let mut prev: Option<(u8, GlyphId)> = None;
+        for ch in text.chars() {
+            let Some((font_idx, gid)) = self.resolve_glyph(ch) else {
+                continue;
+            };
+            let sf = self.fonts[font_idx as usize].as_scaled(px_size);
+            if let Some((prev_f, prev_g)) = prev {
+                if prev_f == font_idx {
+                    pen += sf.kern(prev_g, gid);
+                }
+            }
+            pen += sf.h_advance(gid);
+            prev = Some((font_idx, gid));
+        }
+
+        if pixel_font {
+            pen.ceil() as i32
+        } else {
+            (pen / scale as f32).ceil() as i32
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_text(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        text: &str,
+        lx: i32,
+        ly_baseline: i32,
+        font_px: u32,
+        pixel_font: bool,
+        argb: u32,
+    ) -> i32 {
+        if text.is_empty() || self.fonts.is_empty() {
+            return 0;
+        }
+        let scale = canvas.scale.max(1);
+        let px_u16 = if pixel_font {
+            font_px.max(1).min(u16::MAX as u32) as u16
+        } else {
+            font_px.max(1).saturating_mul(scale as u32).min(u16::MAX as u32) as u16
+        };
+        let px_f = f32::from(px_u16);
+
+        let mut pen = 0.0_f32;
+        let mut prev: Option<(u8, GlyphId)> = None;
+
+        for ch in text.chars() {
+            let Some((font_idx, gid)) = self.resolve_glyph(ch) else {
+                continue;
+            };
+            let (kern, adv) = {
+                let sf = self.fonts[font_idx as usize].as_scaled(px_f);
+                let k = match prev {
+                    Some((pf, pg)) if pf == font_idx => sf.kern(pg, gid),
+                    _ => 0.0,
+                };
+                (k, sf.h_advance(gid))
+            };
+            pen += kern;
+
+            let key = GlyphKey { font_idx, glyph_id: gid.0, px_size: px_u16, crisp: pixel_font };
+
+            if let Some(entry) = self.get_or_rasterize(key) {
+                if entry.w > 0 && entry.h > 0 && entry.offset + entry.len <= self.arena.len() {
+                    let mask = &self.arena[entry.offset..entry.offset + entry.len];
+                    if pixel_font {
+                        let gx = lx + pen.round() as i32 + entry.bearing_x;
+                        let gy = ly_baseline + entry.bearing_y;
+                        canvas.blit_alpha_scaled(gx, gy, entry.w, entry.h, mask, argb);
+                    } else {
+                        let gx = lx * scale + pen.round() as i32 + entry.bearing_x;
+                        let gy = ly_baseline * scale + entry.bearing_y;
+                        canvas.blit_alpha_phys(gx, gy, entry.w, entry.h, mask, argb);
                     }
                 }
             }
-            cx += (gw + 1) * ps;
+
+            pen += adv;
+            prev = Some((font_idx, gid));
         }
 
-        ((cx - lx) - ps).max(0)
+        if pixel_font {
+            pen.ceil() as i32
+        } else {
+            (pen / scale as f32).ceil() as i32
+        }
     }
+
+    fn resolve_glyph(&self, ch: char) -> Option<(u8, GlyphId)> {
+        if self.fonts.is_empty() {
+            return None;
+        }
+        for (idx, font) in self.fonts.iter().enumerate() {
+            let gid = font.glyph_id(ch);
+            if gid != GlyphId(0) {
+                return Some((idx.min(u8::MAX as usize) as u8, gid));
+            }
+        }
+        Some((0, GlyphId(0)))
+    }
+
+    fn get_or_rasterize(&mut self, key: GlyphKey) -> Option<GlyphEntry> {
+        self.tick = self.tick.wrapping_add(1);
+        let now = self.tick;
+        if let Some(entry) = self.entries.get_mut(&key) {
+            entry.last_used = now;
+            return Some(*entry);
+        }
+
+        let font = self.fonts.get(key.font_idx as usize)?;
+        let gid = GlyphId(key.glyph_id);
+        let glyph = gid.with_scale_and_position(f32::from(key.px_size), point(0.0, 0.0));
+        let Some(outlined) = font.outline_glyph(glyph) else {
+            let entry = GlyphEntry {
+                offset: 0,
+                len: 0,
+                w: 0,
+                h: 0,
+                bearing_x: 0,
+                bearing_y: 0,
+                last_used: now,
+            };
+            self.evict_for(0);
+            self.entries.insert(key, entry);
+            return Some(entry);
+        };
+
+        let bounds = outlined.px_bounds();
+        let gw = (bounds.max.x - bounds.min.x).ceil() as i32;
+        let gh = (bounds.max.y - bounds.min.y).ceil() as i32;
+        let bearing_x = bounds.min.x.floor() as i32;
+        let bearing_y = bounds.min.y.floor() as i32;
+        if gw <= 0 || gh <= 0 {
+            let entry = GlyphEntry {
+                offset: 0,
+                len: 0,
+                w: 0,
+                h: 0,
+                bearing_x: 0,
+                bearing_y: 0,
+                last_used: now,
+            };
+            self.evict_for(0);
+            self.entries.insert(key, entry);
+            return Some(entry);
+        }
+
+        let needed = (gw as usize).saturating_mul(gh as usize);
+        if needed > MAX_ARENA_BYTES {
+            return None;
+        }
+
+        self.raster_scratch.clear();
+        self.raster_scratch.resize(needed, 0);
+        let gw_u = gw as u32;
+        let gh_u = gh as u32;
+        outlined.draw(|x, y, cov| {
+            if x < gw_u && y < gh_u {
+                let idx = (y as usize) * (gw_u as usize) + (x as usize);
+                self.raster_scratch[idx] = if key.crisp {
+                    if cov >= 0.45 {
+                        255
+                    } else {
+                        0
+                    }
+                } else {
+                    (cov.clamp(0.0, 1.0) * 255.0).round() as u8
+                };
+            }
+        });
+
+        self.evict_for(needed);
+        let offset = self.arena.len();
+        self.arena.extend_from_slice(&self.raster_scratch);
+        self.live_bytes += needed;
+
+        let entry =
+            GlyphEntry { offset, len: needed, w: gw, h: gh, bearing_x, bearing_y, last_used: now };
+        self.entries.insert(key, entry);
+        Some(entry)
+    }
+
+    fn evict_for(&mut self, needed: usize) {
+        while self.entries.len() >= MAX_GLYPHS {
+            self.evict_lru_one();
+        }
+        if self.arena.len().saturating_add(needed) > MAX_ARENA_BYTES {
+            if self.live_bytes < self.arena.len() {
+                self.compact_arena();
+            }
+            while self.live_bytes.saturating_add(needed) > MAX_ARENA_BYTES
+                && !self.entries.is_empty()
+            {
+                self.evict_lru_one();
+            }
+            if self.arena.len().saturating_add(needed) > MAX_ARENA_BYTES {
+                self.compact_arena();
+            }
+        }
+    }
+
+    fn evict_lru_one(&mut self) {
+        let Some((&lru_key, &lru_entry)) = self.entries.iter().min_by_key(|(_, e)| e.last_used)
+        else {
+            return;
+        };
+        self.entries.remove(&lru_key);
+        self.live_bytes = self.live_bytes.saturating_sub(lru_entry.len);
+    }
+
+    fn compact_arena(&mut self) {
+        self.compact_scratch.clear();
+        for (&key, &entry) in &self.entries {
+            if entry.len > 0 {
+                self.compact_scratch.push((key, entry.offset, entry.len));
+            }
+        }
+        self.compact_scratch.sort_unstable_by_key(|&(_, off, _)| off);
+
+        let mut write_pos = 0usize;
+        for &(key, off, len) in &self.compact_scratch {
+            if off != write_pos {
+                self.arena.copy_within(off..off + len, write_pos);
+                if let Some(entry) = self.entries.get_mut(&key) {
+                    entry.offset = write_pos;
+                }
+            }
+            write_pos += len;
+        }
+        self.arena.truncate(write_pos);
+        self.live_bytes = write_pos;
+    }
+}
+
+#[cfg(feature = "ttf")]
+fn try_load_font(path: &str) -> Option<FontArc> {
+    let bytes = fs::read(path).ok()?;
+    FontArc::try_from_vec(bytes).ok()
 }
 
 #[cfg(test)]
@@ -301,5 +727,40 @@ mod tests {
         // Undersized buffer returns 0 safely
         let mut tiny = vec![0u32; 4];
         assert_eq!(draw(&mut tiny, 10, 5, 0, 0, "A", 1, 0xFFFF_FFFF), 0);
+    }
+
+    #[cfg(feature = "ttf")]
+    #[test]
+    fn load_from_settings_selects_builtin_or_ttf_and_enforces_lru_caps() {
+        let builtin = Fonts::load_from_settings(&Settings::default());
+        assert!(matches!(builtin.backend, FontBackend::Builtin3x5));
+
+        let ttf_set = Settings::from_json_str(
+            r#"{"font_path":"/usr/share/fonts/TTF/DejaVuSansMono.ttf","pixel_font":false}"#,
+        );
+        let mut fonts = Fonts::load_from_settings(&ttf_set);
+        let FontBackend::Ttf(ttf) = &mut fonts.backend else {
+            panic!("expected TTF backend");
+        };
+        assert!(!ttf.fonts.is_empty());
+
+        let text = "12:34 CPU 42%";
+        let expected_w = ttf.measure_text(text, 14, 2, false);
+        assert!(expected_w > 0);
+
+        let mut buf = vec![0u8; 400 * 60 * 4];
+        let mut cv = Canvas::new(&mut buf, 200, 30, 2, true).unwrap();
+        cv.fill(0xFF18_1825);
+        let (ascent, _) = ttf.line_metrics(14, 2, false);
+        let drawn_w = ttf.draw_text(&mut cv, text, 4, 4 + ascent, 14, false, 0xFFFF_FFFF);
+        assert_eq!(drawn_w, expected_w);
+
+        // Enforce <= 512 entries & <= 1 MB arena budget across many rasterizations
+        for size in [10u32, 16, 22, 28, 34, 40, 46, 52, 58, 64] {
+            let line = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#$%^&*()";
+            ttf.draw_text(&mut cv, line, 0, 24, size, false, 0xFFFF_FFFF);
+            assert!(ttf.entries.len() <= MAX_GLYPHS);
+            assert!(ttf.arena.len() <= MAX_ARENA_BYTES);
+        }
     }
 }
