@@ -43,7 +43,7 @@ use crate::{
         self, DIRTY_ALL, DIRTY_BACKLIGHT, DIRTY_CLOCK, DIRTY_CPU, DIRTY_RAM, DIRTY_TEMP,
         DIRTY_TITLE, DIRTY_VOL, DIRTY_WS,
     },
-    msg::{Clock, Cpu, OsdState, PopupState, Rect, State, WorkerMsg},
+    msg::{Clock, Cpu, OsdKind, OsdState, PopupState, Rect, State, WorkerMsg},
     osd::{OSD_H, OSD_W},
     popup, render,
     surface::{Surf, SurfaceRole},
@@ -361,10 +361,15 @@ impl App {
         }
     }
 
+    /// Volume changes never pop an OSD over the open `sound` popup.
     pub fn show_volume_osd(&mut self) {
         if self.st.popup.as_ref().is_some_and(|p| p.kind == "sound") {
             return;
         }
+        self.show_osd(OsdKind::Volume, self.st.vol.value, self.st.vol.muted);
+    }
+
+    pub fn show_osd(&mut self, kind: OsdKind, pct: u8, muted: bool) {
         let focused_out_name = self.st.ws.iter().find(|w| w.focused).map(|w| w.output.as_str());
 
         let target_bar = focused_out_name
@@ -381,8 +386,9 @@ impl App {
 
         self.st.osd = Some(OsdState {
             out_id: out_obj_id.clone(),
-            vol_pct: self.st.vol.value,
-            muted: self.st.vol.muted,
+            kind,
+            pct,
+            muted: muted && kind == OsdKind::Volume,
         });
 
         if let Some(osd) = self.osd_surf.as_mut() {
@@ -570,8 +576,16 @@ impl App {
         if let Some(reader) = self.backlight_reader.as_ref() {
             let next = reader.read();
             if next != self.st.backlight {
+                // Only a change seen on an already-known value is a user action worth an OSD;
+                // the very first read must never pop one during startup.
+                let known = self.st.backlight.is_some();
                 self.st.backlight = next;
                 self.mark_module_dirty(DIRTY_BACKLIGHT);
+                if known {
+                    if let Some(bl) = next {
+                        self.show_osd(OsdKind::Backlight, bl.pct, false);
+                    }
+                }
             }
         }
     }
@@ -588,10 +602,11 @@ impl App {
                 }
             }
             if self.bl_token.is_none() && self.backlight_reader.is_some() {
-                let timer = Timer::from_duration(Duration::from_secs(5));
+                // 500 ms keeps brightness-key OSDs responsive at one pread() per tick.
+                let timer = Timer::from_duration(Duration::from_millis(500));
                 match self.loop_handle.insert_source(timer, |_, _, app| {
                     app.poll_backlight_once();
-                    TimeoutAction::ToDuration(Duration::from_secs(5))
+                    TimeoutAction::ToDuration(Duration::from_millis(500))
                 }) {
                     Ok(tok) => self.bl_token = Some(tok),
                     Err(err) => eprintln!("lintel: failed to insert backlight timer: {err}"),

@@ -261,10 +261,18 @@ pub struct PopupState {
     pub slider_rect: Option<Rect>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OsdKind {
+    #[default]
+    Volume,
+    Backlight,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OsdState {
     pub out_id: ObjectId,
-    pub vol_pct: u8,
+    pub kind: OsdKind,
+    pub pct: u8,
     pub muted: bool,
 }
 

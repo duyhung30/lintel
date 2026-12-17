@@ -169,11 +169,22 @@ impl Surf {
             Some("lintel-osd"),
             output,
         );
-        layer.set_anchor(Anchor::TOP | Anchor::RIGHT);
+        // Rail pinned to the right edge, vertically centred by the compositor.
+        layer.set_anchor(Anchor::RIGHT);
         layer.set_size(w.max(1) as u32, h.max(1) as u32);
-        layer.set_margin(16, 16, 0, 0);
+        layer.set_margin(0, 16, 0, 0);
         layer.set_exclusive_zone(-1);
         layer.set_keyboard_interactivity(KeyboardInteractivity::None);
+
+        // The rail is fully opaque (halo covers every pixel) and must never eat input.
+        let wl_surf = layer.wl_surface();
+        if let Ok(opaque) = Region::new(compositor) {
+            opaque.add(0, 0, w.max(1), h.max(1));
+            wl_surf.set_opaque_region(Some(opaque.wl_region()));
+        }
+        if let Ok(empty) = Region::new(compositor) {
+            wl_surf.set_input_region(Some(empty.wl_region()));
+        }
         layer.commit();
 
         Self {

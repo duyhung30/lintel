@@ -21,14 +21,18 @@ fn format_vol(vol: &Vol) -> StackStr<8> {
     s
 }
 
-pub fn pick_vol_icon(vol: &Vol) -> &'static [u16; 9] {
-    if vol.muted || vol.value == 0 {
+pub fn pick_vol_icon_pct(pct: u8, muted: bool) -> &'static [u16; 9] {
+    if muted || pct == 0 {
         &icons::ICON_VOL_MUTE
-    } else if vol.value <= 50 {
+    } else if pct <= 50 {
         &icons::ICON_VOL_LOW
     } else {
         &icons::ICON_VOL_HIGH
     }
+}
+
+pub fn pick_vol_icon(vol: &Vol) -> &'static [u16; 9] {
+    pick_vol_icon_pct(vol.value, vol.muted)
 }
 
 impl Module for VolMod {
