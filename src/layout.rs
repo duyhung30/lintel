@@ -295,6 +295,8 @@ mod tests {
             popup: None,
             osd: None,
             #[cfg(feature = "tray")]
+            tray_open: false,
+            #[cfg(feature = "tray")]
             tray: Vec::new(),
         };
 
@@ -346,6 +348,8 @@ mod tests {
             titles: HashMap::new(),
             popup: None,
             osd: None,
+            #[cfg(feature = "tray")]
+            tray_open: false,
             #[cfg(feature = "tray")]
             tray: Vec::new(),
         };

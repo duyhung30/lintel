@@ -204,6 +204,8 @@ pub enum Act {
     Launch,
     BacklightStep(i8),
     #[cfg(feature = "tray")]
+    TrayToggle,
+    #[cfg(feature = "tray")]
     TrayActivate(usize),
     ClosePopup,
     Quit,
@@ -242,6 +244,8 @@ pub struct State {
     pub titles: HashMap<String, String>,
     pub popup: Option<PopupState>,
     pub osd: Option<OsdState>,
+    #[cfg(feature = "tray")]
+    pub tray_open: bool,
     #[cfg(feature = "tray")]
     pub tray: Vec<TrayItem>,
 }

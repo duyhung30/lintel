@@ -14,70 +14,106 @@ use crate::msg::{TrayItem, WorkerMsg};
 
 enum TrayCmd {
     Activate { service: String, path: String, x: i32, y: i32 },
-    Shutdown,
+    Close,
 }
 
 pub struct TrayController {
-    cmd_tx: Sender<TrayCmd>,
-    cmd_thread: Option<JoinHandle<()>>,
+    msg_tx: CalloopSender<WorkerMsg>,
+    active: Option<(Sender<TrayCmd>, Option<JoinHandle<()>>)>,
 }
 
 impl TrayController {
+    /// Starts with zero DBus connections and zero background threads until `open()` is called.
+    pub fn new(msg_tx: CalloopSender<WorkerMsg>) -> Self {
+        Self { msg_tx, active: None }
+    }
+
+    #[cfg(test)]
+    pub fn is_active(&self) -> bool {
+        self.active.is_some()
+    }
+
+    pub fn open(&mut self) {
+        if self.active.is_some() {
+            return;
+        }
+        let (cmd_tx, cmd_rx) = mpsc::channel::<TrayCmd>();
+        let msg_tx = self.msg_tx.clone();
+        let handle = thread::Builder::new()
+            .name("lintel-tray-ctl".to_string())
+            .spawn(move || run_tray_session(msg_tx, cmd_rx))
+            .ok();
+        self.active = Some((cmd_tx, handle));
+    }
+
+    pub fn close(&mut self) {
+        if let Some((tx, handle)) = self.active.take() {
+            let _ = tx.send(TrayCmd::Close);
+            drop(tx);
+            if let Some(h) = handle {
+                // Reap thread in background or quickly without blocking calloop if busy.
+                let _ =
+                    thread::Builder::new().name("lintel-tray-reap".to_string()).spawn(move || {
+                        let _ = h.join();
+                    });
+            }
+        }
+    }
+
     pub fn activate(&self, service: String, path: String, x: i32, y: i32) {
-        let _ = self.cmd_tx.send(TrayCmd::Activate { service, path, x, y });
+        if let Some((tx, _)) = &self.active {
+            let _ = tx.send(TrayCmd::Activate { service, path, x, y });
+        }
     }
 }
 
 impl Drop for TrayController {
     fn drop(&mut self) {
-        let _ = self.cmd_tx.send(TrayCmd::Shutdown);
-        if let Some(h) = self.cmd_thread.take() {
-            let _ = h.join();
+        if let Some((tx, handle)) = self.active.take() {
+            let _ = tx.send(TrayCmd::Close);
+            drop(tx);
+            if let Some(h) = handle {
+                let _ = h.join();
+            }
         }
     }
 }
 
-pub fn start_tray_worker(msg_tx: CalloopSender<WorkerMsg>) -> TrayController {
-    let (cmd_tx, cmd_rx) = mpsc::channel::<TrayCmd>();
-
-    let cmd_thread = thread::Builder::new()
-        .name("lintel-tray-cmd".to_string())
-        .spawn(move || {
-            let conn = Connection::session().ok();
-            while let Ok(cmd) = cmd_rx.recv() {
-                match cmd {
-                    TrayCmd::Shutdown => break,
-                    TrayCmd::Activate { service, path, x, y } => {
-                        if let Some(ref c) = conn {
-                            if let Ok(proxy) = Proxy::new(
-                                c,
-                                service.as_str(),
-                                path.as_str(),
-                                "org.kde.StatusNotifierItem",
-                            ) {
-                                let _: Result<(), _> = proxy.call("Activate", &(x, y));
-                            }
-                        }
-                    }
-                }
-            }
-        })
-        .ok();
-
-    let _ = thread::Builder::new().name("lintel-tray".to_string()).spawn(move || {
-        run_tray_listener(&msg_tx);
-    });
-
-    TrayController { cmd_tx, cmd_thread }
-}
-
-fn run_tray_listener(msg_tx: &CalloopSender<WorkerMsg>) {
+fn run_tray_session(msg_tx: CalloopSender<WorkerMsg>, cmd_rx: mpsc::Receiver<TrayCmd>) {
     let Ok(conn) = Connection::session() else {
+        let _ = msg_tx.send(WorkerMsg::Tray(Vec::new()));
         return;
     };
 
+    let watch_conn = conn.clone();
+    let watch_tx = msg_tx.clone();
+    let watch_handle = thread::Builder::new()
+        .name("lintel-tray-watch".to_string())
+        .spawn(move || run_tray_listener(&watch_conn, &watch_tx))
+        .ok();
+
+    while let Ok(cmd) = cmd_rx.recv() {
+        match cmd {
+            TrayCmd::Close => break,
+            TrayCmd::Activate { service, path, x, y } => {
+                if let Ok(proxy) =
+                    Proxy::new(&conn, service.as_str(), path.as_str(), "org.kde.StatusNotifierItem")
+                {
+                    let _: Result<(), _> = proxy.call("Activate", &(x, y));
+                }
+            }
+        }
+    }
+
+    let _ = conn.close();
+    if let Some(h) = watch_handle {
+        let _ = h.join();
+    }
+}
+
+fn run_tray_listener(conn: &Connection, msg_tx: &CalloopSender<WorkerMsg>) {
     let Ok(watcher) = Proxy::new(
-        &conn,
+        conn,
         "org.kde.StatusNotifierWatcher",
         "/StatusNotifierWatcher",
         "org.kde.StatusNotifierWatcher",
@@ -91,7 +127,7 @@ fn run_tray_listener(msg_tx: &CalloopSender<WorkerMsg>) {
     }
 
     let mut last_items: Vec<TrayItem> = Vec::new();
-    let initial = fetch_items(&conn, &watcher);
+    let initial = fetch_items(conn, &watcher);
     if !initial.is_empty() {
         last_items = initial.clone();
         let _ = msg_tx.send(WorkerMsg::Tray(initial));
@@ -105,7 +141,7 @@ fn run_tray_listener(msg_tx: &CalloopSender<WorkerMsg>) {
         return;
     };
 
-    let Ok(iter) = MessageIterator::for_match_rule(rule, &conn, Some(32)) else {
+    let Ok(iter) = MessageIterator::for_match_rule(rule, conn, Some(32)) else {
         return;
     };
 
@@ -117,7 +153,7 @@ fn run_tray_listener(msg_tx: &CalloopSender<WorkerMsg>) {
         let member = header.member().map(|m| m.as_str());
         if matches!(member, Some("StatusNotifierItemRegistered" | "StatusNotifierItemUnregistered"))
         {
-            let next = fetch_items(&conn, &watcher);
+            let next = fetch_items(conn, &watcher);
             if next != last_items {
                 last_items = next.clone();
                 let _ = msg_tx.send(WorkerMsg::Tray(next));
@@ -168,6 +204,52 @@ pub fn parse_sni_service_path(raw: &str) -> Option<(String, String)> {
     }
 }
 
+pub fn downscale_argb_to_max16(w: u16, h: u16, src: &[u8]) -> (u16, u16, Vec<u8>) {
+    let sw = usize::from(w);
+    let sh = usize::from(h);
+    if sw == 0 || sh == 0 || src.len() < sw.saturating_mul(sh).saturating_mul(4) {
+        return (0, 0, Vec::new());
+    }
+    if sw <= 16 && sh <= 16 {
+        let need = sw * sh * 4;
+        return (w, h, src[..need].to_vec());
+    }
+
+    let max_dim = sw.max(sh);
+    let tw = ((sw * 16) / max_dim).clamp(1, 16);
+    let th = ((sh * 16) / max_dim).clamp(1, 16);
+    let mut dst = Vec::with_capacity(tw * th * 4);
+
+    for dy in 0..th {
+        let sy0 = dy * sh / th;
+        let sy1 = ((dy + 1) * sh / th).max(sy0 + 1).min(sh);
+        for dx in 0..tw {
+            let sx0 = dx * sw / tw;
+            let sx1 = ((dx + 1) * sw / tw).max(sx0 + 1).min(sw);
+            let mut sum = [0u32; 4];
+            let mut count = 0u32;
+            for sy in sy0..sy1 {
+                let row = sy * sw * 4;
+                for sx in sx0..sx1 {
+                    let i = row + sx * 4;
+                    sum[0] += u32::from(src[i]);
+                    sum[1] += u32::from(src[i + 1]);
+                    sum[2] += u32::from(src[i + 2]);
+                    sum[3] += u32::from(src[i + 3]);
+                    count += 1;
+                }
+            }
+            let half = count / 2;
+            dst.push(((sum[0] + half) / count) as u8);
+            dst.push(((sum[1] + half) / count) as u8);
+            dst.push(((sum[2] + half) / count) as u8);
+            dst.push(((sum[3] + half) / count) as u8);
+        }
+    }
+
+    (tw as u16, th as u16, dst)
+}
+
 pub fn pick_best_pixmap(pixmaps: &[(i32, i32, Vec<u8>)]) -> (u16, u16, Vec<u8>) {
     let valid = pixmaps.iter().filter(|(w, h, data)| {
         *w > 0
@@ -184,7 +266,7 @@ pub fn pick_best_pixmap(pixmaps: &[(i32, i32, Vec<u8>)]) -> (u16, u16, Vec<u8>) 
     });
 
     match best {
-        Some((w, h, data)) => (*w as u16, *h as u16, data.clone()),
+        Some((w, h, data)) => downscale_argb_to_max16(*w as u16, *h as u16, data),
         None => (0, 0, Vec::new()),
     }
 }
@@ -207,12 +289,26 @@ mod tests {
     }
 
     #[test]
-    fn picks_closest_pixmap_to_16px() {
+    fn picks_closest_pixmap_and_downscales_to_max16() {
         let p8 = (8, 8, vec![0xFF; 8 * 8 * 4]);
         let p22 = (22, 22, vec![0xAA; 22 * 22 * 4]);
         let p64 = (64, 64, vec![0xBB; 64 * 64 * 4]);
         let (w, h, data) = pick_best_pixmap(&[p8, p64, p22]);
-        assert_eq!((w, h), (22, 22));
+        assert_eq!((w, h), (16, 16));
+        assert_eq!(data.len(), 16 * 16 * 4);
         assert_eq!(data[0], 0xAA);
+
+        let (ws, hs, small) = downscale_argb_to_max16(12, 12, &vec![0x55; 12 * 12 * 4]);
+        assert_eq!((ws, hs), (12, 12));
+        assert_eq!(small.len(), 12 * 12 * 4);
+    }
+
+    #[test]
+    fn controller_starts_lazy_without_active_session() {
+        let (tx, _rx) = calloop::channel::channel::<WorkerMsg>();
+        let mut ctrl = TrayController::new(tx);
+        assert!(!ctrl.is_active());
+        ctrl.close();
+        assert!(!ctrl.is_active());
     }
 }

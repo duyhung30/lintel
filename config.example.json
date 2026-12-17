@@ -14,7 +14,7 @@
   "launcher_cmd": ["anyrun"],
   "bar_left": ["launcher", "sep", "ws", "sep", "title"],
   "bar_center": ["clock"],
-  "bar_right": ["cpu", "ram", "temp", "sep", "vol", "sep", "backlight", "sep", "power"],
+  "bar_right": ["tray", "sep", "cpu", "ram", "temp", "sep", "vol", "sep", "backlight", "sep", "power"],
   "theme": {
     "bg": "#0e0e0e",
     "panel": "#111111",

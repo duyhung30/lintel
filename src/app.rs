@@ -120,7 +120,7 @@ impl App {
             }
             #[cfg(feature = "tray")]
             WorkerMsg::Tray(items) => {
-                if items != self.st.tray {
+                if self.st.tray_open && items != self.st.tray {
                     self.st.tray = items;
                     self.mark_module_dirty(crate::layout::DIRTY_TRAY);
                 }
@@ -162,6 +162,20 @@ impl App {
         if let Err(err) = self.conn.flush() {
             eprintln!("lintel: wayland flush error: {err}");
         }
+    }
+
+    #[cfg(feature = "tray")]
+    pub fn toggle_tray(&mut self) {
+        if self.st.tray_open {
+            self.st.tray_open = false;
+            self.tray_ctrl.close();
+            self.st.tray.clear();
+            self.st.tray.shrink_to_fit();
+        } else {
+            self.st.tray_open = true;
+            self.tray_ctrl.open();
+        }
+        self.mark_all_dirty();
     }
 
     pub fn toggle_popup(&mut self, kind: &'static str, bar_wl_id: &ObjectId, anchor_rect: Rect) {
@@ -641,6 +655,13 @@ impl App {
         }
         if bl_changed {
             self.sync_backlight_timer();
+        }
+        #[cfg(feature = "tray")]
+        if !self.st.set.has_module("tray") && self.st.tray_open {
+            self.st.tray_open = false;
+            self.tray_ctrl.close();
+            self.st.tray.clear();
+            self.st.tray.shrink_to_fit();
         }
         self.mark_all_dirty();
     }

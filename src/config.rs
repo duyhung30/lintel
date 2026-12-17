@@ -205,6 +205,8 @@ impl Default for Settings {
             ],
             bar_center: vec!["clock".to_string()],
             bar_right: vec![
+                "tray".to_string(),
+                "sep".to_string(),
                 "cpu".to_string(),
                 "ram".to_string(),
                 "temp".to_string(),
@@ -622,11 +624,23 @@ mod tests {
         assert_eq!(s.bar_center, vec!["clock"]);
         assert_eq!(
             s.bar_right,
-            vec!["cpu", "ram", "temp", "sep", "vol", "sep", "backlight", "sep", "power"]
+            vec![
+                "tray",
+                "sep",
+                "cpu",
+                "ram",
+                "temp",
+                "sep",
+                "vol",
+                "sep",
+                "backlight",
+                "sep",
+                "power"
+            ]
         );
         assert!(s.has_module("cpu"));
         assert!(s.has_sys_monitor());
-        assert!(!s.has_module("tray"));
+        assert!(s.has_module("tray"));
         assert_eq!(s.theme, Theme::default());
 
         let ttf_by_name = Settings::from_json_str(r#"{"font":"PixelCode"}"#);

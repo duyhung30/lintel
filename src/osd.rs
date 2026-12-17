@@ -92,6 +92,8 @@ mod tests {
             popup: None,
             osd: None,
             #[cfg(feature = "tray")]
+            tray_open: false,
+            #[cfg(feature = "tray")]
             tray: Vec::new(),
         };
         let mut buf = vec![0u8; (OSD_W * OSD_H * 4) as usize];

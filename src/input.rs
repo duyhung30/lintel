@@ -122,6 +122,8 @@ impl App {
                 }
             }
             #[cfg(feature = "tray")]
+            Act::TrayToggle => self.toggle_tray(),
+            #[cfg(feature = "tray")]
             Act::TrayActivate(idx) => {
                 if let Some(item) = self.st.tray.get(idx) {
                     self.tray_ctrl.activate(

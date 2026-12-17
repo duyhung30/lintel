@@ -23,7 +23,7 @@ zbus = { version = "5", default-features = false, features = ["async-io", "block
 image = { version = "0.25", default-features = false, features = ["png"], optional = true }
 
 [features]
-default = ["pulse", "ttf"]
+default = ["pulse", "ttf", "tray"]
 pulse = ["dep:libpulse-binding"]
 ttf = ["dep:ab_glyph"]
 tray = ["dep:zbus"]
