@@ -236,6 +236,9 @@ pub enum Act {
     VolUp,
     VolDown,
     VolMute,
+    /// The bar's volume chip: left click is inert (the panel opens from the popup map), the
+    /// right click toggles mute.
+    VolChip,
     VolSet(u8),
     SinkSelect(String),
     CalPrevMonth,

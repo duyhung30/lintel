@@ -105,6 +105,8 @@ impl App {
             Act::VolUp => self.vol_ctrl.send(VolCmd::Up),
             Act::VolDown => self.vol_ctrl.send(VolCmd::Down),
             Act::VolMute => self.vol_ctrl.send(VolCmd::MuteToggle),
+            // The bar chip keeps left click inert; mute lives on the right button.
+            Act::VolChip => {}
             Act::VolSet(pct) => self.vol_ctrl.send(VolCmd::SetPct(pct)),
             Act::SinkSelect(name) => self.vol_ctrl.send(VolCmd::SelectSink(name)),
             Act::Popup(kind) => self.open_popup(kind, surf_id, rect),
@@ -257,8 +259,9 @@ impl PointerHandler for App {
                             self.apply_slider_drag(event.position.0);
                         }
                     } else if *button == BTN_RIGHT
-                        && matches!(hit, Some((Act::PopupToggle("sound"), _)))
+                        && matches!(hit, Some((Act::PopupToggle("sound") | Act::VolChip, _)))
                     {
+                        // Right click on the volume chip = mute toggle.
                         self.vol_ctrl.send(VolCmd::MuteToggle);
                     } else if (*button == BTN_RIGHT || *button == BTN_MIDDLE)
                         && matches!(hit, Some((Act::PopupToggle("wx"), _)))
@@ -302,7 +305,10 @@ impl PointerHandler for App {
                     let scroll_up = dir < 0;
                     if let Some((act, rect)) = self.hit_for_surface(&surf_id, event.position) {
                         match act {
-                            Act::PopupToggle("sound") | Act::VolMute | Act::VolSet(_) => {
+                            Act::PopupToggle("sound")
+                            | Act::VolChip
+                            | Act::VolMute
+                            | Act::VolSet(_) => {
                                 self.vol_ctrl.send(if scroll_up {
                                     VolCmd::Up
                                 } else {

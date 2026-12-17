@@ -49,7 +49,7 @@ impl Module for VolMod {
     }
 
     fn draw(ui: &mut Ui<'_, '_>, st: &State, _out_name: &str, r: Rect, vertical: bool) {
-        let act = popup_action_for(st, Self::ID).unwrap_or(Act::VolMute);
+        let act = popup_action_for(st, Self::ID).unwrap_or(Act::VolChip);
         ui.zones.push(ui.slot, r, act);
         let t = &st.set.theme;
         let icon = pick_vol_icon(&st.vol);
@@ -102,6 +102,64 @@ mod tests {
 
     fn mk_vol(value: u8, muted: bool) -> Vol {
         Vol { value, muted, sink: String::new(), sinks: Vec::new() }
+    }
+
+    #[test]
+    fn chip_is_inert_on_the_left_and_mutes_on_the_right() {
+        use std::collections::HashMap;
+
+        use crate::{
+            canvas::Canvas,
+            config::Settings,
+            font::Fonts,
+            msg::{Clock, State, SysHistory},
+            zones::Zones,
+        };
+
+        let mut st = State {
+            set: Settings::default(),
+            clock: Clock::default(),
+            bat: None,
+            cpu: None,
+            ram: None,
+            temp: None,
+            backlight: None,
+            sys_hist: SysHistory::default(),
+            vol: mk_vol(60, false),
+            vol_known: true,
+            ws: Vec::new(),
+            titles: HashMap::new(),
+            popup: None,
+            osd: None,
+            wx: None,
+            #[cfg(feature = "tray")]
+            tray_open: false,
+            #[cfg(feature = "tray")]
+            tray: Vec::new(),
+        };
+        let mut fonts = Fonts::new();
+        let mut zones = Zones::new();
+        let mut buf = vec![0u8; (200 * 34 * 4) as usize];
+        let mut cv = Canvas::new(&mut buf, 200, 34, 1, true).unwrap();
+        let r = Rect { x: 10, y: 0, w: 80, h: 34 };
+
+        // Without a popup mapping the chip carries `VolChip`: no left-click mute.
+        st.set.popup.remove("vol");
+        {
+            let mut ui =
+                Ui { cv: &mut cv, fonts: &mut fonts, zones: &mut zones, slot: 0, scale: 1 };
+            VolMod::draw(&mut ui, &st, "eDP-1", r, false);
+        }
+        assert_eq!(zones.hit((30.0, 17.0)), Some(&Act::VolChip));
+
+        // With `vol -> sound` the left click opens the panel; the right click still mutes.
+        st.set.popup.insert("vol".to_string(), "sound".to_string());
+        {
+            let mut ui =
+                Ui { cv: &mut cv, fonts: &mut fonts, zones: &mut zones, slot: 0, scale: 1 };
+            VolMod::draw(&mut ui, &st, "eDP-1", r, false);
+        }
+        assert_eq!(zones.hit((30.0, 17.0)), Some(&Act::PopupToggle("sound")));
     }
 
     #[test]
