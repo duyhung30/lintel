@@ -153,6 +153,7 @@ pub struct TrayItem {
     pub service: String,
     pub path: String,
     pub title: String,
+    pub label: String,
     pub icon_name: String,
     pub icon_w: u16,
     pub icon_h: u16,

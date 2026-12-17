@@ -2,14 +2,16 @@ use std::fmt::Write as _;
 
 use crate::{
     font::Fonts,
-    icons::{self, Icon1Bit},
+    icons,
     modules::{popup_action_for, Module, StackStr, Ui},
     msg::{Act, Rect, State, Vol},
 };
 
 pub struct VolMod;
 
-const ICON_W: i32 = 12;
+const ICON_SCALE: i32 = 2;
+const ICON_W: i32 = 9 * ICON_SCALE;
+const ICON_H: i32 = 9 * ICON_SCALE;
 const H_GAP: i32 = 5;
 const V_GAP: i32 = 2;
 
@@ -19,15 +21,13 @@ fn format_vol(vol: &Vol) -> StackStr<8> {
     s
 }
 
-pub fn pick_vol_icon(vol: &Vol) -> &'static Icon1Bit {
+pub fn pick_vol_icon(vol: &Vol) -> &'static [u16; 9] {
     if vol.muted || vol.value == 0 {
-        &icons::VOL_MUTE
-    } else if vol.value <= 33 {
-        &icons::VOL_LOW
-    } else if vol.value <= 66 {
-        &icons::VOL_MED
+        &icons::ICON_VOL_MUTE
+    } else if vol.value <= 50 {
+        &icons::ICON_VOL_LOW
     } else {
-        &icons::VOL_HIGH
+        &icons::ICON_VOL_HIGH
     }
 }
 
@@ -37,7 +37,7 @@ impl Module for VolMod {
     fn measure(st: &State, _out_name: &str, f: &Fonts, scale: i32, vertical: bool) -> i32 {
         if vertical {
             let (_, line_h) = f.line_metrics(st.set.font_px, scale, st.set.pixel_font);
-            return ICON_W + V_GAP + line_h;
+            return ICON_H + V_GAP + line_h;
         }
         let s = format_vol(&st.vol);
         let tw = f.measure_text(s.as_str(), st.set.font_px, scale, st.set.pixel_font);
@@ -62,14 +62,14 @@ impl Module for VolMod {
 
         if vertical {
             let ix = r.x + (r.w - ICON_W) / 2;
-            ui.cv.blit_icon_1bit(ix, r.y, icon, icon_color);
+            icons::draw_icon_9x9_canvas(ui.cv, ix, r.y, icon, ICON_SCALE, icon_color);
             let tw = ui.fonts.measure_text(s.as_str(), st.set.font_px, ui.scale, st.set.pixel_font);
             let tx = r.x + (r.w - tw) / 2;
             ui.fonts.draw_text(
                 ui.cv,
                 s.as_str(),
                 tx,
-                r.y + ICON_W + V_GAP + ascent,
+                r.y + ICON_H + V_GAP + ascent,
                 st.set.font_px,
                 st.set.pixel_font,
                 text_color,
@@ -77,9 +77,9 @@ impl Module for VolMod {
             return;
         }
 
-        let icon_y = r.y + (r.h - ICON_W) / 2;
+        let icon_y = r.y + (r.h - ICON_H) / 2;
         let baseline_y = r.y + (r.h - line_h) / 2 + ascent;
-        ui.cv.blit_icon_1bit(r.x, icon_y, icon, icon_color);
+        icons::draw_icon_9x9_canvas(ui.cv, r.x, icon_y, icon, ICON_SCALE, icon_color);
         ui.fonts.draw_text(
             ui.cv,
             s.as_str(),
@@ -89,5 +89,24 @@ impl Module for VolMod {
             st.set.pixel_font,
             text_color,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mk_vol(value: u8, muted: bool) -> Vol {
+        Vol { value, muted, sink: String::new(), sinks: Vec::new() }
+    }
+
+    #[test]
+    fn picks_expected_volume_icon_by_level_and_mute() {
+        assert_eq!(pick_vol_icon(&mk_vol(60, true)), &icons::ICON_VOL_MUTE);
+        assert_eq!(pick_vol_icon(&mk_vol(0, false)), &icons::ICON_VOL_MUTE);
+        assert_eq!(pick_vol_icon(&mk_vol(25, false)), &icons::ICON_VOL_LOW);
+        assert_eq!(pick_vol_icon(&mk_vol(50, false)), &icons::ICON_VOL_LOW);
+        assert_eq!(pick_vol_icon(&mk_vol(51, false)), &icons::ICON_VOL_HIGH);
+        assert_eq!(pick_vol_icon(&mk_vol(100, false)), &icons::ICON_VOL_HIGH);
     }
 }

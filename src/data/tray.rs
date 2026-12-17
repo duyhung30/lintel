@@ -286,7 +286,7 @@ fn run_owner_watcher(
             }
             (
                 Some("org.kde.StatusNotifierItem" | "org.ayatana.StatusNotifierItem"),
-                Some("NewIcon" | "NewStatus"),
+                Some("NewIcon" | "NewStatus" | "NewTitle" | "NewToolTip" | "XAyatanaNewLabel"),
             ) => {
                 let _ = cmd_tx.send(TrayCmd::Refresh);
             }
@@ -327,7 +327,7 @@ fn run_client_listener(conn: &Connection, cmd_tx: &Sender<TrayCmd>) {
                 Some("StatusNotifierItemRegistered" | "StatusNotifierItemUnregistered")
             ) | (
                 Some("org.kde.StatusNotifierItem" | "org.ayatana.StatusNotifierItem"),
-                Some("NewIcon" | "NewStatus")
+                Some("NewIcon" | "NewStatus" | "NewTitle" | "NewToolTip" | "XAyatanaNewLabel")
             )
         ) {
             let _ = cmd_tx.send(TrayCmd::Refresh);
@@ -453,6 +453,10 @@ fn query_sni_item(
             return QueryResult::Filtered;
         }
 
+        let label = proxy
+            .get_property::<String>("XAyatanaLabel")
+            .or_else(|_| proxy.get_property::<String>("X-Ayatana-Label"))
+            .unwrap_or_default();
         let icon_name = proxy.get_property::<String>("IconName").unwrap_or_default();
         let pixmaps =
             proxy.get_property::<Vec<(i32, i32, Vec<u8>)>>("IconPixmap").unwrap_or_default();
@@ -462,6 +466,7 @@ fn query_sni_item(
             service: service.to_string(),
             path: path.to_string(),
             title: title_str,
+            label,
             icon_name,
             icon_w,
             icon_h,

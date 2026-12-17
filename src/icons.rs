@@ -535,7 +535,28 @@ pub const ICON_BT_OFF: [u16; 9] = [
     0b000010000,
 ];
 
-#[cfg_attr(not(feature = "tray"), allow(dead_code))]
+#[allow(dead_code)]
+pub fn draw_bits_canvas(
+    cv: &mut crate::canvas::Canvas<'_>,
+    lx: i32,
+    ly: i32,
+    w: u8,
+    rows: &[u16],
+    s: i32,
+    argb: u32,
+) {
+    if s <= 0 || w == 0 || w > 16 {
+        return;
+    }
+    for (r, &bits) in rows.iter().enumerate() {
+        for c in 0..w {
+            if (bits & (1u16 << (w - 1 - c))) != 0 {
+                cv.rect(lx + i32::from(c) * s, ly + (r as i32) * s, s, s, argb);
+            }
+        }
+    }
+}
+
 pub fn draw_icon_9x9_canvas(
     cv: &mut crate::canvas::Canvas<'_>,
     lx: i32,
@@ -544,17 +565,164 @@ pub fn draw_icon_9x9_canvas(
     s: i32,
     argb: u32,
 ) {
-    if s <= 0 {
-        return;
-    }
-    for (r, &bits) in icon.iter().enumerate() {
-        for c in 0..9 {
-            if (bits & (0b1_0000_0000 >> c)) != 0 {
-                cv.rect(lx + c * s, ly + (r as i32) * s, s, s, argb);
-            }
-        }
-    }
+    draw_bits_canvas(cv, lx, ly, 9, icon, s, argb);
 }
+
+pub const ICON_IME_VIE_PILL: [u16; 7] = [
+    0b0111111111110,
+    0b1101010100011,
+    0b1101010101111,
+    0b1101010100111,
+    0b1101010101111,
+    0b1110110100011,
+    0b0111111111110,
+];
+
+pub const ICON_IME_VIE_PLAIN: [u16; 7] = [
+    0b0000000000000,
+    0b0101011101110,
+    0b0101001001000,
+    0b0101001001100,
+    0b0101001001000,
+    0b0010011101110,
+    0b0000000000000,
+];
+
+pub const ICON_IME_ENG_PLAIN: [u16; 7] = [
+    0b0000000000000,
+    0b0111011100110,
+    0b0100010101000,
+    0b0110010101010,
+    0b0100010101010,
+    0b0111010100110,
+    0b0000000000000,
+];
+
+pub const ICON_VOL_MUTE: [u16; 9] = [
+    0b000010000,
+    0b000110000,
+    0b111010000,
+    0b100010101,
+    0b100010010,
+    0b100010101,
+    0b111010000,
+    0b000110000,
+    0b000010000,
+];
+
+pub const ICON_VOL_LOW: [u16; 9] = [
+    0b000010000,
+    0b000110000,
+    0b111010000,
+    0b100010100,
+    0b100010010,
+    0b100010100,
+    0b111010000,
+    0b000110000,
+    0b000010000,
+];
+
+pub const ICON_VOL_HIGH: [u16; 9] = [
+    0b000010000,
+    0b000110010,
+    0b111010001,
+    0b100010101,
+    0b100010101,
+    0b100010101,
+    0b111010001,
+    0b000110010,
+    0b000010000,
+];
+
+pub const ICON_BL_LOW: [u16; 9] = [
+    0b000000000,
+    0b000000000,
+    0b000111000,
+    0b001000100,
+    0b001000100,
+    0b001000100,
+    0b000111000,
+    0b000000000,
+    0b000000000,
+];
+
+pub const ICON_BL_MID: [u16; 9] = [
+    0b000010000,
+    0b000000000,
+    0b000111000,
+    0b001000100,
+    0b101000101,
+    0b001000100,
+    0b000111000,
+    0b000000000,
+    0b000010000,
+];
+
+pub const ICON_BL_HIGH: [u16; 9] = [
+    0b000010000,
+    0b010000010,
+    0b000111000,
+    0b001000100,
+    0b101000101,
+    0b001000100,
+    0b000111000,
+    0b010000010,
+    0b000010000,
+];
+
+pub const ICON_BAT_CRIT: [u16; 6] = [
+    0b011111111100,
+    0b100001000010,
+    0b100001000011,
+    0b100000000011,
+    0b100001000010,
+    0b011111111100,
+];
+
+pub const ICON_BAT_1: [u16; 6] = [
+    0b011111111100,
+    0b100000000010,
+    0b101000000011,
+    0b101000000011,
+    0b100000000010,
+    0b011111111100,
+];
+
+pub const ICON_BAT_2: [u16; 6] = [
+    0b011111111100,
+    0b100000000010,
+    0b101010000011,
+    0b101010000011,
+    0b100000000010,
+    0b011111111100,
+];
+
+pub const ICON_BAT_3: [u16; 6] = [
+    0b011111111100,
+    0b100000000010,
+    0b101010100011,
+    0b101010100011,
+    0b100000000010,
+    0b011111111100,
+];
+
+pub const ICON_BAT_4: [u16; 6] = [
+    0b011111111100,
+    0b100000000010,
+    0b101010101011,
+    0b101010101011,
+    0b100000000010,
+    0b011111111100,
+];
+
+pub const ICON_BAT_CHG: [u16; 6] = [
+    0b011100101100,
+    0b100001100010,
+    0b100011100011,
+    0b100001110011,
+    0b100001100010,
+    0b011101001100,
+];
 
 #[cfg(test)]
 mod tests {
@@ -642,10 +810,43 @@ mod tests {
             ICON_BT_ON,
             ICON_BT_CONN,
             ICON_BT_OFF,
+            ICON_VOL_MUTE,
+            ICON_VOL_LOW,
+            ICON_VOL_HIGH,
+            ICON_BL_LOW,
+            ICON_BL_MID,
+            ICON_BL_HIGH,
         ];
         for icon in icons_9x9 {
             assert!(icon.iter().any(|&row| row != 0));
             assert!(icon.iter().all(|&row| row <= 0b1_1111_1111));
         }
+
+        let icons_13x7 = [ICON_IME_VIE_PILL, ICON_IME_VIE_PLAIN, ICON_IME_ENG_PLAIN];
+        for icon in icons_13x7 {
+            assert!(icon.iter().any(|&row| row != 0));
+            assert!(icon.iter().all(|&row| row < (1u16 << 13)));
+        }
+
+        let icons_12x6 =
+            [ICON_BAT_CRIT, ICON_BAT_1, ICON_BAT_2, ICON_BAT_3, ICON_BAT_4, ICON_BAT_CHG];
+        for icon in icons_12x6 {
+            assert!(icon.iter().any(|&row| row != 0));
+            assert!(icon.iter().all(|&row| row < (1u16 << 12)));
+        }
+
+        let mut buf = vec![0u8; 40 * 30 * 4];
+        let mut cv = crate::canvas::Canvas::new(&mut buf, 40, 30, 1, true).unwrap();
+        cv.fill(0xFF00_0000);
+        draw_bits_canvas(&mut cv, 2, 2, 13, &ICON_IME_VIE_PILL, 2, 0xFFFF_FFFF);
+        // Row 0 of ICON_IME_VIE_PILL starts with bit 12 = 0 (at x=2), bit 11 = 1 (at x=4)
+        assert_eq!(cv.pixel_at_phys(2, 2), [0x00, 0x00, 0x00, 0xFF]);
+        assert_eq!(cv.pixel_at_phys(4, 2), [0xFF, 0xFF, 0xFF, 0xFF]);
+
+        cv.fill(0xFF00_0000);
+        draw_bits_canvas(&mut cv, 2, 2, 12, &ICON_BAT_4, 2, 0xFFAA_BBCC);
+        // Row 0 of ICON_BAT_4 starts with bit 11 = 0 (at x=2), bit 10 = 1 (at x=4)
+        assert_eq!(cv.pixel_at_phys(2, 2), [0x00, 0x00, 0x00, 0xFF]);
+        assert_eq!(cv.pixel_at_phys(4, 2), [0xCC, 0xBB, 0xAA, 0xFF]);
     }
 }

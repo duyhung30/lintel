@@ -369,17 +369,24 @@ fn draw_sound_popup(
     let (ascent, line_h) = fonts.line_metrics(st.set.font_px, cv.scale, st.set.pixel_font);
 
     // Mute button
-    let mute_r = Rect { x: 12, y: 12, w: 86, h: 24 };
+    let mute_r = Rect { x: 12, y: 12, w: 96, h: 24 };
     cv.rect(mute_r.x, mute_r.y, mute_r.w, mute_r.h, t.bg);
     cv.outline(mute_r.x, mute_r.y, mute_r.w, mute_r.h, 1, t.border);
     let icon = pick_vol_icon(&st.vol);
     let icon_col = if st.vol.muted { t.err } else { t.accent };
-    cv.blit_icon_1bit(mute_r.x + 6, mute_r.y + 6, icon, icon_col);
+    icons::draw_icon_9x9_canvas(
+        cv,
+        mute_r.x + 5,
+        mute_r.y + (mute_r.h - 18) / 2,
+        icon,
+        2,
+        icon_col,
+    );
     let mute_lbl = if st.vol.muted { "MUTED" } else { "MUTE" };
     fonts.draw_text(
         cv,
         mute_lbl,
-        mute_r.x + 22,
+        mute_r.x + 28,
         mute_r.y + (mute_r.h - line_h) / 2 + ascent,
         st.set.font_px,
         st.set.pixel_font,

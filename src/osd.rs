@@ -3,6 +3,7 @@ use std::fmt::Write as _;
 use crate::{
     canvas::Canvas,
     font::Fonts,
+    icons,
     modules::{vol::pick_vol_icon, StackStr},
     msg::{State, Vol},
 };
@@ -27,7 +28,7 @@ pub fn draw_osd(cv: &mut Canvas<'_>, fonts: &mut Fonts, st: &State, w: i32, h: i
     } else {
         t.accent
     };
-    cv.blit_icon_1bit(12, (h - 12) / 2, icon, icon_col);
+    icons::draw_icon_9x9_canvas(cv, 10, (h - 18) / 2, icon, 2, icon_col);
 
     let mut lbl = StackStr::<8>::new();
     let _ = write!(lbl, "{pct}%");
@@ -43,7 +44,7 @@ pub fn draw_osd(cv: &mut Canvas<'_>, fonts: &mut Fonts, st: &State, w: i32, h: i
         if muted { t.dim } else { t.text },
     );
 
-    let bar_x = 32;
+    let bar_x = 36;
     let bar_w = (w - 12 - lw - 8 - bar_x).max(32);
     let bar_h = 8;
     let bar_y = (h - bar_h) / 2;
