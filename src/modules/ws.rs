@@ -103,11 +103,9 @@ mod tests {
         zones::Zones,
     };
 
-    const TEST_FONT: &str = "/usr/share/fonts/TTF/DejaVuSansMono.ttf";
-
     #[test]
     fn filters_by_output_and_registers_zones() {
-        let mut fonts = Fonts::load(TEST_FONT, &[]);
+        let mut fonts = Fonts::new();
         let st = State {
             set: Settings::default(),
             clock: Clock::default(),

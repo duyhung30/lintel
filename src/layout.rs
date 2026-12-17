@@ -256,8 +256,6 @@ mod tests {
         msg::{Bat, Clock, Cpu, SysHistory, Vol},
     };
 
-    const TEST_FONT: &str = "/usr/share/fonts/TTF/DejaVuSansMono.ttf";
-
     #[test]
     fn center_clamping_prevents_overlap() {
         let off = compute_group_offsets(180, 60, 50, 60);
@@ -273,7 +271,7 @@ mod tests {
 
     #[test]
     fn two_pass_horizontal_and_vertical_draw() {
-        let mut fonts = Fonts::load(TEST_FONT, &[]);
+        let mut fonts = Fonts::new();
         let set = Settings {
             bar_left: vec!["cpu".to_string()],
             bar_center: vec!["clock".to_string()],
@@ -326,7 +324,7 @@ mod tests {
 
     #[test]
     fn partial_redraw_repaints_only_dirty_slot_and_detects_reflow() {
-        let mut fonts = Fonts::load(TEST_FONT, &[]);
+        let mut fonts = Fonts::new();
         let set = Settings {
             bar_left: vec!["cpu".to_string()],
             bar_center: vec!["clock".to_string()],

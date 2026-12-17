@@ -1,148 +1,210 @@
-use std::{collections::HashMap, fs};
+//! Built-in 3x5 pixel bitmap font (0 allocation, 0 external deps).
+//! Designed for crisp integer scaling (scale = 1, 2, 3...) onto an Xrgb8888/Argb8888 u32 buffer.
 
-use ab_glyph::{point, Font, FontArc, GlyphId, ScaleFont};
+use crate::{canvas::Canvas, config::Settings};
 
-use crate::{
-    canvas::Canvas,
-    config::{Settings, FALLBACK_FONT_PATHS},
-};
+pub const GLYPH_H: i32 = 5;
 
-pub const MAX_ARENA_BYTES: usize = 1024 * 1024;
-pub const MAX_GLYPHS: usize = 512;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-struct GlyphKey {
-    font_idx: u8,
-    glyph_id: u16,
-    px_size: u16,
-    crisp: bool,
+#[derive(Clone, Copy)]
+struct Glyph {
+    w: u8,     // logical pixel width (1..=3)
+    bits: u16, // 5 rows x 3 bits packed MSB-first (row 0 in bits 14..12)
 }
 
-#[derive(Debug, Clone, Copy)]
-struct GlyphEntry {
-    offset: usize,
-    len: usize,
-    w: i32,
-    h: i32,
-    bearing_x: i32,
-    bearing_y: i32,
-    last_used: u64,
+const fn g(w: u8, r0: u8, r1: u8, r2: u8, r3: u8, r4: u8) -> Glyph {
+    let bits = ((r0 as u16) << 12)
+        | ((r1 as u16) << 9)
+        | ((r2 as u16) << 6)
+        | ((r3 as u16) << 3)
+        | (r4 as u16);
+    Glyph { w, bits }
 }
 
-pub struct Fonts {
-    fonts: Vec<FontArc>,
-    arena: Vec<u8>,
-    live_bytes: usize,
-    entries: HashMap<GlyphKey, GlyphEntry>,
-    compact_scratch: Vec<(GlyphKey, usize, usize)>,
-    raster_scratch: Vec<u8>,
-    tick: u64,
+/// Lookup glyph for ASCII (case-insensitive) and common status-bar symbols.
+#[inline]
+const fn glyph_for(ch: char) -> Glyph {
+    match ch.to_ascii_uppercase() {
+        // Digits
+        '0' => g(3, 0b111, 0b101, 0b101, 0b101, 0b111),
+        '1' => g(3, 0b010, 0b110, 0b010, 0b010, 0b111),
+        '2' => g(3, 0b111, 0b001, 0b111, 0b100, 0b111),
+        '3' => g(3, 0b111, 0b001, 0b111, 0b001, 0b111),
+        '4' => g(3, 0b101, 0b101, 0b111, 0b001, 0b001),
+        '5' => g(3, 0b111, 0b100, 0b111, 0b001, 0b111),
+        '6' => g(3, 0b111, 0b100, 0b111, 0b101, 0b111),
+        '7' => g(3, 0b111, 0b001, 0b001, 0b010, 0b010),
+        '8' => g(3, 0b111, 0b101, 0b111, 0b101, 0b111),
+        '9' => g(3, 0b111, 0b101, 0b111, 0b001, 0b111),
+
+        // Uppercase A-Z
+        'A' => g(3, 0b010, 0b101, 0b111, 0b101, 0b101),
+        'B' => g(3, 0b110, 0b101, 0b110, 0b101, 0b110),
+        'C' => g(3, 0b011, 0b100, 0b100, 0b100, 0b011),
+        'D' => g(3, 0b110, 0b101, 0b101, 0b101, 0b110),
+        'E' => g(3, 0b111, 0b100, 0b110, 0b100, 0b111),
+        'F' => g(3, 0b111, 0b100, 0b110, 0b100, 0b100),
+        'G' => g(3, 0b011, 0b100, 0b101, 0b101, 0b011),
+        'H' => g(3, 0b101, 0b101, 0b111, 0b101, 0b101),
+        'I' => g(3, 0b111, 0b010, 0b010, 0b010, 0b111),
+        'J' => g(3, 0b001, 0b001, 0b001, 0b101, 0b010),
+        'K' => g(3, 0b101, 0b101, 0b110, 0b101, 0b101),
+        'L' => g(3, 0b100, 0b100, 0b100, 0b100, 0b111),
+        'M' => g(3, 0b101, 0b111, 0b111, 0b101, 0b101),
+        'N' => g(3, 0b111, 0b101, 0b101, 0b101, 0b101),
+        'O' => g(3, 0b111, 0b101, 0b101, 0b101, 0b111),
+        'P' => g(3, 0b111, 0b101, 0b111, 0b100, 0b100),
+        'Q' => g(3, 0b111, 0b101, 0b101, 0b111, 0b001),
+        'R' => g(3, 0b110, 0b101, 0b110, 0b101, 0b101),
+        'S' => g(3, 0b011, 0b100, 0b010, 0b001, 0b110),
+        'T' => g(3, 0b111, 0b010, 0b010, 0b010, 0b010),
+        'U' => g(3, 0b101, 0b101, 0b101, 0b101, 0b111),
+        'V' => g(3, 0b101, 0b101, 0b101, 0b101, 0b010),
+        'W' => g(3, 0b101, 0b101, 0b111, 0b111, 0b101),
+        'X' => g(3, 0b101, 0b101, 0b010, 0b101, 0b101),
+        'Y' => g(3, 0b101, 0b101, 0b010, 0b010, 0b010),
+        'Z' => g(3, 0b111, 0b001, 0b010, 0b100, 0b111),
+
+        // Symbols & Punctuation
+        ' ' => g(2, 0b000, 0b000, 0b000, 0b000, 0b000),
+        ':' => g(1, 0b000, 0b100, 0b000, 0b100, 0b000),
+        '.' => g(1, 0b000, 0b000, 0b000, 0b000, 0b100),
+        '·' => g(1, 0b000, 0b000, 0b100, 0b000, 0b000),
+        ',' => g(2, 0b000, 0b000, 0b000, 0b010, 0b100),
+        '%' => g(3, 0b101, 0b001, 0b010, 0b100, 0b101),
+        '°' => g(2, 0b110, 0b110, 0b000, 0b000, 0b000),
+        '/' => g(3, 0b001, 0b001, 0b010, 0b100, 0b100),
+        '-' => g(3, 0b000, 0b000, 0b111, 0b000, 0b000),
+        '+' => g(3, 0b000, 0b010, 0b111, 0b010, 0b000),
+        '_' => g(3, 0b000, 0b000, 0b000, 0b000, 0b111),
+        '=' => g(3, 0b000, 0b111, 0b000, 0b111, 0b000),
+        '|' => g(1, 0b100, 0b100, 0b100, 0b100, 0b100),
+        '[' => g(2, 0b110, 0b100, 0b100, 0b100, 0b110),
+        ']' => g(2, 0b110, 0b010, 0b010, 0b010, 0b110),
+        '(' => g(2, 0b010, 0b100, 0b100, 0b100, 0b010),
+        ')' => g(2, 0b100, 0b010, 0b010, 0b010, 0b100),
+        '!' => g(1, 0b100, 0b100, 0b100, 0b000, 0b100),
+        '?' => g(3, 0b111, 0b001, 0b011, 0b000, 0b010),
+        '~' => g(3, 0b000, 0b010, 0b101, 0b000, 0b000),
+        '*' => g(3, 0b101, 0b010, 0b101, 0b000, 0b000),
+
+        // Fallback: small hollow box
+        _ => g(3, 0b111, 0b101, 0b101, 0b101, 0b111),
+    }
 }
 
-impl Fonts {
-    pub fn load_from_settings(set: &Settings) -> Self {
-        let primary = set.resolved_font_path();
-        if set.font_fallbacks.is_empty() {
-            let mut fbs = Vec::new();
-            for &fb in FALLBACK_FONT_PATHS {
-                if fb != primary && std::path::Path::new(fb).is_file() {
-                    fbs.push(fb.to_string());
-                    break;
-                }
-            }
-            Self::load(&primary, &fbs)
-        } else {
-            Self::load(&primary, &set.font_fallbacks)
-        }
+/// Measure rendered text width in pixels (matches `draw` exactly).
+pub fn measure(text: &str, scale: i32) -> i32 {
+    if scale <= 0 || text.is_empty() {
+        return 0;
+    }
+    let mut logical_w: i32 = 0;
+    for ch in text.chars() {
+        logical_w += glyph_for(ch).w as i32 + 1;
+    }
+    (logical_w - 1).max(0) * scale
+}
+
+/// Height of a line of text in pixels.
+#[inline]
+pub const fn height(scale: i32) -> i32 {
+    if scale <= 0 {
+        0
+    } else {
+        GLYPH_H * scale
+    }
+}
+
+/// Draw crisp pixel text directly into a `u32` framebuffer (`0xFFRRGGBB`).
+/// Returns the rendered width in pixels. Safely clips outside `(0..buf_w, 0..buf_h)`.
+#[allow(dead_code, clippy::too_many_arguments)]
+pub fn draw(
+    px: &mut [u32],
+    buf_w: i32,
+    buf_h: i32,
+    x: i32,
+    y: i32,
+    text: &str,
+    scale: i32,
+    color: u32,
+) -> i32 {
+    if scale <= 0 || buf_w <= 0 || buf_h <= 0 || text.is_empty() {
+        return 0;
+    }
+    if px.len() < (buf_w as usize) * (buf_h as usize) {
+        return 0;
     }
 
-    pub fn load(primary: &str, fallbacks: &[String]) -> Self {
-        let mut fonts = Vec::new();
-        if let Some(font) = try_load_font(primary) {
-            fonts.push(font);
-        } else {
-            eprintln!("lintel: failed to load primary font '{primary}', trying system fallbacks");
-            for &path in FALLBACK_FONT_PATHS {
-                if path == primary {
+    let mut cx = x;
+    for ch in text.chars() {
+        let gl = glyph_for(ch);
+        let gw = gl.w as i32;
+
+        // Skip drawing if glyph is completely outside horizontally
+        if cx + gw * scale > 0 && cx < buf_w {
+            for row in 0..GLYPH_H {
+                let row_bits = (gl.bits >> ((4 - row) * 3)) & 0b111;
+                if row_bits == 0 {
                     continue;
                 }
-                if let Some(font) = try_load_font(path) {
-                    fonts.push(font);
-                    break;
+                let py0 = y + row * scale;
+                let py1 = (py0 + scale).min(buf_h);
+                if py1 <= 0 || py0 >= buf_h {
+                    continue;
+                }
+                let py_start = py0.max(0);
+
+                for col in 0..gw {
+                    if (row_bits & (0b100 >> col)) == 0 {
+                        continue;
+                    }
+                    let px0 = cx + col * scale;
+                    let px1 = (px0 + scale).min(buf_w);
+                    if px1 <= 0 || px0 >= buf_w {
+                        continue;
+                    }
+                    let px_start = px0.max(0);
+
+                    for py in py_start..py1 {
+                        let row_off = (py as usize) * (buf_w as usize);
+                        px[row_off + px_start as usize..row_off + px1 as usize].fill(color);
+                    }
                 }
             }
         }
-
-        for path in fallbacks {
-            if let Some(font) = try_load_font(path) {
-                fonts.push(font);
-            } else {
-                eprintln!("lintel: failed to load fallback font '{path}'");
-            }
-        }
-
-        if fonts.is_empty() {
-            eprintln!("lintel: no readable fonts found; text rendering disabled");
-        }
-
-        Self {
-            fonts,
-            arena: Vec::new(),
-            live_bytes: 0,
-            entries: HashMap::with_capacity(MAX_GLYPHS),
-            compact_scratch: Vec::with_capacity(MAX_GLYPHS),
-            raster_scratch: Vec::new(),
-            tick: 0,
-        }
+        cx += (gw + 1) * scale;
     }
 
-    pub fn line_metrics(&self, font_px: u32, scale: i32, pixel_font: bool) -> (i32, i32) {
-        let Some(font) = self.fonts.first() else {
-            let h = font_px.max(1) as i32;
-            return (h, h);
-        };
-        let scale_f = scale.max(1) as f32;
-        let px_size =
-            if pixel_font { font_px.max(1) as f32 } else { (font_px.max(1) as f32) * scale_f };
-        let sf = font.as_scaled(px_size);
-        let div = if pixel_font { 1.0 } else { scale_f };
-        let ascent = (sf.ascent() / div).ceil() as i32;
-        let height = (sf.height() / div).ceil() as i32;
-        (ascent, height.max(1))
+    ((cx - x) - scale).max(0)
+}
+
+#[inline]
+pub const fn pixel_scale(font_px: u32) -> i32 {
+    let s = (font_px as i32) / GLYPH_H;
+    if s < 1 {
+        1
+    } else {
+        s
+    }
+}
+
+pub struct Fonts;
+
+impl Fonts {
+    pub fn new() -> Self {
+        Self
     }
 
-    pub fn measure_text(&self, text: &str, font_px: u32, scale: i32, pixel_font: bool) -> i32 {
-        if text.is_empty() || self.fonts.is_empty() {
-            return 0;
-        }
-        let scale = scale.max(1);
-        let px_size = if pixel_font {
-            font_px.max(1) as f32
-        } else {
-            (font_px.max(1) as f32) * (scale as f32)
-        };
+    pub fn load_from_settings(_set: &Settings) -> Self {
+        Self::new()
+    }
 
-        let mut pen = 0.0_f32;
-        let mut prev: Option<(u8, GlyphId)> = None;
-        for ch in text.chars() {
-            let Some((font_idx, gid)) = self.resolve_glyph(ch) else {
-                continue;
-            };
-            let sf = self.fonts[font_idx as usize].as_scaled(px_size);
-            if let Some((prev_f, prev_g)) = prev {
-                if prev_f == font_idx {
-                    pen += sf.kern(prev_g, gid);
-                }
-            }
-            pen += sf.h_advance(gid);
-            prev = Some((font_idx, gid));
-        }
+    pub fn line_metrics(&self, font_px: u32, _scale: i32, _pixel_font: bool) -> (i32, i32) {
+        let h = height(pixel_scale(font_px));
+        (h, h)
+    }
 
-        if pixel_font {
-            pen.ceil() as i32
-        } else {
-            (pen / scale as f32).ceil() as i32
-        }
+    pub fn measure_text(&self, text: &str, font_px: u32, _scale: i32, _pixel_font: bool) -> i32 {
+        measure(text, pixel_scale(font_px))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -153,285 +215,91 @@ impl Fonts {
         lx: i32,
         ly_baseline: i32,
         font_px: u32,
-        pixel_font: bool,
+        _pixel_font: bool,
         argb: u32,
     ) -> i32 {
-        if text.is_empty() || self.fonts.is_empty() {
+        if text.is_empty() {
             return 0;
         }
-        let scale = canvas.scale.max(1);
-        let px_u16 = if pixel_font {
-            font_px.max(1).min(u16::MAX as u32) as u16
-        } else {
-            font_px.max(1).saturating_mul(scale as u32).min(u16::MAX as u32) as u16
-        };
-        let px_f = f32::from(px_u16);
-
-        let mut pen = 0.0_f32;
-        let mut prev: Option<(u8, GlyphId)> = None;
+        let ps = pixel_scale(font_px);
+        let top_y = ly_baseline - height(ps);
+        let mut cx = lx;
 
         for ch in text.chars() {
-            let Some((font_idx, gid)) = self.resolve_glyph(ch) else {
-                continue;
-            };
-            let (kern, adv) = {
-                let sf = self.fonts[font_idx as usize].as_scaled(px_f);
-                let k = match prev {
-                    Some((pf, pg)) if pf == font_idx => sf.kern(pg, gid),
-                    _ => 0.0,
-                };
-                (k, sf.h_advance(gid))
-            };
-            pen += kern;
+            let gl = glyph_for(ch);
+            let gw = i32::from(gl.w);
 
-            let key = GlyphKey { font_idx, glyph_id: gid.0, px_size: px_u16, crisp: pixel_font };
-
-            if let Some(entry) = self.get_or_rasterize(key) {
-                if entry.w > 0 && entry.h > 0 && entry.offset + entry.len <= self.arena.len() {
-                    let mask = &self.arena[entry.offset..entry.offset + entry.len];
-                    if pixel_font {
-                        let gx = lx + pen.round() as i32 + entry.bearing_x;
-                        let gy = ly_baseline + entry.bearing_y;
-                        canvas.blit_alpha_scaled(gx, gy, entry.w, entry.h, mask, argb);
-                    } else {
-                        let gx = lx * scale + pen.round() as i32 + entry.bearing_x;
-                        let gy = ly_baseline * scale + entry.bearing_y;
-                        canvas.blit_alpha_phys(gx, gy, entry.w, entry.h, mask, argb);
+            for row in 0..GLYPH_H {
+                let row_bits = (gl.bits >> ((4 - row) * 3)) & 0b111;
+                if row_bits == 0 {
+                    continue;
+                }
+                let gy = top_y + row * ps;
+                for col in 0..gw {
+                    if (row_bits & (0b100 >> col)) != 0 {
+                        canvas.rect(cx + col * ps, gy, ps, ps, argb);
                     }
                 }
             }
-
-            pen += adv;
-            prev = Some((font_idx, gid));
+            cx += (gw + 1) * ps;
         }
 
-        if pixel_font {
-            pen.ceil() as i32
-        } else {
-            (pen / scale as f32).ceil() as i32
-        }
+        ((cx - lx) - ps).max(0)
     }
-
-    #[cfg(test)]
-    pub fn cache_stats(&self) -> (usize, usize) {
-        (self.entries.len(), self.arena.len())
-    }
-
-    fn resolve_glyph(&self, ch: char) -> Option<(u8, GlyphId)> {
-        if self.fonts.is_empty() {
-            return None;
-        }
-        for (idx, font) in self.fonts.iter().enumerate() {
-            let gid = font.glyph_id(ch);
-            if gid != GlyphId(0) {
-                return Some((idx.min(u8::MAX as usize) as u8, gid));
-            }
-        }
-        Some((0, GlyphId(0)))
-    }
-
-    fn get_or_rasterize(&mut self, key: GlyphKey) -> Option<GlyphEntry> {
-        self.tick = self.tick.wrapping_add(1);
-        let now = self.tick;
-        if let Some(entry) = self.entries.get_mut(&key) {
-            entry.last_used = now;
-            return Some(*entry);
-        }
-
-        let font = self.fonts.get(key.font_idx as usize)?;
-        let gid = GlyphId(key.glyph_id);
-        let glyph = gid.with_scale_and_position(f32::from(key.px_size), point(0.0, 0.0));
-        let Some(outlined) = font.outline_glyph(glyph) else {
-            let entry = GlyphEntry {
-                offset: 0,
-                len: 0,
-                w: 0,
-                h: 0,
-                bearing_x: 0,
-                bearing_y: 0,
-                last_used: now,
-            };
-            self.evict_for(0);
-            self.entries.insert(key, entry);
-            return Some(entry);
-        };
-
-        let bounds = outlined.px_bounds();
-        let gw = (bounds.max.x - bounds.min.x).ceil() as i32;
-        let gh = (bounds.max.y - bounds.min.y).ceil() as i32;
-        let bearing_x = bounds.min.x.floor() as i32;
-        let bearing_y = bounds.min.y.floor() as i32;
-        if gw <= 0 || gh <= 0 {
-            let entry = GlyphEntry {
-                offset: 0,
-                len: 0,
-                w: 0,
-                h: 0,
-                bearing_x: 0,
-                bearing_y: 0,
-                last_used: now,
-            };
-            self.evict_for(0);
-            self.entries.insert(key, entry);
-            return Some(entry);
-        }
-
-        let needed = (gw as usize).saturating_mul(gh as usize);
-        if needed > MAX_ARENA_BYTES {
-            return None;
-        }
-
-        self.raster_scratch.clear();
-        self.raster_scratch.resize(needed, 0);
-        let gw_u = gw as u32;
-        let gh_u = gh as u32;
-        outlined.draw(|x, y, cov| {
-            if x < gw_u && y < gh_u {
-                let idx = (y as usize) * (gw_u as usize) + (x as usize);
-                self.raster_scratch[idx] = if key.crisp {
-                    if cov >= 0.45 {
-                        255
-                    } else {
-                        0
-                    }
-                } else {
-                    (cov.clamp(0.0, 1.0) * 255.0).round() as u8
-                };
-            }
-        });
-
-        self.evict_for(needed);
-        let offset = self.arena.len();
-        self.arena.extend_from_slice(&self.raster_scratch);
-        self.live_bytes += needed;
-
-        let entry =
-            GlyphEntry { offset, len: needed, w: gw, h: gh, bearing_x, bearing_y, last_used: now };
-        self.entries.insert(key, entry);
-        Some(entry)
-    }
-
-    fn evict_for(&mut self, needed: usize) {
-        while self.entries.len() >= MAX_GLYPHS {
-            self.evict_lru_one();
-        }
-        if self.arena.len().saturating_add(needed) > MAX_ARENA_BYTES {
-            if self.live_bytes < self.arena.len() {
-                self.compact_arena();
-            }
-            while self.live_bytes.saturating_add(needed) > MAX_ARENA_BYTES
-                && !self.entries.is_empty()
-            {
-                self.evict_lru_one();
-            }
-            if self.arena.len().saturating_add(needed) > MAX_ARENA_BYTES {
-                self.compact_arena();
-            }
-        }
-    }
-
-    fn evict_lru_one(&mut self) {
-        let Some((&lru_key, &lru_entry)) = self.entries.iter().min_by_key(|(_, e)| e.last_used)
-        else {
-            return;
-        };
-        self.entries.remove(&lru_key);
-        self.live_bytes = self.live_bytes.saturating_sub(lru_entry.len);
-    }
-
-    fn compact_arena(&mut self) {
-        self.compact_scratch.clear();
-        for (&key, &entry) in &self.entries {
-            if entry.len > 0 {
-                self.compact_scratch.push((key, entry.offset, entry.len));
-            }
-        }
-        self.compact_scratch.sort_unstable_by_key(|&(_, off, _)| off);
-
-        let mut write_pos = 0usize;
-        for &(key, off, len) in &self.compact_scratch {
-            if off != write_pos {
-                self.arena.copy_within(off..off + len, write_pos);
-                if let Some(entry) = self.entries.get_mut(&key) {
-                    entry.offset = write_pos;
-                }
-            }
-            write_pos += len;
-        }
-        self.arena.truncate(write_pos);
-        self.live_bytes = write_pos;
-    }
-}
-
-fn try_load_font(path: &str) -> Option<FontArc> {
-    let bytes = fs::read(path).ok()?;
-    FontArc::try_from_vec(bytes).ok()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const TEST_FONT: &str = "/usr/share/fonts/TTF/DejaVuSansMono.ttf";
-
     #[test]
-    fn measure_matches_draw_and_alters_pixels() {
-        let mut fonts = Fonts::load(TEST_FONT, &[]);
-        assert!(!fonts.fonts.is_empty());
+    fn measure_matches_draw_and_canvas_at_multiple_scales() {
+        let mut fonts = Fonts::new();
+        let text = "00:21 · 13.11.26";
+        assert_eq!(fonts.line_metrics(10, 1, true), (10, 10));
+        assert_eq!(fonts.line_metrics(14, 1, true), (10, 10));
+        assert_eq!(fonts.line_metrics(15, 1, true), (15, 15));
 
-        let text = "lintel 12:34";
-        let expected_w = fonts.measure_text(text, 14, 2, false);
+        let expected_w = fonts.measure_text(text, 10, 1, true);
+        assert_eq!(expected_w, measure(text, 2));
         assert!(expected_w > 0);
 
-        let mut buf = vec![0u8; 400 * 64 * 4];
-        let mut cv = Canvas::new(&mut buf, 400, 64, 2, true).unwrap();
+        // Direct u32 buffer draw
+        let mut u32_buf = vec![0u32; (expected_w as usize + 8) * 16];
+        let u32_w = draw(&mut u32_buf, expected_w + 8, 16, 4, 3, text, 2, 0xFFFF_FFFF);
+        assert_eq!(u32_w, expected_w);
+        assert!(u32_buf.contains(&0xFFFF_FFFF));
+
+        // Canvas draw at HiDPI scale = 2
+        let mut buf = vec![0u8; 400 * 40 * 4];
+        let mut cv = Canvas::new(&mut buf, 200, 20, 2, true).unwrap();
         cv.fill(0xFF00_0000);
-        let (ascent, _) = fonts.line_metrics(14, 2, false);
-        let drawn_w = fonts.draw_text(&mut cv, text, 4, 4 + ascent, 14, false, 0xFFFF_FFFF);
+        let (ascent, _) = fonts.line_metrics(10, 2, true);
+        let drawn_w = fonts.draw_text(&mut cv, text, 4, 2 + ascent, 10, true, 0xFFFF_FFFF);
         assert_eq!(drawn_w, expected_w);
 
-        let lit = (0..400)
-            .flat_map(|x| (0..64).map(move |y| (x, y)))
-            .any(|(x, y)| cv.pixel_at_phys(x, y) != [0, 0, 0, 0xFF]);
-        assert!(lit);
-
-        // Also test pixel_font mode at scale=2
-        let mut pbuf = vec![0u8; 400 * 64 * 4];
-        let mut pcv = Canvas::new(&mut pbuf, 400, 64, 2, true).unwrap();
-        pcv.fill(0xFF00_0000);
-        let p_expected = fonts.measure_text(text, 12, 2, true);
-        let (pascent, _) = fonts.line_metrics(12, 2, true);
-        let p_drawn = fonts.draw_text(&mut pcv, text, 4, 4 + pascent, 12, true, 0xFF89_B4FA);
-        assert_eq!(p_drawn, p_expected);
+        let lit_pixels = (0..200)
+            .flat_map(|px| (0..20).map(move |py| (px, py)))
+            .filter(|&(px, py)| cv.pixel_at_phys(px, py) != [0, 0, 0, 0xFF])
+            .count();
+        assert!(lit_pixels > 20);
     }
 
     #[test]
-    fn enforces_lru_entry_and_byte_caps_with_compaction() {
-        let mut fonts = Fonts::load(TEST_FONT, &[]);
-        let mut buf = vec![0u8; 256 * 128 * 4];
-        let mut cv = Canvas::new(&mut buf, 256, 128, 1, true).unwrap();
+    fn case_insensitive_symbols_and_clipping() {
+        assert_eq!(measure("firefox", 2), measure("FIREFOX", 2));
+        assert_eq!(measure("35°C", 1), 14);
+        assert_eq!(measure("100%", 2), 30);
+        assert_eq!(measure("4.1/31 GB", 1), 32);
 
-        let chars: Vec<char> = ('!'..='~').collect();
-        for size in 10u32..20u32 {
-            let mut line = String::new();
-            for &c in &chars {
-                line.push(c);
-            }
-            fonts.draw_text(&mut cv, &line, 0, 24, size, false, 0xFFFF_FFFF);
-            let (entries, bytes) = fonts.cache_stats();
-            assert!(entries <= MAX_GLYPHS);
-            assert!(bytes <= MAX_ARENA_BYTES);
-        }
+        // Partial out-of-bounds must clip safely without panicking
+        let mut buf = vec![0u32; 10 * 5];
+        let w = draw(&mut buf, 10, 5, -3, -1, "HELLO", 2, 0xFFAA_BBCC);
+        assert!(w > 0);
+        assert!(buf.contains(&0xFFAA_BBCC));
 
-        let (entries, bytes) = fonts.cache_stats();
-        assert_eq!(entries, MAX_GLYPHS);
-        assert!(bytes <= MAX_ARENA_BYTES);
-
-        cv.fill(0xFF00_0000);
-        fonts.draw_text(&mut cv, "A", 4, 24, 14, false, 0xFFFF_FFFF);
-        let has_a = (0..64)
-            .flat_map(|x| (0..40).map(move |y| (x, y)))
-            .any(|(x, y)| cv.pixel_at_phys(x, y) != [0, 0, 0, 0xFF]);
-        assert!(has_a);
+        // Undersized buffer returns 0 safely
+        let mut tiny = vec![0u32; 4];
+        assert_eq!(draw(&mut tiny, 10, 5, 0, 0, "A", 1, 0xFFFF_FFFF), 0);
     }
 }

@@ -498,8 +498,6 @@ mod tests {
         msg::{AudioSink, Clock, Cpu, Ram, SysHistory, Temp, Vol},
     };
 
-    const TEST_FONT: &str = "/usr/share/fonts/TTF/DejaVuSansMono.ttf";
-
     #[test]
     fn calendar_math_and_leap_years() {
         assert!(is_leap_year(2000));
@@ -515,7 +513,7 @@ mod tests {
 
     #[test]
     fn draws_cal_sys_and_sound_popups_cleanly() {
-        let mut fonts = Fonts::load(TEST_FONT, &[]);
+        let mut fonts = Fonts::new();
         let mut sys_hist = SysHistory::default();
         for i in 0..20 {
             sys_hist.push_cpu((i * 4 + 5) as u8);

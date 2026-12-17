@@ -148,13 +148,6 @@ fn de_color_err<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
     de_hex_or(d, DEFAULT_ERR)
 }
 
-pub const FALLBACK_FONT_PATHS: &[&str] = &[
-    "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
-    "/usr/share/fonts/TTF/DejaVuSans.ttf",
-    "/usr/share/fonts/noto/NotoSansMono-Regular.ttf",
-    "/usr/share/fonts/liberation/LiberationMono-Regular.ttf",
-];
-
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -169,10 +162,7 @@ pub struct Settings {
     pub bar_left: Vec<String>,
     pub bar_center: Vec<String>,
     pub bar_right: Vec<String>,
-    pub font: Option<String>,
     pub font_px: u32,
-    pub font_path: String,
-    pub font_fallbacks: Vec<String>,
     pub launcher_cmd: Vec<String>,
     pub theme: Theme,
     pub popup: HashMap<String, String>,
@@ -213,10 +203,7 @@ impl Default for Settings {
                 "sep".to_string(),
                 "power".to_string(),
             ],
-            font: Some("PixelCode".to_string()),
-            font_px: 14,
-            font_path: String::new(),
-            font_fallbacks: Vec::new(),
+            font_px: 10,
             launcher_cmd: vec!["anyrun".to_string()],
             theme: Theme::default(),
             popup,
@@ -249,10 +236,6 @@ impl Settings {
         self.has_module("cpu") || self.has_module("ram") || self.has_module("temp")
     }
 
-    pub fn resolved_font_path(&self) -> String {
-        resolve_font_path(self.font.as_deref(), &self.font_path)
-    }
-
     pub fn load() -> Self {
         let Some(path) = Self::config_path() else {
             return Self::default();
@@ -271,8 +254,8 @@ impl Settings {
                     s.bar_h = 34;
                 }
                 if s.font_px == 0 {
-                    eprintln!("lintel: font_px must be > 0, falling back to 14");
-                    s.font_px = 14;
+                    eprintln!("lintel: font_px must be > 0, falling back to 10");
+                    s.font_px = 10;
                 }
                 s
             }
@@ -312,106 +295,6 @@ impl Settings {
             BarPos::Left => (m, 0, m, m),
             BarPos::Right => (m, m, m, 0),
         }
-    }
-}
-
-pub fn resolve_font_path(font_name: Option<&str>, explicit_path: &str) -> String {
-    if !explicit_path.is_empty() && Path::new(explicit_path).is_file() {
-        return explicit_path.to_string();
-    }
-
-    if let Some(name) = font_name.map(str::trim).filter(|s| !s.is_empty()) {
-        if Path::new(name).is_file() {
-            return name.to_string();
-        }
-        let mut search_dirs: Vec<PathBuf> = Vec::new();
-        if let Some(home) = env::var_os("HOME") {
-            let h = PathBuf::from(home);
-            search_dirs.push(h.join(".fonts"));
-            search_dirs.push(h.join(".local/share/fonts"));
-        }
-        search_dirs.push(PathBuf::from("/usr/share/fonts/TTF"));
-        search_dirs.push(PathBuf::from("/usr/share/fonts/OTF"));
-        search_dirs.push(PathBuf::from("/usr/share/fonts"));
-
-        if let Some(found) = find_font_in_dirs(name, &search_dirs) {
-            return found;
-        }
-    }
-
-    for &fb in FALLBACK_FONT_PATHS {
-        if Path::new(fb).is_file() {
-            return fb.to_string();
-        }
-    }
-    explicit_path.to_string()
-}
-
-fn find_font_in_dirs(name: &str, dirs: &[PathBuf]) -> Option<String> {
-    let needle: String =
-        name.chars().filter(|c| c.is_ascii_alphanumeric()).flat_map(char::to_lowercase).collect();
-    if needle.is_empty() {
-        return None;
-    }
-
-    let mut best: Option<(u8, PathBuf)> = None;
-    for dir in dirs {
-        let Ok(entries) = fs::read_dir(dir) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                if let Ok(sub) = fs::read_dir(&path) {
-                    for sub_entry in sub.flatten() {
-                        consider_font_file(&sub_entry.path(), &needle, &mut best);
-                    }
-                }
-            } else {
-                consider_font_file(&path, &needle, &mut best);
-            }
-        }
-        if matches!(best, Some((0, _))) {
-            break;
-        }
-    }
-    best.map(|(_, p)| p.to_string_lossy().into_owned())
-}
-
-fn consider_font_file(path: &Path, needle: &str, best: &mut Option<(u8, PathBuf)>) {
-    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
-        return;
-    };
-    if !ext.eq_ignore_ascii_case("ttf") && !ext.eq_ignore_ascii_case("otf") {
-        return;
-    }
-    let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
-        return;
-    };
-    let lower = stem.to_ascii_lowercase();
-    let norm: String =
-        stem.chars().filter(|c| c.is_ascii_alphanumeric()).flat_map(char::to_lowercase).collect();
-    if !norm.starts_with(needle) {
-        return;
-    }
-
-    let rank = if norm == format!("{needle}regular") || norm == needle {
-        0
-    } else if !lower.contains("italic")
-        && !lower.contains("bold")
-        && !lower.contains("thin")
-        && !lower.contains("light")
-        && !lower.contains("medium")
-    {
-        1
-    } else if !lower.contains("italic") {
-        2
-    } else {
-        3
-    };
-
-    if best.as_ref().is_none_or(|(r, _)| rank < *r) {
-        *best = Some((rank, path.to_path_buf()));
     }
 }
 
@@ -595,9 +478,7 @@ mod tests {
         assert!(!s.bar_float);
         assert!(s.opaque);
         assert!(s.pixel_font);
-        assert_eq!(s.font.as_deref(), Some("PixelCode"));
-        assert_eq!(s.font_px, 14);
-        assert!(s.font_fallbacks.is_empty());
+        assert_eq!(s.font_px, 10);
         assert_eq!(s.bar_left, vec!["launcher", "sep", "ws", "sep", "title"]);
         assert_eq!(s.bar_center, vec!["clock"]);
         assert_eq!(
@@ -608,7 +489,6 @@ mod tests {
         assert!(s.has_sys_monitor());
         assert!(!s.has_module("tray"));
         assert_eq!(s.theme, Theme::default());
-        assert!(!s.resolved_font_path().is_empty());
     }
 
     #[test]

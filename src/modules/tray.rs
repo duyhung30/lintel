@@ -79,11 +79,9 @@ mod tests {
     use super::*;
     use crate::{canvas::Canvas, config::Settings, msg::Clock, msg::Vol, zones::Zones};
 
-    const TEST_FONT: &str = "/usr/share/fonts/TTF/DejaVuSansMono.ttf";
-
     #[test]
     fn measures_and_draws_tray_items() {
-        let mut fonts = Fonts::load(TEST_FONT, &[]);
+        let mut fonts = Fonts::new();
         let st = State {
             set: Settings::default(),
             clock: Clock::default(),

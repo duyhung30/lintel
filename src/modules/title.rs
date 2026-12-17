@@ -96,11 +96,9 @@ mod tests {
         msg::{Clock, SysHistory, Vol},
     };
 
-    const TEST_FONT: &str = "/usr/share/fonts/TTF/DejaVuSansMono.ttf";
-
     #[test]
     fn hidden_in_vertical_and_truncates_long_titles() {
-        let fonts = Fonts::load(TEST_FONT, &[]);
+        let fonts = Fonts::new();
         let mut titles = HashMap::new();
         titles.insert(
             "DP-1".to_string(),

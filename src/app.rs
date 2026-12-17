@@ -607,10 +607,6 @@ impl App {
         if new_set == self.st.set {
             return;
         }
-        let fonts_changed = new_set.font != self.st.set.font
-            || new_set.font_path != self.st.set.font_path
-            || new_set.font_fallbacks != self.st.set.font_fallbacks
-            || new_set.pixel_font != self.st.set.pixel_font;
         let geom_changed = new_set.bar_pos != self.st.set.bar_pos
             || new_set.bar_h != self.st.set.bar_h
             || new_set.bar_margin != self.st.set.bar_margin
@@ -623,9 +619,6 @@ impl App {
 
         self.st.set = new_set;
 
-        if fonts_changed {
-            self.fonts = Fonts::load_from_settings(&self.st.set);
-        }
         if geom_changed {
             for surf in self.bars.values() {
                 surf.apply_bar_geom(&self.st.set);

@@ -73,11 +73,9 @@ mod tests {
         msg::{Clock, SysHistory, Vol},
     };
 
-    const TEST_FONT: &str = "/usr/share/fonts/TTF/DejaVuSansMono.ttf";
-
     #[test]
     fn renders_osd_pixels() {
-        let mut fonts = Fonts::load(TEST_FONT, &[]);
+        let mut fonts = Fonts::new();
         let st = State {
             set: Settings::default(),
             clock: Clock::default(),
