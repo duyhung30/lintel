@@ -8,6 +8,7 @@
   "pixel_font": true,
   "font_px": 10,
   "osd_timeout_ms": 1500,
+  "launcher_logo": "lintel",
   "launcher_cmd": ["anyrun"],
   "bar_left": ["launcher", "sep", "ws", "sep", "title"],
   "bar_center": ["clock"],

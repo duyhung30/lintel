@@ -22,10 +22,15 @@ impl Module for LauncherMod {
             Rect { x: r.x + (r.w - BOX_SZ) / 2, y: r.y + (r.h - BOX_SZ) / 2, w: BOX_SZ, h: BOX_SZ };
         ui.cv.rect(box_r.x, box_r.y, box_r.w, box_r.h, 0xFF14_1414);
         ui.cv.outline(box_r.x, box_r.y, box_r.w, box_r.h, 1, t.border);
-        ui.cv.blit_icon_1bit(
-            box_r.x + (box_r.w - 12) / 2,
-            box_r.y + (box_r.h - 12) / 2,
-            &icons::LAUNCHER_GRID,
+        let logo = icons::launcher_logo(&st.set.launcher_logo);
+        let icon_scale = 2;
+        let icon_sz = 7 * icon_scale;
+        icons::draw_icon_7x7_canvas(
+            ui.cv,
+            box_r.x + (box_r.w - icon_sz) / 2,
+            box_r.y + (box_r.h - icon_sz) / 2,
+            logo,
+            icon_scale,
             t.text,
         );
         ui.zones.push(ui.slot, box_r, Act::Launch);

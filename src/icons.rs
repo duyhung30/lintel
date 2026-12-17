@@ -358,6 +358,87 @@ pub const POWER: Icon1Bit = Icon1Bit {
     ],
 };
 
+pub const LOGO_NIRI: [u8; 7] =
+    [0b0011100, 0b1011101, 0b1011101, 0b1011101, 0b1011101, 0b1011101, 0b0011100];
+pub const LOGO_CACHY: [u8; 7] =
+    [0b0111110, 0b1100011, 0b1100000, 0b1100110, 0b1100000, 0b1100011, 0b0111110];
+pub const LOGO_LINTEL: [u8; 7] =
+    [0b1111111, 0b0000000, 0b0111110, 0b0100010, 0b0100010, 0b0100010, 0b0100010];
+pub const LOGO_GHOST: [u8; 7] =
+    [0b0111110, 0b1111111, 0b1011101, 0b1111111, 0b1111111, 0b1111111, 0b1010101];
+pub const LOGO_PROMPT: [u8; 7] =
+    [0b0000000, 0b1000000, 0b0100000, 0b0010000, 0b0100000, 0b1001111, 0b0000000];
+pub const LOGO_RETICLE: [u8; 7] =
+    [0b1100011, 0b1000001, 0b0000000, 0b0001000, 0b0000000, 0b1000001, 0b1100011];
+
+pub fn launcher_logo(name: &str) -> &'static [u8; 7] {
+    if name.eq_ignore_ascii_case("niri") {
+        &LOGO_NIRI
+    } else if name.eq_ignore_ascii_case("cachy") || name.eq_ignore_ascii_case("cachyos") {
+        &LOGO_CACHY
+    } else if name.eq_ignore_ascii_case("ghost") {
+        &LOGO_GHOST
+    } else if name.eq_ignore_ascii_case("prompt") {
+        &LOGO_PROMPT
+    } else if name.eq_ignore_ascii_case("reticle") {
+        &LOGO_RETICLE
+    } else {
+        &LOGO_LINTEL
+    }
+}
+
+#[allow(dead_code, clippy::too_many_arguments)]
+pub fn draw_icon_7x7(
+    px: &mut [u32],
+    bw: i32,
+    bh: i32,
+    x: i32,
+    y: i32,
+    icon: &[u8; 7],
+    s: i32,
+    color: u32,
+) {
+    if s <= 0 || bw <= 0 || bh <= 0 || px.len() < (bw as usize) * (bh as usize) {
+        return;
+    }
+    for (r, &bits) in icon.iter().enumerate() {
+        for c in 0..7 {
+            if (bits & (0b1000000 >> c)) != 0 {
+                let x0 = (x + c * s).max(0);
+                let x1 = (x + (c + 1) * s).min(bw);
+                let y0 = (y + r as i32 * s).max(0);
+                let y1 = (y + (r as i32 + 1) * s).min(bh);
+                if x0 < x1 && y0 < y1 {
+                    for py in y0..y1 {
+                        let off = py as usize * bw as usize;
+                        px[off + x0 as usize..off + x1 as usize].fill(color);
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn draw_icon_7x7_canvas(
+    cv: &mut crate::canvas::Canvas<'_>,
+    lx: i32,
+    ly: i32,
+    icon: &[u8; 7],
+    s: i32,
+    argb: u32,
+) {
+    if s <= 0 {
+        return;
+    }
+    for (r, &bits) in icon.iter().enumerate() {
+        for c in 0..7 {
+            if (bits & (0b1000000 >> c)) != 0 {
+                cv.rect(lx + c * s, ly + (r as i32) * s, s, s, argb);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -400,5 +481,36 @@ mod tests {
             assert!(!icon.bit(icon.w, 0));
             assert!(!icon.bit(0, icon.h));
         }
+    }
+
+    #[test]
+    fn launcher_logos_7x7_valid_and_clips_cleanly() {
+        let logos = [LOGO_NIRI, LOGO_CACHY, LOGO_LINTEL, LOGO_GHOST, LOGO_PROMPT, LOGO_RETICLE];
+        for logo in logos {
+            assert!(logo.iter().any(|&row| row != 0));
+            assert!(logo.iter().all(|&row| row <= 0b1111111));
+        }
+
+        assert_eq!(launcher_logo("niri"), &LOGO_NIRI);
+        assert_eq!(launcher_logo("CachyOS"), &LOGO_CACHY);
+        assert_eq!(launcher_logo("ghost"), &LOGO_GHOST);
+        assert_eq!(launcher_logo("prompt"), &LOGO_PROMPT);
+        assert_eq!(launcher_logo("reticle"), &LOGO_RETICLE);
+        assert_eq!(launcher_logo("lintel"), &LOGO_LINTEL);
+        assert_eq!(launcher_logo("unknown"), &LOGO_LINTEL);
+
+        let mut buf = vec![0u32; 20 * 20];
+        draw_icon_7x7(&mut buf, 20, 20, 3, 3, &LOGO_LINTEL, 2, 0xFFFF_FFFF);
+        assert!(buf.contains(&0xFFFF_FFFF));
+
+        // Top-left lintel row (row 0 = 0b1111111) at (3,3) scale=2 lights (3,3)
+        assert_eq!(buf[3 * 20 + 3], 0xFFFF_FFFF);
+        // Row 1 is 0b0000000 so (3, 5) stays dark
+        assert_eq!(buf[5 * 20 + 3], 0);
+
+        // Edge clipping must not panic
+        let mut small = vec![0u32; 8 * 8];
+        draw_icon_7x7(&mut small, 8, 8, -4, -4, &LOGO_RETICLE, 2, 0xFF11_2233);
+        assert!(small.contains(&0xFF11_2233));
     }
 }

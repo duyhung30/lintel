@@ -163,6 +163,7 @@ pub struct Settings {
     pub bar_center: Vec<String>,
     pub bar_right: Vec<String>,
     pub font_px: u32,
+    pub launcher_logo: String,
     pub launcher_cmd: Vec<String>,
     pub theme: Theme,
     pub popup: HashMap<String, String>,
@@ -204,6 +205,7 @@ impl Default for Settings {
                 "power".to_string(),
             ],
             font_px: 10,
+            launcher_logo: "lintel".to_string(),
             launcher_cmd: vec!["anyrun".to_string()],
             theme: Theme::default(),
             popup,
@@ -479,6 +481,7 @@ mod tests {
         assert!(s.opaque);
         assert!(s.pixel_font);
         assert_eq!(s.font_px, 10);
+        assert_eq!(s.launcher_logo, "lintel");
         assert_eq!(s.bar_left, vec!["launcher", "sep", "ws", "sep", "title"]);
         assert_eq!(s.bar_center, vec!["clock"]);
         assert_eq!(
