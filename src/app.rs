@@ -124,6 +124,12 @@ impl App {
                     self.mark_module_dirty(crate::layout::DIRTY_TRAY);
                 }
             }
+            #[cfg(feature = "tray")]
+            WorkerMsg::TrayItem(item) => {
+                if self.st.tray_open && crate::msg::upsert_tray_item(&mut self.st.tray, item) {
+                    self.mark_module_dirty(crate::layout::DIRTY_TRAY);
+                }
+            }
         }
     }
 
@@ -168,8 +174,12 @@ impl App {
         if self.st.tray_open {
             self.st.tray_open = false;
             self.tray_ctrl.close();
-            self.st.tray.clear();
-            self.st.tray.shrink_to_fit();
+            // Keep `st.tray` as a warm cache. Closing releases the
+            // StatusNotifierWatcher name, and applets only re-register on their
+            // own schedule (measured 50ms to 1.9s), so reopening would otherwise
+            // show an empty drawer for up to two seconds. The icons cost at most
+            // 16x16x4 = 1KB each, and the first authoritative refresh replaces
+            // the cache anyway.
         } else {
             self.st.tray_open = true;
             let filter = crate::data::tray::TrayFilter {

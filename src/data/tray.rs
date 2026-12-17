@@ -4,11 +4,15 @@ use std::{
         Arc, Mutex,
     },
     thread::{self, JoinHandle},
+    time::Duration,
 };
 
 use calloop::channel::Sender as CalloopSender;
 use zbus::{
-    blocking::{fdo::DBusProxy, Connection, MessageIterator, Proxy},
+    blocking::{
+        connection::Builder as ConnectionBuilder, fdo::DBusProxy, Connection, MessageIterator,
+        Proxy,
+    },
     fdo::{RequestNameFlags, RequestNameReply},
     interface,
     message::{Header, Type as MsgType},
@@ -16,6 +20,14 @@ use zbus::{
 };
 
 use crate::msg::{TrayItem, WorkerMsg};
+
+/// Upper bound for one D-Bus call.
+///
+/// zbus defaults to 25s: a single frozen applet would otherwise hold the whole
+/// drawer empty for that long, because items are fetched on one thread. 500ms is
+/// ~500x the measured round trip on a local session bus, so healthy applets never
+/// hit it while a hung one costs at most half a second.
+const METHOD_TIMEOUT: Duration = Duration::from_millis(500);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TrayFilter {
@@ -138,13 +150,23 @@ impl LocalWatcher {
     }
 }
 
+fn open_connection() -> Option<Connection> {
+    ConnectionBuilder::session()
+        .and_then(|builder| builder.method_timeout(METHOD_TIMEOUT).build())
+        .ok()
+}
+
+fn send_item(msg_tx: &CalloopSender<WorkerMsg>, item: &TrayItem) {
+    let _ = msg_tx.send(WorkerMsg::TrayItem(item.clone()));
+}
+
 fn run_tray_session(
     msg_tx: CalloopSender<WorkerMsg>,
     cmd_tx: Sender<TrayCmd>,
     cmd_rx: mpsc::Receiver<TrayCmd>,
     filter: TrayFilter,
 ) {
-    let Ok(conn) = Connection::session() else {
+    let Some(conn) = open_connection() else {
         let _ = msg_tx.send(WorkerMsg::Tray(Vec::new()));
         return;
     };
@@ -165,7 +187,10 @@ fn run_tray_session(
 
     if is_watcher {
         seed_sni_names(&conn, &items);
-        let initial = fetch_from_local(&conn, &items, &filter);
+        let initial = {
+            let mut emit = |item: &TrayItem| send_item(&msg_tx, item);
+            fetch_from_local(&conn, &items, &filter, &mut emit)
+        };
         if !initial.is_empty() {
             last_items = initial.clone();
             let _ = msg_tx.send(WorkerMsg::Tray(initial));
@@ -191,10 +216,13 @@ fn run_tray_session(
         match cmd {
             TrayCmd::Close => break,
             TrayCmd::Refresh => {
-                let next = if is_watcher {
-                    fetch_from_local(&conn, &items, &filter)
-                } else {
-                    fetch_from_remote(&conn, &filter)
+                let next = {
+                    let mut emit = |item: &TrayItem| send_item(&msg_tx, item);
+                    if is_watcher {
+                        fetch_from_local(&conn, &items, &filter, &mut emit)
+                    } else {
+                        fetch_from_remote(&conn, &filter, &mut emit)
+                    }
                 };
                 if next != last_items {
                     last_items = next.clone();
@@ -339,13 +367,17 @@ fn fetch_from_local(
     conn: &Connection,
     items: &Arc<Mutex<Vec<(String, String)>>>,
     filter: &TrayFilter,
+    emit: &mut dyn FnMut(&TrayItem),
 ) -> Vec<TrayItem> {
     let entries: Vec<(String, String)> = items.lock().map(|g| g.clone()).unwrap_or_default();
     let mut out = Vec::with_capacity(entries.len());
     let mut dead = Vec::new();
     for (service, path) in entries {
         match query_sni_item(conn, &service, &path, filter) {
-            QueryResult::Item(item) => out.push(item),
+            QueryResult::Item(item) => {
+                emit(&item);
+                out.push(item);
+            }
             QueryResult::Filtered => {}
             QueryResult::Dead => dead.push((service, path)),
         }
@@ -358,7 +390,17 @@ fn fetch_from_local(
     out
 }
 
-fn fetch_from_remote(conn: &Connection, filter: &TrayFilter) -> Vec<TrayItem> {
+/// Discover applets through a watcher owned by someone else.
+///
+/// Never call this while this process owns `org.kde.StatusNotifierWatcher`: the
+/// property read below would be a blocking call to ourselves on the same
+/// connection, which deadlocks. `run_tray_session` picks `fetch_from_local` when
+/// it won the name, so the two paths stay separate.
+fn fetch_from_remote(
+    conn: &Connection,
+    filter: &TrayFilter,
+    emit: &mut dyn FnMut(&TrayItem),
+) -> Vec<TrayItem> {
     let mut entries: Vec<(String, String)> = Vec::new();
     if let Ok(watcher) = Proxy::new(
         conn,
@@ -393,6 +435,7 @@ fn fetch_from_remote(conn: &Connection, filter: &TrayFilter) -> Vec<TrayItem> {
     let mut out = Vec::with_capacity(entries.len());
     for (service, path) in entries {
         if let QueryResult::Item(item) = query_sni_item(conn, &service, &path, filter) {
+            emit(&item);
             out.push(item);
         }
     }

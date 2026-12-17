@@ -160,11 +160,48 @@ pub struct TrayItem {
     pub icon_argb: Vec<u8>,
 }
 
+#[cfg(feature = "tray")]
+impl TrayItem {
+    /// Identity of a drawer slot: one applet may export several items by path.
+    pub fn same_slot(&self, other: &Self) -> bool {
+        self.service == other.service && self.path == other.path
+    }
+}
+
+/// Merge `item` into `list`, replacing the entry that owns the same slot.
+///
+/// Applets register with the watcher on their own schedule (measured: 50ms,
+/// 500ms, 1.85s after lintel takes the name), so items arrive one at a time and
+/// must land in place instead of waiting for a full batch. Returns true when the
+/// list actually changed, so unchanged re-registrations stay allocation-free.
+#[cfg(feature = "tray")]
+pub fn upsert_tray_item(list: &mut Vec<TrayItem>, item: TrayItem) -> bool {
+    match list.iter_mut().find(|entry| entry.same_slot(&item)) {
+        Some(entry) => {
+            if *entry == item {
+                false
+            } else {
+                *entry = item;
+                true
+            }
+        }
+        None => {
+            list.push(item);
+            true
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WorkerMsg {
     Vol(Vol),
+    /// Authoritative drawer contents, sent once a full fetch finished.
     #[cfg(feature = "tray")]
     Tray(Vec<TrayItem>),
+    /// A single applet arrived or changed; merged into the drawer in place so
+    /// icons show up as each service answers instead of at the end of the batch.
+    #[cfg(feature = "tray")]
+    TrayItem(TrayItem),
 }
 
 #[allow(dead_code)]
@@ -286,5 +323,42 @@ mod tests {
         assert!((1..=12).contains(&c.month));
         assert!((1..=31).contains(&c.day));
         assert!(c.h <= 23 && c.m <= 59 && c.s <= 60);
+    }
+
+    #[cfg(feature = "tray")]
+    fn tray_item(service: &str, path: &str, icon_name: &str) -> TrayItem {
+        TrayItem {
+            id: service.to_string(),
+            service: service.to_string(),
+            path: path.to_string(),
+            title: String::new(),
+            label: String::new(),
+            icon_name: icon_name.to_string(),
+            icon_w: 0,
+            icon_h: 0,
+            icon_argb: Vec::new(),
+        }
+    }
+
+    #[cfg(feature = "tray")]
+    #[test]
+    fn upsert_replaces_in_place_and_keeps_arrival_order() {
+        let mut list = Vec::new();
+        assert!(upsert_tray_item(&mut list, tray_item(":1.1", "/StatusNotifierItem", "a")));
+        assert!(upsert_tray_item(&mut list, tray_item(":1.2", "/StatusNotifierItem", "b")));
+        assert_eq!(list.len(), 2);
+
+        // A later re-registration of the first applet only touches its own slot.
+        assert!(upsert_tray_item(&mut list, tray_item(":1.1", "/StatusNotifierItem", "c")));
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].icon_name, "c");
+        assert_eq!(list[1].icon_name, "b");
+
+        // Unchanged data reports no change, so the bar is not marked dirty again.
+        assert!(!upsert_tray_item(&mut list, tray_item(":1.1", "/StatusNotifierItem", "c")));
+
+        // The same service on another path is a distinct slot.
+        assert!(upsert_tray_item(&mut list, tray_item(":1.1", "/Other", "d")));
+        assert_eq!(list.len(), 3);
     }
 }
