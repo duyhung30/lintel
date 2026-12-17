@@ -39,14 +39,14 @@ impl BarPos {
 }
 
 const DEFAULT_BG: u32 = 0xFF0E_0E0E;
-const DEFAULT_PANEL: u32 = 0xFF11_1111;
-const DEFAULT_BORDER: u32 = 0xFF2A_2A2A;
-const DEFAULT_TEXT: u32 = 0xFFF0_F0F0;
-const DEFAULT_DIM: u32 = 0xFF70_7070;
-const DEFAULT_ACCENT: u32 = 0xFFFF_FFFF;
-const DEFAULT_OK: u32 = 0xFFD4_D4D4;
-const DEFAULT_WARN: u32 = 0xFFF9_E2AF;
-const DEFAULT_ERR: u32 = 0xFFF3_8BA8;
+const DEFAULT_PANEL: u32 = 0xFF19_1717;
+const DEFAULT_BORDER: u32 = 0xFF3A_3634;
+const DEFAULT_TEXT: u32 = 0xFFC4_BFBB;
+const DEFAULT_DIM: u32 = 0xFF87_7F7C;
+const DEFAULT_ACCENT: u32 = 0xFFCF_C9C4;
+const DEFAULT_OK: u32 = 0xFFBD_B6B2;
+const DEFAULT_WARN: u32 = 0xFFD6_BE8C;
+const DEFAULT_ERR: u32 = 0xFFCF_8A9E;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(default)]
@@ -198,7 +198,7 @@ impl Default for Settings {
             opaque: true,
             show_seconds: false,
             pixel_font: true,
-            osd_timeout_ms: 1500,
+            osd_timeout_ms: 1200,
             bar_left: vec![
                 "launcher".to_string(),
                 "sep".to_string(),

@@ -75,7 +75,7 @@ impl Module for ClockMod {
                 y + ascent,
                 st.set.font_px,
                 st.set.pixel_font,
-                t.text,
+                t.accent,
             );
             y += line_h + V_LINE_GAP;
 
@@ -125,7 +125,7 @@ impl Module for ClockMod {
             baseline_y,
             st.set.font_px,
             st.set.pixel_font,
-            t.text,
+            t.accent,
         );
         x += 6;
         // Crisp 2x2 pixel dot separator

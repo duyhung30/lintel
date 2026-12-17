@@ -9,7 +9,7 @@
   "font": "pixel3x5",
   "font_px": 14,
   "font_fallbacks": [],
-  "osd_timeout_ms": 1500,
+  "osd_timeout_ms": 1200,
   "launcher_logo": "lintel",
   "launcher_cmd": ["anyrun"],
   "tray_apps_only": false,
@@ -19,14 +19,14 @@
   "bar_right": ["tray", "sep", "cpu", "ram", "temp", "sep", "vol", "backlight", "power"],
   "theme": {
     "bg": "#0e0e0e",
-    "panel": "#111111",
-    "border": "#2a2a2a",
-    "text": "#f0f0f0",
-    "dim": "#707070",
-    "accent": "#ffffff",
-    "ok": "#d4d4d4",
-    "warn": "#f9e2af",
-    "err": "#f38ba8"
+    "panel": "#191717",
+    "border": "#3a3634",
+    "text": "#c4bfbb",
+    "dim": "#877f7c",
+    "accent": "#cfc9c4",
+    "ok": "#bdb6b2",
+    "warn": "#d6be8c",
+    "err": "#cf8a9e"
   },
   "popup": {
     "clock": "cal",
