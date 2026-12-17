@@ -43,7 +43,7 @@ const DEFAULT_PANEL: u32 = 0xFF11_1111;
 const DEFAULT_BORDER: u32 = 0xFF2A_2A2A;
 const DEFAULT_TEXT: u32 = 0xFFF0_F0F0;
 const DEFAULT_DIM: u32 = 0xFF70_7070;
-const DEFAULT_ACCENT: u32 = 0xFFF0_F0F0;
+const DEFAULT_ACCENT: u32 = 0xFFFF_FFFF;
 const DEFAULT_OK: u32 = 0xFFD4_D4D4;
 const DEFAULT_WARN: u32 = 0xFFF9_E2AF;
 const DEFAULT_ERR: u32 = 0xFFF3_8BA8;
@@ -189,6 +189,7 @@ impl Default for Settings {
         popup.insert("cpu".to_string(), "sys".to_string());
         popup.insert("ram".to_string(), "sys".to_string());
         popup.insert("temp".to_string(), "sys".to_string());
+        popup.insert("vol".to_string(), "sound".to_string());
         Self {
             bar_pos: BarPos::Top,
             bar_h: 34,
@@ -214,9 +215,7 @@ impl Default for Settings {
                 "temp".to_string(),
                 "sep".to_string(),
                 "vol".to_string(),
-                "sep".to_string(),
                 "backlight".to_string(),
-                "sep".to_string(),
                 "power".to_string(),
             ],
             font: "pixel3x5".to_string(),
@@ -628,20 +627,9 @@ mod tests {
         assert_eq!(s.bar_center, vec!["clock"]);
         assert_eq!(
             s.bar_right,
-            vec![
-                "tray",
-                "sep",
-                "cpu",
-                "ram",
-                "temp",
-                "sep",
-                "vol",
-                "sep",
-                "backlight",
-                "sep",
-                "power"
-            ]
+            vec!["tray", "sep", "cpu", "ram", "temp", "sep", "vol", "backlight", "power"]
         );
+        assert_eq!(s.popup.get("vol").map(String::as_str), Some("sound"));
         assert!(s.has_module("cpu"));
         assert!(s.has_sys_monitor());
         assert!(s.has_module("tray"));

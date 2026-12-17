@@ -16,14 +16,14 @@
   "tray_ignore": [],
   "bar_left": ["launcher", "sep", "ws", "sep", "title"],
   "bar_center": ["clock"],
-  "bar_right": ["tray", "sep", "cpu", "ram", "temp", "sep", "vol", "sep", "backlight", "sep", "power"],
+  "bar_right": ["tray", "sep", "cpu", "ram", "temp", "sep", "vol", "backlight", "power"],
   "theme": {
     "bg": "#0e0e0e",
     "panel": "#111111",
     "border": "#2a2a2a",
     "text": "#f0f0f0",
     "dim": "#707070",
-    "accent": "#f0f0f0",
+    "accent": "#ffffff",
     "ok": "#d4d4d4",
     "warn": "#f9e2af",
     "err": "#f38ba8"
@@ -32,6 +32,7 @@
     "clock": "cal",
     "cpu": "sys",
     "ram": "sys",
-    "temp": "sys"
+    "temp": "sys",
+    "vol": "sound"
   }
 }
