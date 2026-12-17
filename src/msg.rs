@@ -195,6 +195,8 @@ pub fn upsert_tray_item(list: &mut Vec<TrayItem>, item: TrayItem) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WorkerMsg {
     Vol(Vol),
+    /// One finished weather fetch (`None` when curl or the JSON failed).
+    Weather(Option<crate::weather::WeatherSnapshot>),
     /// Authoritative drawer contents, sent once a full fetch finished.
     #[cfg(feature = "tray")]
     Tray(Vec<TrayItem>),
@@ -291,6 +293,7 @@ pub struct State {
     pub titles: HashMap<String, String>,
     pub popup: Option<PopupState>,
     pub osd: Option<OsdState>,
+    pub wx: Option<crate::weather::WeatherSnapshot>,
     #[cfg(feature = "tray")]
     pub tray_open: bool,
     #[cfg(feature = "tray")]

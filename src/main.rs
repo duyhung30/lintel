@@ -13,6 +13,7 @@ mod popup;
 mod render;
 mod shot;
 mod surface;
+mod weather;
 mod zones;
 
 use std::{collections::HashMap, process, time::Duration};
@@ -109,6 +110,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         titles: HashMap::new(),
         popup: None,
         osd: None,
+        wx: None,
         #[cfg(feature = "tray")]
         tray_open: false,
         #[cfg(feature = "tray")]
@@ -139,6 +141,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     })?;
 
     let (worker_tx, worker_rx) = channel::channel::<WorkerMsg>();
+    let app_tx = worker_tx.clone();
     #[cfg(feature = "tray")]
     let tray_ctrl = crate::data::tray::TrayController::new(worker_tx.clone());
     let vol_ctrl = start_volume_worker(worker_tx);
@@ -173,6 +176,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         bl_token: None,
         bl_refresh_token: None,
         osd_token: None,
+        worker_tx: app_tx,
+        wx_token: None,
+        wx_inflight: false,
+        wx_fails: 0,
         compositor_kind,
         compositor_backend: None,
         compositor_token: None,
@@ -192,6 +199,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     app.sync_sys_timer();
     app.sync_backlight_timer();
     app.connect_compositor();
+    app.request_weather();
 
     if app.bat_reader.is_some() {
         let bat_timer = Timer::from_duration(Duration::from_secs(30));

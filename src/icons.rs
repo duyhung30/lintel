@@ -688,6 +688,67 @@ pub const ICON_BL_HIGH: [u16; 9] = [
     0b000010000,
 ];
 
+// --- Weather (9x9, 2x = 18x18 px) -------------------------------------------------------
+pub const ICON_WX_CLEAR: [u16; 9] = [
+    0b100010001,
+    0b010010010,
+    0b000000000,
+    0b000111000,
+    0b110101011,
+    0b000111000,
+    0b000000000,
+    0b010010010,
+    0b100010001,
+];
+
+pub const ICON_WX_CLOUD: [u16; 9] = [
+    0b000000000,
+    0b000111000,
+    0b001000100,
+    0b011000110,
+    0b100000001,
+    0b100000001,
+    0b011111110,
+    0b000000000,
+    0b000000000,
+];
+
+pub const ICON_WX_RAIN: [u16; 9] = [
+    0b000111000,
+    0b001000100,
+    0b011000110,
+    0b100000001,
+    0b011111110,
+    0b000000000,
+    0b001010100,
+    0b010101000,
+    0b000000000,
+];
+
+pub const ICON_WX_STORM: [u16; 9] = [
+    0b000111000,
+    0b001000100,
+    0b011000110,
+    0b100000001,
+    0b011000110,
+    0b000011000,
+    0b000111000,
+    0b000011000,
+    0b000100000,
+];
+
+pub const ICON_WX_NIGHT: [u16; 9] = [
+    0b000000000,
+    0b000111000,
+    0b001001000,
+    0b010010000,
+    0b010010000,
+    0b010001000,
+    0b001000110,
+    0b000111100,
+    0b000000000,
+];
+
 pub const ICON_BAT_CRIT: [u16; 7] = [
     0b011111111100,
     0b100000000010,
@@ -893,6 +954,16 @@ mod tests {
         // DOWN is the vertical mirror of UP.
         for (up_row, down_row) in ICON_TRAY_UP_SOLID.iter().zip(ICON_TRAY_DOWN_SOLID.iter().rev()) {
             assert_eq!(up_row, down_row);
+        }
+    }
+
+    #[test]
+    fn weather_icons_are_9x9_and_non_empty() {
+        let icons = [ICON_WX_CLEAR, ICON_WX_CLOUD, ICON_WX_RAIN, ICON_WX_STORM, ICON_WX_NIGHT];
+        for icon in icons {
+            assert_eq!(icon.len(), 9);
+            assert!(icon.iter().any(|&row| row != 0));
+            assert!(icon.iter().all(|&row| row < (1u16 << 9)), "row wider than 9 columns");
         }
     }
 }

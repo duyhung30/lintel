@@ -121,17 +121,19 @@ pub fn draw_osd_view(
     cv.rect(FRAME_X, FRAME_Y, FRAME_W, FRAME_H, t.panel);
     cv.outline(FRAME_X, FRAME_Y, FRAME_W, FRAME_H, 1, t.border);
 
-    // 3. Four L-shaped corner notches.
+    // 3. Four L-shaped corner notches. One dark neutral grey shared with the popup panels, so the
+    // corners never change with mute / boost state and never read brighter than the frame.
+    let notch = t.border;
     let right = FRAME_X + FRAME_W - 1;
     let bottom = FRAME_Y + FRAME_H - 1;
-    cv.rect(FRAME_X, FRAME_Y, NOTCH, 1, accent);
-    cv.rect(FRAME_X, FRAME_Y, 1, NOTCH, accent);
-    cv.rect(right - NOTCH + 1, FRAME_Y, NOTCH, 1, accent);
-    cv.rect(right, FRAME_Y, 1, NOTCH, accent);
-    cv.rect(FRAME_X, bottom, NOTCH, 1, accent);
-    cv.rect(FRAME_X, bottom - NOTCH + 1, 1, NOTCH, accent);
-    cv.rect(right - NOTCH + 1, bottom, NOTCH, 1, accent);
-    cv.rect(right, bottom - NOTCH + 1, 1, NOTCH, accent);
+    cv.rect(FRAME_X, FRAME_Y, NOTCH, 1, notch);
+    cv.rect(FRAME_X, FRAME_Y, 1, NOTCH, notch);
+    cv.rect(right - NOTCH + 1, FRAME_Y, NOTCH, 1, notch);
+    cv.rect(right, FRAME_Y, 1, NOTCH, notch);
+    cv.rect(FRAME_X, bottom, NOTCH, 1, notch);
+    cv.rect(FRAME_X, bottom - NOTCH + 1, 1, NOTCH, notch);
+    cv.rect(right - NOTCH + 1, bottom, NOTCH, 1, notch);
+    cv.rect(right, bottom - NOTCH + 1, 1, NOTCH, notch);
 
     // 4. Value readout ("MT" while muted, otherwise the bare percentage).
     let mut lbl = StackStr::<4>::new();
@@ -244,9 +246,9 @@ mod tests {
         // Halo, panel and notches.
         assert_eq!(rgb(&buf, 0, 0), theme_rgb(t.bg));
         assert_eq!(rgb(&buf, FRAME_X + 2, FRAME_Y + 40), theme_rgb(t.panel));
-        assert_eq!(rgb(&buf, FRAME_X, FRAME_Y), theme_rgb(t.accent));
+        assert_eq!(rgb(&buf, FRAME_X, FRAME_Y), theme_rgb(t.border));
         let (brx, bry) = (FRAME_X + FRAME_W - 1, FRAME_Y + FRAME_H - 1);
-        assert_eq!(rgb(&buf, brx, bry), theme_rgb(t.accent));
+        assert_eq!(rgb(&buf, brx, bry), theme_rgb(t.border));
 
         // 5% -> exactly one lit rung, drawn as the bright cap at the bottom.
         assert_eq!(rgb(&buf, rung_px(0).0, rung_px(0).1), theme_rgb(t.accent));
@@ -270,13 +272,21 @@ mod tests {
     }
 
     #[test]
-    fn mute_tints_notches_and_empties_the_ladder() {
+    fn mute_tints_value_and_empties_the_ladder() {
         let set = Settings::default();
         let t = &set.theme;
         let buf = render(&set, view(OsdKind::Volume, 80, true));
-        assert_eq!(rgb(&buf, FRAME_X, FRAME_Y), theme_rgb(t.err));
+        // Corners stay the shared dark grey even while muted.
+        assert_eq!(rgb(&buf, FRAME_X, FRAME_Y), theme_rgb(t.border));
         let (brx, bry) = (FRAME_X + FRAME_W - 1, FRAME_Y + FRAME_H - 1);
-        assert_eq!(rgb(&buf, brx, bry), theme_rgb(t.err));
+        assert_eq!(rgb(&buf, brx, bry), theme_rgb(t.border));
+        // The "MT" readout still carries the mute tint.
+        let err = theme_rgb(t.err);
+        assert!(
+            (FRAME_X..FRAME_X + FRAME_W)
+                .any(|x| (VALUE_TOP..VALUE_TOP + VALUE_BAND_H).any(|y| rgb(&buf, x, y) == err)),
+            "muted readout must be tinted err"
+        );
         // No lit rung anywhere in the ladder band.
         for i in 0..RUNGS {
             let (x, y) = rung_px(i);
@@ -301,7 +311,7 @@ mod tests {
         let set = Settings::default();
         let t = &set.theme;
         let buf = render(&set, view(OsdKind::Volume, 150, false));
-        assert_eq!(rgb(&buf, FRAME_X, FRAME_Y), theme_rgb(t.warn));
+        assert_eq!(rgb(&buf, FRAME_X, FRAME_Y), theme_rgb(t.border));
         // Ladder clamps at 20 lit rungs.
         assert_eq!(rgb(&buf, rung_px(19).0, rung_px(19).1), theme_rgb(t.warn));
         assert_eq!(rgb(&buf, rung_px(18).0, rung_px(18).1), theme_rgb(t.text));

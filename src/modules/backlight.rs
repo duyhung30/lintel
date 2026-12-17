@@ -73,7 +73,7 @@ impl Module for BacklightMod {
                 r.y + ICON_H + V_GAP + ascent,
                 st.set.font_px,
                 st.set.pixel_font,
-                t.text,
+                t.dim,
             );
             return;
         }
@@ -86,7 +86,7 @@ impl Module for BacklightMod {
             r.y + (r.h - line_h) / 2 + ascent,
             st.set.font_px,
             st.set.pixel_font,
-            t.text,
+            t.dim,
         );
     }
 }

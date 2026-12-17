@@ -41,7 +41,7 @@ use crate::{
     input::InputState,
     layout::{
         self, DIRTY_ALL, DIRTY_BACKLIGHT, DIRTY_CLOCK, DIRTY_CPU, DIRTY_RAM, DIRTY_TEMP,
-        DIRTY_TITLE, DIRTY_VOL, DIRTY_WS,
+        DIRTY_TITLE, DIRTY_VOL, DIRTY_WEATHER, DIRTY_WS,
     },
     msg::{Clock, Cpu, OsdKind, OsdState, PopupState, Rect, State, WorkerMsg},
     osd::{OSD_H, OSD_W},
@@ -79,6 +79,10 @@ pub struct App {
     pub bl_token: Option<RegistrationToken>,
     pub bl_refresh_token: Option<RegistrationToken>,
     pub osd_token: Option<RegistrationToken>,
+    pub worker_tx: calloop::channel::Sender<WorkerMsg>,
+    pub wx_token: Option<RegistrationToken>,
+    pub wx_inflight: bool,
+    pub wx_fails: u8,
     pub compositor_kind: Option<CompositorKind>,
     pub compositor_backend: Option<CompositorBackend>,
     pub compositor_token: Option<RegistrationToken>,
@@ -117,6 +121,7 @@ impl App {
                     }
                 }
             }
+            WorkerMsg::Weather(snap) => self.apply_weather(snap),
             #[cfg(feature = "tray")]
             WorkerMsg::Tray(items) => {
                 if self.st.tray_open && items != self.st.tray {
@@ -231,9 +236,14 @@ impl App {
         };
 
         let (pw, ph) = popup::popup_size(kind, &self.st);
-        let Ok(positioner) =
-            popup::build_positioner(&self.xdg_shell, self.st.set.bar_pos, anchor_rect, pw, ph)
-        else {
+        let Ok(positioner) = popup::build_positioner(
+            &self.xdg_shell,
+            self.st.set.bar_pos,
+            kind,
+            anchor_rect,
+            pw,
+            ph,
+        ) else {
             return;
         };
 
@@ -348,6 +358,7 @@ impl App {
                     if let Ok(pos) = popup::build_positioner(
                         &self.xdg_shell,
                         self.st.set.bar_pos,
+                        "sound",
                         anchor_rect,
                         pw,
                         ph,
@@ -358,6 +369,81 @@ impl App {
             }
             surf.dirty = true;
             surf.full_redraw = true;
+        }
+    }
+
+    /// Kick off one background weather fetch (never blocks the calloop thread).
+    pub fn request_weather(&mut self) {
+        if self.wx_inflight || !self.st.set.weather.is_configured() {
+            return;
+        }
+        if !self.st.set.has_module("weather") {
+            return;
+        }
+        self.wx_inflight = true;
+        crate::weather::spawn(self.worker_tx.clone(), self.st.set.weather.clone());
+    }
+
+    pub fn schedule_weather(&mut self, dur: Duration) {
+        if let Some(tok) = self.wx_token.take() {
+            self.loop_handle.remove(tok);
+        }
+        if !self.st.set.weather.is_configured() || !self.st.set.has_module("weather") {
+            return;
+        }
+        let timer = Timer::from_duration(dur);
+        if let Ok(tok) = self.loop_handle.insert_source(timer, |_, _, app| {
+            app.request_weather();
+            TimeoutAction::Drop
+        }) {
+            self.wx_token = Some(tok);
+        }
+    }
+
+    fn apply_weather(&mut self, snap: Option<crate::weather::WeatherSnapshot>) {
+        self.wx_inflight = false;
+        match snap {
+            Some(w) => {
+                self.wx_fails = 0;
+                if self.st.wx != Some(w) {
+                    self.st.wx = Some(w);
+                    self.mark_module_dirty(DIRTY_WEATHER);
+                    self.mark_popup_dirty("wx");
+                }
+                let mins = self.st.set.weather.refresh_mins.max(1);
+                self.schedule_weather(Duration::from_secs(mins * 60));
+            }
+            None => {
+                if let Some(prev) = self.st.wx {
+                    if !prev.offline {
+                        // Keep the last good numbers visible, just mark them stale.
+                        self.st.wx =
+                            Some(crate::weather::WeatherSnapshot { offline: true, ..prev });
+                        self.mark_module_dirty(DIRTY_WEATHER);
+                        self.mark_popup_dirty("wx");
+                    }
+                    let mins = self.st.set.weather.refresh_mins.max(1);
+                    self.schedule_weather(Duration::from_secs(mins * 60));
+                } else {
+                    // Nothing cached yet: retry quickly, then back off.
+                    self.wx_fails = self.wx_fails.saturating_add(1);
+                    let secs = match self.wx_fails {
+                        0 | 1 => 30,
+                        2 => 120,
+                        _ => 300,
+                    };
+                    self.schedule_weather(Duration::from_secs(secs));
+                }
+            }
+        }
+    }
+
+    fn mark_popup_dirty(&mut self, kind: &'static str) {
+        if self.st.popup.as_ref().is_some_and(|p| p.kind == kind) {
+            if let Some(pop) = self.popup_surf.as_mut() {
+                pop.dirty = true;
+                pop.full_redraw = true;
+            }
         }
     }
 
@@ -657,6 +743,8 @@ impl App {
             || new_set.has_module("ram") != self.st.set.has_module("ram")
             || new_set.has_module("temp") != self.st.set.has_module("temp");
         let bl_changed = new_set.has_module("backlight") != self.st.set.has_module("backlight");
+        let wx_changed = new_set.weather != self.st.set.weather
+            || new_set.has_module("weather") != self.st.set.has_module("weather");
         #[cfg(feature = "tray")]
         let tray_filter_changed = new_set.tray_apps_only != self.st.set.tray_apps_only
             || new_set.tray_ignore != self.st.set.tray_ignore;
@@ -681,6 +769,9 @@ impl App {
         }
         if bl_changed {
             self.sync_backlight_timer();
+        }
+        if wx_changed {
+            self.request_weather();
         }
         #[cfg(feature = "tray")]
         if !self.st.set.has_module("tray") && self.st.tray_open {
@@ -761,6 +852,11 @@ impl App {
         if ws != self.st.ws {
             self.st.ws = ws;
             mask |= DIRTY_WS;
+            // The pill slides with the workspace count; a popup anchored to it would end up
+            // pointing at the wrong pixel, so close it instead of letting it drift.
+            if self.st.popup.as_ref().is_some_and(|p| p.kind == "wx") {
+                self.close_popup();
+            }
         }
         if titles != self.st.titles {
             self.st.titles = titles;

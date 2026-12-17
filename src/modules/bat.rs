@@ -41,13 +41,13 @@ pub fn pick_bat_icon(bat: Bat) -> &'static [u16; 7] {
 fn bat_colors(bat: Bat, st: &State) -> (u32, u32) {
     let t = &st.set.theme;
     if bat.charging {
-        (t.ok, t.text)
+        (t.ok, t.dim)
     } else if bat.pct <= 10 {
         (t.err, t.err)
     } else if bat.pct <= 25 {
         (t.warn, t.warn)
     } else {
-        (t.text, t.text)
+        (t.text, t.dim)
     }
 }
 

@@ -27,6 +27,7 @@ pub const DIRTY_TRAY: u16 = 1 << 6;
 pub const DIRTY_RAM: u16 = 1 << 7;
 pub const DIRTY_TEMP: u16 = 1 << 8;
 pub const DIRTY_BACKLIGHT: u16 = 1 << 9;
+pub const DIRTY_WEATHER: u16 = 1 << 10;
 pub const DIRTY_ALL: u16 = 0xFFFF;
 
 pub fn module_dirty_bit(id: &str) -> u16 {
@@ -41,6 +42,7 @@ pub fn module_dirty_bit(id: &str) -> u16 {
         "ws" => DIRTY_WS,
         "title" => DIRTY_TITLE,
         "tray" => DIRTY_TRAY,
+        "weather" => DIRTY_WEATHER,
         _ => 0,
     }
 }
@@ -344,6 +346,7 @@ mod tests {
             titles: HashMap::new(),
             popup: None,
             osd: None,
+            wx: None,
             #[cfg(feature = "tray")]
             tray_open: false,
             #[cfg(feature = "tray")]
@@ -401,6 +404,7 @@ mod tests {
             titles: HashMap::new(),
             popup: None,
             osd: None,
+            wx: None,
             #[cfg(feature = "tray")]
             tray_open: false,
             #[cfg(feature = "tray")]
@@ -455,6 +459,7 @@ mod tests {
             titles: HashMap::new(),
             popup: None,
             osd: None,
+            wx: None,
             #[cfg(feature = "tray")]
             tray_open: false,
             #[cfg(feature = "tray")]

@@ -156,7 +156,33 @@ pub const FALLBACK_FONT_PATHS: &[&str] = &[
     "/usr/share/fonts/liberation/LiberationMono-Regular.ttf",
 ];
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct WeatherCfg {
+    /// Latitude for Open-Meteo (default: Ha Noi).
+    pub lat: f64,
+    /// Longitude for Open-Meteo (default: Ha Noi).
+    pub lon: f64,
+    /// Display name, upper-cased and reduced to ASCII for the pixel font.
+    pub city: String,
+    /// Minutes between background refreshes (0 disables the periodic timer).
+    pub refresh_mins: u64,
+}
+
+impl Default for WeatherCfg {
+    fn default() -> Self {
+        Self { lat: 21.0285, lon: 105.8542, city: "HA NOI".into(), refresh_mins: 15 }
+    }
+}
+
+impl WeatherCfg {
+    /// A zeroed coordinate pair means "not configured": keep the pill hidden.
+    pub fn is_configured(&self) -> bool {
+        self.lat != 0.0 || self.lon != 0.0
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub bar_pos: BarPos,
@@ -180,6 +206,7 @@ pub struct Settings {
     pub tray_ignore: Vec<String>,
     pub theme: Theme,
     pub popup: HashMap<String, String>,
+    pub weather: WeatherCfg,
 }
 
 impl Default for Settings {
@@ -204,6 +231,8 @@ impl Default for Settings {
                 "sep".to_string(),
                 "ws".to_string(),
                 "sep".to_string(),
+                "weather".to_string(),
+                "sep".to_string(),
                 "title".to_string(),
             ],
             bar_center: vec!["clock".to_string()],
@@ -227,6 +256,7 @@ impl Default for Settings {
             tray_apps_only: false,
             tray_ignore: Vec::new(),
             theme: Theme::default(),
+            weather: WeatherCfg::default(),
             popup,
         }
     }
@@ -623,7 +653,7 @@ mod tests {
         assert_eq!(s.font_px, 14);
         assert!(s.font_fallbacks.is_empty());
         assert_eq!(s.launcher_logo, "lintel");
-        assert_eq!(s.bar_left, vec!["launcher", "sep", "ws", "sep", "title"]);
+        assert_eq!(s.bar_left, vec!["launcher", "sep", "ws", "sep", "weather", "sep", "title"]);
         assert_eq!(s.bar_center, vec!["clock"]);
         assert_eq!(
             s.bar_right,

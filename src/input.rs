@@ -1,7 +1,7 @@
 use smithay_client_toolkit::seat::{
     pointer::{
         CursorIcon, PointerEvent, PointerEventKind, PointerHandler, ThemeSpec, ThemedPointer,
-        BTN_LEFT, BTN_RIGHT,
+        BTN_LEFT, BTN_MIDDLE, BTN_RIGHT,
     },
     Capability, SeatHandler, SeatState,
 };
@@ -260,6 +260,11 @@ impl PointerHandler for App {
                         && matches!(hit, Some((Act::PopupToggle("sound"), _)))
                     {
                         self.vol_ctrl.send(VolCmd::MuteToggle);
+                    } else if (*button == BTN_RIGHT || *button == BTN_MIDDLE)
+                        && matches!(hit, Some((Act::PopupToggle("wx"), _)))
+                    {
+                        // Right/middle click on the weather pill = fetch now.
+                        self.request_weather();
                     }
                 }
                 PointerEventKind::Release { button, .. } => {

@@ -149,6 +149,7 @@ mod tests {
             titles: Default::default(),
             popup: None,
             osd: None,
+            wx: None,
             #[cfg(feature = "tray")]
             tray_open: false,
             #[cfg(feature = "tray")]

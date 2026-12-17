@@ -10,6 +10,7 @@ pub mod title;
 #[cfg(feature = "tray")]
 pub mod tray;
 pub mod vol;
+pub mod weather;
 pub mod ws;
 
 use std::{
@@ -134,7 +135,7 @@ pub fn draw_segmented_meter(
             r.y + line_h + 4 + ascent,
             st.set.font_px,
             st.set.pixel_font,
-            t.text,
+            t.dim,
         );
         return;
     }
@@ -152,7 +153,7 @@ pub fn draw_segmented_meter(
     }
     x += SEG_TOTAL_W + METER_GAP_R;
 
-    ui.fonts.draw_text(ui.cv, pct_str, x, baseline_y, st.set.font_px, st.set.pixel_font, t.text);
+    ui.fonts.draw_text(ui.cv, pct_str, x, baseline_y, st.set.font_px, st.set.pixel_font, t.dim);
 }
 
 pub fn measure_module(
@@ -180,6 +181,7 @@ pub fn measure_module(
         ws::WsMod::ID => ws::WsMod::measure(st, out_name, f, scale, vertical),
         title::TitleMod::ID => title::TitleMod::measure(st, out_name, f, scale, vertical),
         vol::VolMod::ID => vol::VolMod::measure(st, out_name, f, scale, vertical),
+        weather::WeatherMod::ID => weather::WeatherMod::measure(st, out_name, f, scale, vertical),
         #[cfg(feature = "tray")]
         tray::TrayMod::ID => tray::TrayMod::measure(st, out_name, f, scale, vertical),
         #[cfg(not(feature = "tray"))]
@@ -212,6 +214,7 @@ pub fn draw_module(
         ws::WsMod::ID => ws::WsMod::draw(ui, st, out_name, r, vertical),
         title::TitleMod::ID => title::TitleMod::draw(ui, st, out_name, r, vertical),
         vol::VolMod::ID => vol::VolMod::draw(ui, st, out_name, r, vertical),
+        weather::WeatherMod::ID => weather::WeatherMod::draw(ui, st, out_name, r, vertical),
         #[cfg(feature = "tray")]
         tray::TrayMod::ID => tray::TrayMod::draw(ui, st, out_name, r, vertical),
         #[cfg(not(feature = "tray"))]

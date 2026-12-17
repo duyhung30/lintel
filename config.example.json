@@ -14,9 +14,15 @@
   "launcher_cmd": ["anyrun"],
   "tray_apps_only": false,
   "tray_ignore": [],
-  "bar_left": ["launcher", "sep", "ws", "sep", "title"],
+  "bar_left": ["launcher", "sep", "ws", "sep", "weather", "sep", "title"],
   "bar_center": ["clock"],
   "bar_right": ["tray", "sep", "cpu", "ram", "temp", "sep", "vol", "backlight", "power"],
+  "weather": {
+    "lat": 21.0285,
+    "lon": 105.8542,
+    "city": "HA NOI",
+    "refresh_mins": 15
+  },
   "theme": {
     "bg": "#0e0e0e",
     "panel": "#191717",

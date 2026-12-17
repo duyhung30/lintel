@@ -157,6 +157,64 @@ fn fixture_state(set: Settings) -> State {
         titles,
         popup: None,
         osd: None,
+        wx: Some(crate::weather::WeatherSnapshot {
+            temp_c: 24,
+            feels_c: 25,
+            humidity: 58,
+            wind_kmh: 11,
+            rain_pct: 5,
+            icon: crate::weather::WxIcon::Clear,
+            cond: "CLEAR SKY",
+            hourly: [
+                crate::weather::HourlySlot {
+                    hour: 18,
+                    temp_c: 23,
+                    icon: crate::weather::WxIcon::Night,
+                },
+                crate::weather::HourlySlot {
+                    hour: 21,
+                    temp_c: 21,
+                    icon: crate::weather::WxIcon::Night,
+                },
+                crate::weather::HourlySlot {
+                    hour: 0,
+                    temp_c: 19,
+                    icon: crate::weather::WxIcon::Night,
+                },
+                crate::weather::HourlySlot {
+                    hour: 3,
+                    temp_c: 18,
+                    icon: crate::weather::WxIcon::Night,
+                },
+                crate::weather::HourlySlot {
+                    hour: 6,
+                    temp_c: 18,
+                    icon: crate::weather::WxIcon::Cloud,
+                },
+            ],
+            daily: [
+                crate::weather::DailySlot {
+                    weekday: 4,
+                    lo_c: 18,
+                    hi_c: 26,
+                    icon: crate::weather::WxIcon::Clear,
+                },
+                crate::weather::DailySlot {
+                    weekday: 5,
+                    lo_c: 17,
+                    hi_c: 24,
+                    icon: crate::weather::WxIcon::Cloud,
+                },
+                crate::weather::DailySlot {
+                    weekday: 6,
+                    lo_c: 16,
+                    hi_c: 21,
+                    icon: crate::weather::WxIcon::Rain,
+                },
+            ],
+            updated_hhmm: (17, 31),
+            offline: false,
+        }),
         #[cfg(feature = "tray")]
         tray_open: false,
         #[cfg(feature = "tray")]

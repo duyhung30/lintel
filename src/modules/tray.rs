@@ -280,6 +280,7 @@ mod tests {
             titles: HashMap::new(),
             popup: None,
             osd: None,
+            wx: None,
             tray_open: true,
             tray: Vec::new(),
         };
@@ -360,6 +361,7 @@ mod tests {
             titles: HashMap::new(),
             popup: None,
             osd: None,
+            wx: None,
             tray_open: false,
             tray: vec![
                 TrayItem {
