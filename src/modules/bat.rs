@@ -12,7 +12,7 @@ pub struct PowerMod;
 
 const ICON_SCALE: i32 = 2;
 const ICON_W: i32 = 12 * ICON_SCALE;
-const ICON_H: i32 = 6 * ICON_SCALE;
+const ICON_H: i32 = 7 * ICON_SCALE;
 const H_GAP: i32 = 5;
 const V_GAP: i32 = 2;
 
@@ -22,7 +22,7 @@ fn format_bat(bat: Bat) -> StackStr<8> {
     s
 }
 
-pub fn pick_bat_icon(bat: Bat) -> &'static [u16; 6] {
+pub fn pick_bat_icon(bat: Bat) -> &'static [u16; 7] {
     if bat.charging {
         &icons::ICON_BAT_CHG
     } else if bat.pct <= 10 {

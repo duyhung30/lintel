@@ -371,6 +371,24 @@ pub const LOGO_PROMPT: [u8; 7] =
 pub const LOGO_RETICLE: [u8; 7] =
     [0b1100011, 0b1000001, 0b0000000, 0b0001000, 0b0000000, 0b1000001, 0b1100011];
 
+/// Tray drawer toggle: solid retro carets (8x8, drawn at `scale = 2` → 16px).
+///
+/// `OPEN`/`CLOSE` name the action a click performs, matching the previous
+/// `<` / `>` glyphs: collapsed shows ◀ ("open"), expanded shows ▶ ("close").
+pub const ICON_TRAY_OPEN_SOLID: [u16; 8] = [
+    0b00000100, 0b00001100, 0b00011100, 0b00111100, 0b00111100, 0b00011100, 0b00001100, 0b00000100,
+];
+pub const ICON_TRAY_CLOSE_SOLID: [u16; 8] = [
+    0b00100000, 0b00110000, 0b00111000, 0b00111100, 0b00111100, 0b00111000, 0b00110000, 0b00100000,
+];
+/// `ICON_TRAY_OPEN_SOLID` rotated 90° clockwise, for vertical bars.
+pub const ICON_TRAY_UP_SOLID: [u16; 8] = [
+    0b00000000, 0b00000000, 0b00011000, 0b00111100, 0b01111110, 0b11111111, 0b00000000, 0b00000000,
+];
+pub const ICON_TRAY_DOWN_SOLID: [u16; 8] = [
+    0b00000000, 0b00000000, 0b11111111, 0b01111110, 0b00111100, 0b00011000, 0b00000000, 0b00000000,
+];
+
 pub fn launcher_logo(name: &str) -> &'static [u8; 7] {
     if name.eq_ignore_ascii_case("niri") {
         &LOGO_NIRI
@@ -670,58 +688,64 @@ pub const ICON_BL_HIGH: [u16; 9] = [
     0b000010000,
 ];
 
-pub const ICON_BAT_CRIT: [u16; 6] = [
+pub const ICON_BAT_CRIT: [u16; 7] = [
     0b011111111100,
     0b100001000010,
+    0b100001000011,
     0b100001000011,
     0b100000000011,
     0b100001000010,
     0b011111111100,
 ];
 
-pub const ICON_BAT_1: [u16; 6] = [
+pub const ICON_BAT_1: [u16; 7] = [
     0b011111111100,
     0b100000000010,
     0b101000000011,
     0b101000000011,
+    0b101000000011,
     0b100000000010,
     0b011111111100,
 ];
 
-pub const ICON_BAT_2: [u16; 6] = [
+pub const ICON_BAT_2: [u16; 7] = [
     0b011111111100,
     0b100000000010,
     0b101010000011,
     0b101010000011,
+    0b101010000011,
     0b100000000010,
     0b011111111100,
 ];
 
-pub const ICON_BAT_3: [u16; 6] = [
+pub const ICON_BAT_3: [u16; 7] = [
     0b011111111100,
     0b100000000010,
     0b101010100011,
     0b101010100011,
+    0b101010100011,
     0b100000000010,
     0b011111111100,
 ];
 
-pub const ICON_BAT_4: [u16; 6] = [
+pub const ICON_BAT_4: [u16; 7] = [
     0b011111111100,
     0b100000000010,
+    0b101010101011,
     0b101010101011,
     0b101010101011,
     0b100000000010,
     0b011111111100,
 ];
 
-pub const ICON_BAT_CHG: [u16; 6] = [
-    0b011100101100,
-    0b100001100010,
+pub const ICON_BAT_CHG: [u16; 7] = [
+    0b011111111100,
+    0b100000000010,
+    0b100001000011,
     0b100011100011,
-    0b100001110011,
-    0b100001100010,
-    0b011101001100,
+    0b100001000011,
+    0b100000000010,
+    0b011111111100,
 ];
 
 #[cfg(test)]
@@ -828,9 +852,10 @@ mod tests {
             assert!(icon.iter().all(|&row| row < (1u16 << 13)));
         }
 
-        let icons_12x6 =
+        let icons_12x7 =
             [ICON_BAT_CRIT, ICON_BAT_1, ICON_BAT_2, ICON_BAT_3, ICON_BAT_4, ICON_BAT_CHG];
-        for icon in icons_12x6 {
+        for icon in icons_12x7 {
+            assert_eq!(icon.len(), 7);
             assert!(icon.iter().any(|&row| row != 0));
             assert!(icon.iter().all(|&row| row < (1u16 << 12)));
         }
@@ -848,5 +873,25 @@ mod tests {
         // Row 0 of ICON_BAT_4 starts with bit 11 = 0 (at x=2), bit 10 = 1 (at x=4)
         assert_eq!(cv.pixel_at_phys(2, 2), [0x00, 0x00, 0x00, 0xFF]);
         assert_eq!(cv.pixel_at_phys(4, 2), [0xCC, 0xBB, 0xAA, 0xFF]);
+    }
+
+    #[test]
+    fn tray_carets_mirror_and_rotate_symmetrically() {
+        let carets =
+            [ICON_TRAY_OPEN_SOLID, ICON_TRAY_CLOSE_SOLID, ICON_TRAY_UP_SOLID, ICON_TRAY_DOWN_SOLID];
+        for caret in carets {
+            assert_eq!(caret.len(), 8);
+            assert!(caret.iter().any(|&row| row != 0));
+            assert!(caret.iter().all(|&row| row <= 0b1111_1111));
+        }
+
+        // CLOSE is the horizontal mirror of OPEN across the 8 columns.
+        for (open_row, close_row) in ICON_TRAY_OPEN_SOLID.iter().zip(ICON_TRAY_CLOSE_SOLID.iter()) {
+            assert_eq!(open_row.reverse_bits() >> 8, *close_row);
+        }
+        // DOWN is the vertical mirror of UP.
+        for (up_row, down_row) in ICON_TRAY_UP_SOLID.iter().zip(ICON_TRAY_DOWN_SOLID.iter().rev()) {
+            assert_eq!(up_row, down_row);
+        }
     }
 }

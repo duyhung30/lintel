@@ -1,7 +1,7 @@
 use std::fmt::Write as _;
 
 use crate::{
-    font::{self, Fonts},
+    font::Fonts,
     icons,
     modules::{Module, StackStr, Ui},
     msg::{Act, Rect, State, TrayItem},
@@ -11,7 +11,11 @@ pub struct TrayMod;
 
 const ICON_SZ: i32 = 18;
 const ITEM_GAP: i32 = 6;
-const TOGGLE_W: i32 = 14;
+const CHEV_SCALE: i32 = 2;
+/// Caret glyph box: 8x8 bitmap at `CHEV_SCALE`.
+const CHEV_SZ: i32 = 8 * CHEV_SCALE;
+/// Toggle hit/measure size — the caret box, so the collapsed drawer stays tight.
+const TOGGLE_W: i32 = CHEV_SZ;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AppletBitmap {
@@ -51,7 +55,7 @@ impl Module for TrayMod {
 
     fn draw(ui: &mut Ui<'_, '_>, st: &State, _out_name: &str, r: Rect, vertical: bool) {
         if !st.tray_open {
-            draw_toggle(ui, st, r, false);
+            draw_toggle(ui, st, r, vertical, false);
             return;
         }
 
@@ -65,7 +69,7 @@ impl Module for TrayMod {
                 pos += ih + ITEM_GAP;
             }
             let toggle_r = Rect { x: r.x, y: r.y + r.h - TOGGLE_W, w: r.w, h: TOGGLE_W };
-            draw_toggle(ui, st, toggle_r, true);
+            draw_toggle(ui, st, toggle_r, true, true);
             return;
         }
 
@@ -79,19 +83,28 @@ impl Module for TrayMod {
         }
 
         let toggle_r = Rect { x: r.x + r.w - TOGGLE_W, y: r.y, w: TOGGLE_W, h: r.h };
-        draw_toggle(ui, st, toggle_r, true);
+        draw_toggle(ui, st, toggle_r, false, true);
     }
 }
 
-fn draw_toggle(ui: &mut Ui<'_, '_>, st: &State, r: Rect, open: bool) {
+fn draw_toggle(ui: &mut Ui<'_, '_>, st: &State, r: Rect, vertical: bool, open: bool) {
     let t = &st.set.theme;
-    let sym = if open { ">" } else { "<" };
+    let icon = match (vertical, open) {
+        (false, false) => &icons::ICON_TRAY_OPEN_SOLID,
+        (false, true) => &icons::ICON_TRAY_CLOSE_SOLID,
+        (true, false) => &icons::ICON_TRAY_DOWN_SOLID,
+        (true, true) => &icons::ICON_TRAY_UP_SOLID,
+    };
     let color = if open { t.accent } else { t.text };
-    let gw = font::measure_builtin(sym, st.set.font_px);
-    let gh = font::height_builtin(st.set.font_px);
-    let gx = r.x + (r.w - gw) / 2;
-    let gy = r.y + (r.h - gh) / 2;
-    font::draw_builtin_text(ui.cv, sym, gx, gy, st.set.font_px, color);
+    icons::draw_bits_canvas(
+        ui.cv,
+        r.x + (r.w - CHEV_SZ) / 2,
+        r.y + (r.h - CHEV_SZ) / 2,
+        8,
+        icon,
+        CHEV_SCALE,
+        color,
+    );
     ui.zones.push(ui.slot, r, Act::TrayToggle);
 }
 

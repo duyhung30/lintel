@@ -23,7 +23,7 @@ impl Module for SepMod {
             let line_w = (r.w - 12).max(8);
             ui.cv.rect(r.x + (r.w - line_w) / 2, r.y + r.h / 2, line_w, 1, col);
         } else {
-            let line_h = 14.min(r.h - 8).max(6);
+            let line_h = 16.min(r.h - 8).max(6);
             ui.cv.rect(r.x, r.y + (r.h - line_h) / 2, 1, line_h, col);
         }
     }
