@@ -59,7 +59,7 @@ impl Module for ClockMod {
         let t = &st.set.theme;
 
         if vertical {
-            ui.cv.rect(r.x + 3, r.y, r.w - 6, r.h, 0xFF12_1212);
+            ui.cv.rect(r.x + 3, r.y, r.w - 6, r.h, t.panel);
             ui.cv.outline(r.x + 3, r.y, r.w - 6, r.h, 1, t.border);
 
             let hh = format_two(st.clock.h);
@@ -111,8 +111,8 @@ impl Module for ClockMod {
 
         let bh = BOX_H.min(r.h - 4).max(line_h + 4);
         let by = r.y + (r.h - bh) / 2;
-        ui.cv.rect(r.x, by, r.w, bh, 0xFF12_1212);
-        ui.cv.outline(r.x, by, r.w, bh, 1, 0xFF33_3333);
+        ui.cv.rect(r.x, by, r.w, bh, t.panel);
+        ui.cv.outline(r.x, by, r.w, bh, 1, t.border);
 
         let t_s = format_time(st);
         let d_s = format_date(st);

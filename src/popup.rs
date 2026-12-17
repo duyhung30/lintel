@@ -293,7 +293,7 @@ fn draw_sys_popup(cv: &mut Canvas<'_>, fonts: &mut Fonts, st: &State, w: i32) {
             val: cpu_s.as_str(),
             samples: &st.sys_hist.cpu,
             max_val: 100,
-            bar_col: 0xFFD8_D8D8,
+            bar_col: t.accent,
         },
     );
 
@@ -320,7 +320,7 @@ fn draw_sys_popup(cv: &mut Canvas<'_>, fonts: &mut Fonts, st: &State, w: i32) {
             val: ram_s.as_str(),
             samples: &st.sys_hist.ram,
             max_val: 100,
-            bar_col: 0xFFC0_C0C0,
+            bar_col: t.ok,
         },
     );
 
@@ -333,7 +333,7 @@ fn draw_sys_popup(cv: &mut Canvas<'_>, fonts: &mut Fonts, st: &State, w: i32) {
             } else if tp.celsius >= 75 {
                 t.warn
             } else {
-                0xFF90_9090
+                t.text
             }
         }
         None => {

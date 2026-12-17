@@ -74,11 +74,11 @@ impl Module for WsMod {
                 ui.cv.rect(badge.x, badge.y, badge.w, badge.h, t.accent);
                 t.bg
             } else if ws.active {
-                ui.cv.rect(badge.x, badge.y, badge.w, badge.h, 0xFF1A_1A1A);
+                ui.cv.rect(badge.x, badge.y, badge.w, badge.h, t.panel);
                 ui.cv.outline(badge.x, badge.y, badge.w, badge.h, 1, t.accent);
                 t.text
             } else {
-                ui.cv.rect(badge.x, badge.y, badge.w, badge.h, 0xFF14_1414);
+                ui.cv.rect(badge.x, badge.y, badge.w, badge.h, t.bg);
                 ui.cv.outline(badge.x, badge.y, badge.w, badge.h, 1, t.border);
                 t.dim
             };

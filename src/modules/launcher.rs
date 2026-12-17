@@ -20,7 +20,7 @@ impl Module for LauncherMod {
         let t = &st.set.theme;
         let box_r =
             Rect { x: r.x + (r.w - BOX_SZ) / 2, y: r.y + (r.h - BOX_SZ) / 2, w: BOX_SZ, h: BOX_SZ };
-        ui.cv.rect(box_r.x, box_r.y, box_r.w, box_r.h, 0xFF14_1414);
+        ui.cv.rect(box_r.x, box_r.y, box_r.w, box_r.h, t.bg);
         ui.cv.outline(box_r.x, box_r.y, box_r.w, box_r.h, 1, t.border);
         let logo = icons::launcher_logo(&st.set.launcher_logo);
         let icon_scale = 2;

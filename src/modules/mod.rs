@@ -147,7 +147,7 @@ pub fn draw_segmented_meter(
     let lit = ((i32::from(pct.min(100)) * SEG_COUNT + 50) / 100).clamp(0, SEG_COUNT);
     let bar_y = r.y + (r.h - SEG_H) / 2;
     for i in 0..SEG_COUNT {
-        let col = if i < lit { active_col } else { 0xFF3A_3A3A };
+        let col = if i < lit { active_col } else { t.border };
         ui.cv.rect(x + i * (SEG_W + SEG_GAP), bar_y, SEG_W, SEG_H, col);
     }
     x += SEG_TOTAL_W + METER_GAP_R;

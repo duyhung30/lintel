@@ -55,7 +55,7 @@ impl Module for TempMod {
             r.x + (r.w - tw) / 2
         } else {
             let bar_y = r.y + (r.h - BAR_H) / 2;
-            ui.cv.rect(r.x, bar_y, BAR_W, BAR_H, 0xFF3A_3A3A);
+            ui.cv.rect(r.x, bar_y, BAR_W, BAR_H, t.border);
             let fill_h = ((i32::from(temp.celsius.min(100)) * BAR_H) / 100).clamp(2, BAR_H);
             let fill_col = if temp.celsius >= 90 {
                 t.err

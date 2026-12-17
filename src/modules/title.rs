@@ -72,7 +72,7 @@ impl Module for TitleMod {
         let (ascent, line_h) = ui.fonts.line_metrics(st.set.font_px, ui.scale, st.set.pixel_font);
         let baseline_y = r.y + (r.h - line_h) / 2 + ascent;
         let is_focused_output = st.ws.iter().any(|w| w.output == out_name && w.focused);
-        let color = if is_focused_output { 0xFF90_9090 } else { st.set.theme.dim };
+        let color = if is_focused_output { st.set.theme.text } else { st.set.theme.dim };
 
         ui.fonts.draw_text(
             ui.cv,
