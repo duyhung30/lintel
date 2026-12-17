@@ -17,10 +17,22 @@ use zbus::{
 
 use crate::msg::{TrayItem, WorkerMsg};
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrayFilter {
+    pub apps_only: bool,
+    pub ignore: Vec<String>,
+}
+
 enum TrayCmd {
     Refresh,
     Activate { service: String, path: String, x: i32, y: i32 },
     Close,
+}
+
+enum QueryResult {
+    Item(TrayItem),
+    Filtered,
+    Dead,
 }
 
 pub struct TrayController {
@@ -39,7 +51,7 @@ impl TrayController {
         self.active.is_some()
     }
 
-    pub fn open(&mut self) {
+    pub fn open(&mut self, filter: TrayFilter) {
         if self.active.is_some() {
             return;
         }
@@ -48,7 +60,7 @@ impl TrayController {
         let msg_tx = self.msg_tx.clone();
         let handle = thread::Builder::new()
             .name("lintel-tray-ctl".to_string())
-            .spawn(move || run_tray_session(msg_tx, notify_tx, cmd_rx))
+            .spawn(move || run_tray_session(msg_tx, notify_tx, cmd_rx, filter))
             .ok();
         self.active = Some((cmd_tx, handle));
     }
@@ -130,6 +142,7 @@ fn run_tray_session(
     msg_tx: CalloopSender<WorkerMsg>,
     cmd_tx: Sender<TrayCmd>,
     cmd_rx: mpsc::Receiver<TrayCmd>,
+    filter: TrayFilter,
 ) {
     let Ok(conn) = Connection::session() else {
         let _ = msg_tx.send(WorkerMsg::Tray(Vec::new()));
@@ -152,7 +165,7 @@ fn run_tray_session(
 
     if is_watcher {
         seed_sni_names(&conn, &items);
-        let initial = fetch_from_local(&conn, &items);
+        let initial = fetch_from_local(&conn, &items, &filter);
         if !initial.is_empty() {
             last_items = initial.clone();
             let _ = msg_tx.send(WorkerMsg::Tray(initial));
@@ -179,9 +192,9 @@ fn run_tray_session(
             TrayCmd::Close => break,
             TrayCmd::Refresh => {
                 let next = if is_watcher {
-                    fetch_from_local(&conn, &items)
+                    fetch_from_local(&conn, &items, &filter)
                 } else {
-                    fetch_from_remote(&conn)
+                    fetch_from_remote(&conn, &filter)
                 };
                 if next != last_items {
                     last_items = next.clone();
@@ -310,15 +323,19 @@ fn run_client_listener(conn: &Connection, cmd_tx: &Sender<TrayCmd>) {
     }
 }
 
-fn fetch_from_local(conn: &Connection, items: &Arc<Mutex<Vec<(String, String)>>>) -> Vec<TrayItem> {
+fn fetch_from_local(
+    conn: &Connection,
+    items: &Arc<Mutex<Vec<(String, String)>>>,
+    filter: &TrayFilter,
+) -> Vec<TrayItem> {
     let entries: Vec<(String, String)> = items.lock().map(|g| g.clone()).unwrap_or_default();
     let mut out = Vec::with_capacity(entries.len());
     let mut dead = Vec::new();
     for (service, path) in entries {
-        if let Some(item) = query_sni_item(conn, &service, &path) {
-            out.push(item);
-        } else {
-            dead.push((service, path));
+        match query_sni_item(conn, &service, &path, filter) {
+            QueryResult::Item(item) => out.push(item),
+            QueryResult::Filtered => {}
+            QueryResult::Dead => dead.push((service, path)),
         }
     }
     if !dead.is_empty() {
@@ -329,7 +346,7 @@ fn fetch_from_local(conn: &Connection, items: &Arc<Mutex<Vec<(String, String)>>>
     out
 }
 
-fn fetch_from_remote(conn: &Connection) -> Vec<TrayItem> {
+fn fetch_from_remote(conn: &Connection, filter: &TrayFilter) -> Vec<TrayItem> {
     let mut entries: Vec<(String, String)> = Vec::new();
     if let Ok(watcher) = Proxy::new(
         conn,
@@ -363,37 +380,81 @@ fn fetch_from_remote(conn: &Connection) -> Vec<TrayItem> {
 
     let mut out = Vec::with_capacity(entries.len());
     for (service, path) in entries {
-        if let Some(item) = query_sni_item(conn, &service, &path) {
+        if let QueryResult::Item(item) = query_sni_item(conn, &service, &path, filter) {
             out.push(item);
         }
     }
     out
 }
 
-fn query_sni_item(conn: &Connection, service: &str, path: &str) -> Option<TrayItem> {
+pub fn should_include_sni(
+    category: &str,
+    status: &str,
+    id: &str,
+    title: &str,
+    filter: &TrayFilter,
+) -> bool {
+    if status.trim().eq_ignore_ascii_case("Passive") {
+        return false;
+    }
+    if filter.apps_only {
+        let cat = category.trim();
+        if cat.eq_ignore_ascii_case("SystemServices") || cat.eq_ignore_ascii_case("Hardware") {
+            return false;
+        }
+    }
+    let id_l = id.to_ascii_lowercase();
+    let title_l = title.to_ascii_lowercase();
+    for pat in &filter.ignore {
+        let p = pat.trim().to_ascii_lowercase();
+        if !p.is_empty() && (id_l.contains(&p) || title_l.contains(&p)) {
+            return false;
+        }
+    }
+    true
+}
+
+fn query_sni_item(
+    conn: &Connection,
+    service: &str,
+    path: &str,
+    filter: &TrayFilter,
+) -> QueryResult {
     for iface in ["org.kde.StatusNotifierItem", "org.ayatana.StatusNotifierItem"] {
         let Ok(proxy) = Proxy::new(conn, service, path, iface) else {
             continue;
         };
         let id = proxy.get_property::<String>("Id");
-        let title = proxy.get_property::<String>("Title").unwrap_or_default();
-        let pixmaps =
-            proxy.get_property::<Vec<(i32, i32, Vec<u8>)>>("IconPixmap").unwrap_or_default();
-        if id.is_err() && title.is_empty() && pixmaps.is_empty() {
+        let category = proxy.get_property::<String>("Category");
+        let status = proxy.get_property::<String>("Status");
+        let title = proxy.get_property::<String>("Title");
+        if id.is_err() && category.is_err() && status.is_err() && title.is_err() {
             continue;
         }
+
+        let id_str = id.unwrap_or_else(|_| service.to_string());
+        let cat_str = category.unwrap_or_default();
+        let status_str = status.unwrap_or_default();
+        let title_str = title.unwrap_or_default();
+
+        if !should_include_sni(&cat_str, &status_str, &id_str, &title_str, filter) {
+            return QueryResult::Filtered;
+        }
+
+        let pixmaps =
+            proxy.get_property::<Vec<(i32, i32, Vec<u8>)>>("IconPixmap").unwrap_or_default();
         let (icon_w, icon_h, icon_argb) = pick_best_pixmap(&pixmaps);
-        return Some(TrayItem {
-            id: id.unwrap_or_else(|_| service.to_string()),
+        return QueryResult::Item(TrayItem {
+            id: id_str,
             service: service.to_string(),
             path: path.to_string(),
-            title,
+            title: title_str,
             icon_w,
             icon_h,
             icon_argb,
         });
     }
-    None
+    QueryResult::Dead
 }
 
 pub fn resolve_registered_item(raw: &str, sender: Option<&str>) -> Option<(String, String)> {
@@ -521,6 +582,56 @@ mod tests {
                 "/StatusNotifierItem".into()
             ))
         );
+    }
+
+    #[test]
+    fn filters_system_hardware_passive_and_ignored_items() {
+        let apps_only = TrayFilter { apps_only: true, ignore: vec!["discord".into()] };
+        let show_all = TrayFilter { apps_only: false, ignore: Vec::new() };
+
+        assert!(should_include_sni(
+            "ApplicationStatus",
+            "Active",
+            "Antigravity_status_icon_1",
+            "",
+            &apps_only
+        ));
+        assert!(should_include_sni("Communications", "Active", "telegram", "Telegram", &apps_only));
+        assert!(should_include_sni("", "", "steam", "Steam", &apps_only));
+
+        assert!(!should_include_sni(
+            "SystemServices",
+            "Active",
+            "nm-applet",
+            "Network",
+            &apps_only
+        ));
+        assert!(!should_include_sni(
+            "SystemServices",
+            "Active",
+            "fcitx",
+            "Input Method",
+            &apps_only
+        ));
+        assert!(!should_include_sni("Hardware", "Active", "blueman", "Blueman", &apps_only));
+        assert!(!should_include_sni("ApplicationStatus", "Passive", "app", "Hidden", &apps_only));
+        assert!(!should_include_sni(
+            "ApplicationStatus",
+            "Active",
+            "Discord",
+            "Discord",
+            &apps_only
+        ));
+
+        assert!(should_include_sni("SystemServices", "Active", "nm-applet", "Network", &show_all));
+        assert!(should_include_sni("Hardware", "Active", "blueman", "Blueman", &show_all));
+        assert!(!should_include_sni(
+            "SystemServices",
+            "Passive",
+            "nm-applet",
+            "Network",
+            &show_all
+        ));
     }
 
     #[test]

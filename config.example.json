@@ -12,6 +12,8 @@
   "osd_timeout_ms": 1500,
   "launcher_logo": "lintel",
   "launcher_cmd": ["anyrun"],
+  "tray_apps_only": true,
+  "tray_ignore": [],
   "bar_left": ["launcher", "sep", "ws", "sep", "title"],
   "bar_center": ["clock"],
   "bar_right": ["tray", "sep", "cpu", "ram", "temp", "sep", "vol", "sep", "backlight", "sep", "power"],

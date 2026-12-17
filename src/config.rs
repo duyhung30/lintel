@@ -176,6 +176,8 @@ pub struct Settings {
     pub font_fallbacks: Vec<String>,
     pub launcher_logo: String,
     pub launcher_cmd: Vec<String>,
+    pub tray_apps_only: bool,
+    pub tray_ignore: Vec<String>,
     pub theme: Theme,
     pub popup: HashMap<String, String>,
 }
@@ -223,6 +225,8 @@ impl Default for Settings {
             font_fallbacks: Vec::new(),
             launcher_logo: "lintel".to_string(),
             launcher_cmd: vec!["anyrun".to_string()],
+            tray_apps_only: true,
+            tray_ignore: Vec::new(),
             theme: Theme::default(),
             popup,
         }
@@ -641,6 +645,8 @@ mod tests {
         assert!(s.has_module("cpu"));
         assert!(s.has_sys_monitor());
         assert!(s.has_module("tray"));
+        assert!(s.tray_apps_only);
+        assert!(s.tray_ignore.is_empty());
         assert_eq!(s.theme, Theme::default());
 
         let ttf_by_name = Settings::from_json_str(r#"{"font":"PixelCode"}"#);

@@ -173,7 +173,11 @@ impl App {
             self.st.tray.shrink_to_fit();
         } else {
             self.st.tray_open = true;
-            self.tray_ctrl.open();
+            let filter = crate::data::tray::TrayFilter {
+                apps_only: self.st.set.tray_apps_only,
+                ignore: self.st.set.tray_ignore.clone(),
+            };
+            self.tray_ctrl.open(filter);
         }
         self.mark_all_dirty();
     }
@@ -634,6 +638,9 @@ impl App {
             || new_set.has_module("ram") != self.st.set.has_module("ram")
             || new_set.has_module("temp") != self.st.set.has_module("temp");
         let bl_changed = new_set.has_module("backlight") != self.st.set.has_module("backlight");
+        #[cfg(feature = "tray")]
+        let tray_filter_changed = new_set.tray_apps_only != self.st.set.tray_apps_only
+            || new_set.tray_ignore != self.st.set.tray_ignore;
 
         self.st.set = new_set;
 
@@ -662,6 +669,14 @@ impl App {
             self.tray_ctrl.close();
             self.st.tray.clear();
             self.st.tray.shrink_to_fit();
+        } else if tray_filter_changed && self.st.tray_open {
+            self.tray_ctrl.close();
+            self.st.tray.clear();
+            let filter = crate::data::tray::TrayFilter {
+                apps_only: self.st.set.tray_apps_only,
+                ignore: self.st.set.tray_ignore.clone(),
+            };
+            self.tray_ctrl.open(filter);
         }
         self.mark_all_dirty();
     }
