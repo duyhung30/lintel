@@ -10,6 +10,12 @@ use crate::{
 pub const PAD_MAIN: i32 = 12;
 pub const GAP_MOD: i32 = 8;
 
+/// Id of the separator pseudo-module (`src/modules/sep.rs`).
+pub const SEP_ID: &str = "sep";
+/// Upper bound of modules per group; keeps [`GroupPlan`] allocation-free.
+/// Entries past this cap are ignored rather than allocating on the draw path.
+pub const MAX_GROUP_MODULES: usize = 64;
+
 pub const DIRTY_CLOCK: u16 = 1 << 0;
 pub const DIRTY_BAT: u16 = 1 << 1;
 pub const DIRTY_CPU: u16 = 1 << 2;
@@ -39,27 +45,101 @@ pub fn module_dirty_bit(id: &str) -> u16 {
     }
 }
 
-fn measure_group(
+/// Modules in one group: measured spans plus which entries are actually drawn.
+///
+/// A `sep` entry carries no content of its own, so it is only drawn when it
+/// sits between two visible modules. That keeps a dangling rule from appearing
+/// when a neighbour collapses (`title` on an empty output, `bat` on a desktop,
+/// vertical layouts where `title` hides itself, ...).
+#[derive(Clone, Copy)]
+pub struct GroupPlan {
+    pub sizes: [i32; MAX_GROUP_MODULES],
+    pub drawn: [bool; MAX_GROUP_MODULES],
+    pub len: usize,
+    pub total: i32,
+}
+
+impl Default for GroupPlan {
+    fn default() -> Self {
+        Self { sizes: [0; MAX_GROUP_MODULES], drawn: [false; MAX_GROUP_MODULES], len: 0, total: 0 }
+    }
+}
+
+/// Shared by `measure`, `draw` and partial redraw so all three agree exactly.
+pub fn plan_group(
     ids: &[String],
     st: &State,
     out_name: &str,
     fonts: &Fonts,
     scale: i32,
     vertical: bool,
-) -> i32 {
-    let mut total = 0i32;
-    let mut count = 0i32;
-    for id in ids {
-        let size = modules::measure_module(id, st, out_name, fonts, scale, vertical);
-        if size > 0 {
-            if count > 0 {
-                total += GAP_MOD;
-            }
-            total += size;
-            count += 1;
+) -> GroupPlan {
+    let mut plan = GroupPlan::default();
+    let len = ids.len().min(MAX_GROUP_MODULES);
+    plan.len = len;
+    for (i, id) in ids.iter().take(len).enumerate() {
+        plan.sizes[i] = modules::measure_module(id, st, out_name, fonts, scale, vertical);
+    }
+
+    let mut before = [false; MAX_GROUP_MODULES];
+    let mut seen = false;
+    for i in 0..len {
+        let is_sep = ids[i] == SEP_ID;
+        plan.drawn[i] = !is_sep && plan.sizes[i] > 0;
+        before[i] = seen;
+        if plan.drawn[i] {
+            seen = true;
         }
     }
-    total
+
+    let mut after = false;
+    for i in (0..len).rev() {
+        if ids[i] == SEP_ID {
+            plan.drawn[i] = before[i] && after;
+        } else if plan.drawn[i] {
+            after = true;
+        }
+    }
+
+    // Collapse runs of separators (two adjacent `sep` entries stay one rule).
+    let mut last_was_sep = false;
+    for i in 0..len {
+        if !plan.drawn[i] {
+            continue;
+        }
+        if ids[i] == SEP_ID {
+            if last_was_sep {
+                plan.drawn[i] = false;
+            } else {
+                last_was_sep = true;
+            }
+        } else {
+            last_was_sep = false;
+        }
+    }
+
+    let mut total = 0i32;
+    let mut count = 0i32;
+    for i in 0..len {
+        if !plan.drawn[i] {
+            continue;
+        }
+        if count > 0 {
+            total += GAP_MOD;
+        }
+        total += plan.sizes[i];
+        count += 1;
+    }
+    plan.total = total;
+    plan
+}
+
+fn group_rect(pos: i32, size: i32, w: i32, h: i32, vertical: bool) -> Rect {
+    if vertical {
+        Rect { x: 0, y: pos, w, h: size }
+    } else {
+        Rect { x: pos, y: 0, w: size, h }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,35 +185,32 @@ pub fn draw_bar(
     mod_rects.clear();
 
     let scale = cv.scale;
-    let start_w = measure_group(&st.set.bar_left, st, out_name, fonts, scale, vertical);
-    let center_w = measure_group(&st.set.bar_center, st, out_name, fonts, scale, vertical);
-    let end_w = measure_group(&st.set.bar_right, st, out_name, fonts, scale, vertical);
+    let start_plan = plan_group(&st.set.bar_left, st, out_name, fonts, scale, vertical);
+    let center_plan = plan_group(&st.set.bar_center, st, out_name, fonts, scale, vertical);
+    let end_plan = plan_group(&st.set.bar_right, st, out_name, fonts, scale, vertical);
 
     let main_len = if vertical { h } else { w };
-    let offsets = compute_group_offsets(main_len, start_w, center_w, end_w);
+    let offsets =
+        compute_group_offsets(main_len, start_plan.total, center_plan.total, end_plan.total);
 
     let mut slot = 0usize;
     let groups = [
-        (&st.set.bar_left, offsets.start),
-        (&st.set.bar_center, offsets.center),
-        (&st.set.bar_right, offsets.end),
+        (&st.set.bar_left, start_plan, offsets.start),
+        (&st.set.bar_center, center_plan, offsets.center),
+        (&st.set.bar_right, end_plan, offsets.end),
     ];
 
-    for (ids, mut pos) in groups {
-        for id in ids {
-            let size = modules::measure_module(id, st, out_name, fonts, scale, vertical);
-            if size <= 0 {
+    for (ids, plan, mut pos) in groups {
+        for i in 0..plan.len {
+            if !plan.drawn[i] {
                 continue;
             }
-            let r = if vertical {
-                Rect { x: 0, y: pos, w, h: size }
-            } else {
-                Rect { x: pos, y: 0, w: size, h }
-            };
+            let size = plan.sizes[i];
+            let r = group_rect(pos, size, w, h, vertical);
             mod_rects.push(r);
             zones.begin_slot(slot);
             let mut ui = Ui { cv, fonts, zones, slot, scale };
-            modules::draw_module(id, &mut ui, st, out_name, r, vertical);
+            modules::draw_module(&ids[i], &mut ui, st, out_name, r, vertical);
             pos += size + GAP_MOD;
             slot += 1;
         }
@@ -176,31 +253,28 @@ pub fn try_partial_redraw(
 ) -> bool {
     damaged_out.clear();
     let scale = cv.scale;
-    let start_w = measure_group(&st.set.bar_left, st, out_name, fonts, scale, vertical);
-    let center_w = measure_group(&st.set.bar_center, st, out_name, fonts, scale, vertical);
-    let end_w = measure_group(&st.set.bar_right, st, out_name, fonts, scale, vertical);
+    let start_plan = plan_group(&st.set.bar_left, st, out_name, fonts, scale, vertical);
+    let center_plan = plan_group(&st.set.bar_center, st, out_name, fonts, scale, vertical);
+    let end_plan = plan_group(&st.set.bar_right, st, out_name, fonts, scale, vertical);
 
     let main_len = if vertical { h } else { w };
-    let offsets = compute_group_offsets(main_len, start_w, center_w, end_w);
+    let offsets =
+        compute_group_offsets(main_len, start_plan.total, center_plan.total, end_plan.total);
     let groups = [
-        (&st.set.bar_left, offsets.start),
-        (&st.set.bar_center, offsets.center),
-        (&st.set.bar_right, offsets.end),
+        (&st.set.bar_left, start_plan, offsets.start),
+        (&st.set.bar_center, center_plan, offsets.center),
+        (&st.set.bar_right, end_plan, offsets.end),
     ];
 
-    // Pass 1: verify layout invariance (every active module Rect must match prev_rects).
+    // Pass 1: verify layout invariance (every drawn module Rect must match prev_rects).
     let mut slot = 0usize;
-    for (ids, mut pos) in groups {
-        for id in ids {
-            let size = modules::measure_module(id, st, out_name, fonts, scale, vertical);
-            if size <= 0 {
+    for (_, plan, mut pos) in groups {
+        for i in 0..plan.len {
+            if !plan.drawn[i] {
                 continue;
             }
-            let r = if vertical {
-                Rect { x: 0, y: pos, w, h: size }
-            } else {
-                Rect { x: pos, y: 0, w: size, h }
-            };
+            let size = plan.sizes[i];
+            let r = group_rect(pos, size, w, h, vertical);
             if prev_rects.get(slot) != Some(&r) {
                 return false;
             }
@@ -214,12 +288,12 @@ pub fn try_partial_redraw(
 
     // Pass 2: repaint only dirty module slots in-place.
     let mut slot = 0usize;
-    for (ids, mut pos) in groups {
-        for id in ids {
-            let size = modules::measure_module(id, st, out_name, fonts, scale, vertical);
-            if size <= 0 {
+    for (ids, plan, _) in groups {
+        for i in 0..plan.len {
+            if !plan.drawn[i] {
                 continue;
             }
+            let id = &ids[i];
             let r = prev_rects[slot];
             if (dirty_mask & module_dirty_bit(id)) != 0 {
                 let cr = if st.set.bar_float {
@@ -238,8 +312,6 @@ pub fn try_partial_redraw(
                 modules::draw_module(id, &mut ui, st, out_name, r, vertical);
                 damaged_out.push(cr);
             }
-            pos += size + GAP_MOD;
-            let _ = pos;
             slot += 1;
         }
     }
@@ -253,8 +325,43 @@ mod tests {
     use super::*;
     use crate::{
         config::Settings,
-        msg::{Bat, Clock, Cpu, SysHistory, Vol},
+        msg::{Bat, Clock, Cpu, Ram, SysHistory, Vol, Workspace},
     };
+
+    fn base_state(set: Settings) -> State {
+        State {
+            set,
+            clock: Clock::default(),
+            bat: None,
+            cpu: None,
+            ram: None,
+            temp: None,
+            backlight: None,
+            sys_hist: SysHistory::default(),
+            vol: Vol::default(),
+            vol_known: false,
+            ws: Vec::new(),
+            titles: HashMap::new(),
+            popup: None,
+            osd: None,
+            #[cfg(feature = "tray")]
+            tray_open: false,
+            #[cfg(feature = "tray")]
+            tray: Vec::new(),
+        }
+    }
+
+    fn ws(id: i64, idx: u32, name: &str) -> Workspace {
+        Workspace {
+            id,
+            idx,
+            output: "DP-1".to_string(),
+            name: name.to_string(),
+            active: true,
+            focused: true,
+            urgent: false,
+        }
+    }
 
     #[test]
     fn center_clamping_prevents_overlap() {
@@ -407,5 +514,122 @@ mod tests {
             DIRTY_CPU,
         );
         assert!(!ok);
+    }
+
+    #[test]
+    fn plan_group_drops_separators_without_visible_neighbours() {
+        let fonts = Fonts::new();
+        let set = Settings {
+            bar_left: vec![
+                "launcher".to_string(),
+                "sep".to_string(),
+                "ws".to_string(),
+                "sep".to_string(),
+                "title".to_string(),
+            ],
+            ..Settings::default()
+        };
+        let mut st = base_state(set);
+
+        // Nothing loaded: `ws` and `title` are empty, so no separator may survive.
+        let plan = plan_group(&st.set.bar_left, &st, "DP-1", &fonts, 1, false);
+        assert_eq!(plan.len, 5);
+        assert!(plan.drawn[0]);
+        assert!(!plan.drawn[1], "separator before an empty ws must not be drawn");
+        assert!(!plan.drawn[3], "trailing separator before an empty title must not be drawn");
+        assert_eq!(plan.total, plan.sizes[0]);
+
+        // A workspace makes the first separator meaningful again.
+        st.ws.push(ws(1, 1, "1"));
+        let plan = plan_group(&st.set.bar_left, &st, "DP-1", &fonts, 1, false);
+        assert!(plan.drawn[0] && plan.drawn[1] && plan.drawn[2]);
+        assert!(!plan.drawn[3]);
+        assert_eq!(plan.total, plan.sizes[0] + GAP_MOD + plan.sizes[1] + GAP_MOD + plan.sizes[2]);
+
+        // Vertical bars hide `title`, so the trailing rule stays collapsed there too.
+        let vplan = plan_group(&st.set.bar_left, &st, "DP-1", &fonts, 1, true);
+        assert!(vplan.drawn[1]);
+        assert!(!vplan.drawn[3]);
+    }
+
+    #[test]
+    fn plan_group_collapses_adjacent_separators_and_draw_matches_it() {
+        let mut fonts = Fonts::new();
+        let set = Settings {
+            bar_left: Vec::new(),
+            bar_center: Vec::new(),
+            bar_right: vec![
+                "cpu".to_string(),
+                "sep".to_string(),
+                "sep".to_string(),
+                "ram".to_string(),
+            ],
+            ..Settings::default()
+        };
+        let mut st = base_state(set);
+        st.cpu = Some(Cpu { pct: 10 });
+        st.ram = Some(Ram { pct: 20, used_mb: 4096, total_mb: 8192 });
+
+        let plan = plan_group(&st.set.bar_right, &st, "DP-1", &fonts, 1, false);
+        assert!(plan.drawn[0] && plan.drawn[1]);
+        assert!(!plan.drawn[2], "adjacent separators must collapse into one");
+        assert!(plan.drawn[3]);
+
+        let mut buf = vec![0u8; 800 * 34 * 4];
+        let mut cv = Canvas::new(&mut buf, 800, 34, 1, true).unwrap();
+        cv.fill(st.set.theme.bg);
+        let mut zones = Zones::new();
+        let mut rects = Vec::new();
+        draw_bar(&mut cv, &mut fonts, &mut zones, &mut rects, &st, "DP-1", 800, 34, false);
+
+        assert_eq!(rects.len(), 3);
+        assert_eq!(rects[0].w, plan.sizes[0]);
+        assert_eq!(rects[1].w, plan.sizes[1]);
+        assert_eq!(rects[2].w, plan.sizes[3]);
+        assert_eq!(rects[0].x + rects[0].w + GAP_MOD, rects[1].x);
+        assert_eq!(rects[1].x + rects[1].w + GAP_MOD, rects[2].x);
+        assert_eq!(rects[2].x + rects[2].w, 800 - PAD_MAIN);
+        assert_eq!(rects[0].x, 800 - PAD_MAIN - plan.total);
+    }
+
+    #[test]
+    fn partial_redraw_reflows_when_a_separator_appears() {
+        let mut fonts = Fonts::new();
+        let set = Settings {
+            bar_left: vec!["launcher".to_string(), "sep".to_string(), "title".to_string()],
+            bar_center: Vec::new(),
+            bar_right: Vec::new(),
+            ..Settings::default()
+        };
+        let mut st = base_state(set);
+
+        let mut buf = vec![0u8; 400 * 34 * 4];
+        let mut zones = Zones::new();
+        let mut rects = Vec::new();
+        let mut damaged = Vec::new();
+        {
+            let mut cv = Canvas::new(&mut buf, 400, 34, 1, true).unwrap();
+            cv.fill(st.set.theme.bg);
+            draw_bar(&mut cv, &mut fonts, &mut zones, &mut rects, &st, "DP-1", 400, 34, false);
+        }
+        // No title yet: the separator is collapsed, only the launcher is drawn.
+        assert_eq!(rects.len(), 1);
+
+        st.titles.insert("DP-1".to_string(), "FIREFOX".to_string());
+        let mut cv = Canvas::new(&mut buf, 400, 34, 1, true).unwrap();
+        let ok = try_partial_redraw(
+            &mut cv,
+            &mut fonts,
+            &mut zones,
+            &rects,
+            &mut damaged,
+            &st,
+            "DP-1",
+            400,
+            34,
+            false,
+            DIRTY_TITLE,
+        );
+        assert!(!ok, "a newly visible separator must fall back to a full redraw");
     }
 }

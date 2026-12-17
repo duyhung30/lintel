@@ -40,10 +40,9 @@ use crate::{
     font::Fonts,
     input::InputState,
     layout::{
-        DIRTY_ALL, DIRTY_BACKLIGHT, DIRTY_CLOCK, DIRTY_CPU, DIRTY_RAM, DIRTY_TEMP, DIRTY_TITLE,
-        DIRTY_VOL, DIRTY_WS,
+        self, DIRTY_ALL, DIRTY_BACKLIGHT, DIRTY_CLOCK, DIRTY_CPU, DIRTY_RAM, DIRTY_TEMP,
+        DIRTY_TITLE, DIRTY_VOL, DIRTY_WS,
     },
-    modules,
     msg::{Clock, Cpu, OsdState, PopupState, Rect, State, WorkerMsg},
     osd::{OSD_H, OSD_W},
     popup, render,
@@ -267,20 +266,15 @@ impl App {
         let vertical = self.st.set.bar_pos.is_vertical();
         let mut idx = 0usize;
         for ids in [&self.st.set.bar_left, &self.st.set.bar_center, &self.st.set.bar_right] {
+            let plan =
+                layout::plan_group(ids, &self.st, &surf.out_name, &self.fonts, scale, vertical);
             let mut union: Option<Rect> = None;
             let mut found_anchor = false;
-            for id in ids {
-                if modules::measure_module(
-                    id,
-                    &self.st,
-                    &surf.out_name,
-                    &self.fonts,
-                    scale,
-                    vertical,
-                ) <= 0
-                {
+            for i in 0..plan.len {
+                if !plan.drawn[i] {
                     continue;
                 }
+                let id = &ids[i];
                 let Some(&mr) = surf.mod_rects.get(idx) else {
                     break;
                 };
