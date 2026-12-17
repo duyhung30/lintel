@@ -9,7 +9,12 @@ use crate::{
 
 pub struct TrayMod;
 
-const ICON_SZ: i32 = 18;
+/// Smallest applet slot on the bar: raster `IconPixmap`s and the letter fallback fit it.
+const APPLET_SZ: i32 = 12;
+/// Applet bitmaps are drawn at `3/2` of their `1x` geometry — `9x9` becomes `14x14` and the
+/// `13x7` IME badge `20x11` — a clear step up from `1x` that still stays below the `2x` bulk.
+const APPLET_NUM: i32 = 3;
+const APPLET_DEN: i32 = 2;
 const ITEM_GAP: i32 = 6;
 const CHEV_SCALE: i32 = 2;
 /// Caret glyph box: 8x8 bitmap at `CHEV_SCALE`.
@@ -17,17 +22,76 @@ const CHEV_SZ: i32 = 8 * CHEV_SCALE;
 /// Toggle hit/measure size — the caret box, so the collapsed drawer stays tight.
 const TOGGLE_W: i32 = CHEV_SZ;
 
+/// Applet bitmap size in pixels for a `1x` dimension.
+#[inline]
+fn applet_px(v: i32) -> i32 {
+    (v.saturating_mul(APPLET_NUM) + APPLET_DEN / 2) / APPLET_DEN
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AppletBitmap {
     pub w: u8,
     pub rows: &'static [u16],
+    /// `true` when the art is already drawn at its final size (the `16x13` IME badges), so it is
+    /// blitted `1:1` instead of being scaled by `APPLET_NUM / APPLET_DEN`.
+    pub native: bool,
+}
+
+fn applet_art_size(bmp: &AppletBitmap) -> (i32, i32) {
+    let (w, h) = (i32::from(bmp.w), bmp.rows.len() as i32);
+    if bmp.native {
+        (w, h)
+    } else {
+        (applet_px(w), applet_px(h))
+    }
+}
+
+/// Ink bounds of an applet bitmap in destination pixels: `(left, top, w, h)`.
+///
+/// Bitmaps carry empty padding rows (the wifi glyph starts on row 1, for instance), so centring
+/// the bitmap box makes the icons look vertically misaligned. Centring this box instead keeps
+/// every applet sitting on the same visual line.
+fn ink_box(bmp: &AppletBitmap) -> (i32, i32, i32, i32) {
+    let (aw, ah) = applet_art_size(bmp);
+    let sw = i32::from(bmp.w);
+    let sh = bmp.rows.len() as i32;
+    if sw <= 0 || sh <= 0 || aw <= 0 || ah <= 0 {
+        return (0, 0, aw, ah);
+    }
+    let (mut left, mut top, mut right, mut bottom) = (aw, ah, -1, -1);
+    for dy in 0..ah {
+        let row = bmp.rows[((dy * sh) / ah).min(sh - 1) as usize];
+        for dx in 0..aw {
+            let sx = ((dx * sw) / aw).min(sw - 1) as u8;
+            if (row & (1u16 << (bmp.w - 1 - sx))) != 0 {
+                if dx < left {
+                    left = dx;
+                }
+                if dx > right {
+                    right = dx;
+                }
+                if dy < top {
+                    top = dy;
+                }
+                if dy > bottom {
+                    bottom = dy;
+                }
+            }
+        }
+    }
+    if right < 0 {
+        (0, 0, aw, ah)
+    } else {
+        (left, top, right - left + 1, bottom - top + 1)
+    }
 }
 
 fn tray_item_size(item: &TrayItem, st: &State) -> (i32, i32) {
     if let Some((bmp, _)) = pick_applet_icon(item, st) {
-        (i32::from(bmp.w) * 2, (bmp.rows.len() as i32) * 2)
+        let (w, h) = applet_art_size(&bmp);
+        (APPLET_SZ.max(w), APPLET_SZ.max(h))
     } else {
-        (ICON_SZ, ICON_SZ)
+        (APPLET_SZ, APPLET_SZ)
     }
 }
 
@@ -63,8 +127,9 @@ impl Module for TrayMod {
             let mut pos = r.y;
             for (idx, item) in st.tray.iter().enumerate() {
                 let (iw, ih) = tray_item_size(item, st);
+                let cell = Rect { x: r.x, y: pos, w: r.w, h: ih };
                 let item_r = Rect { x: r.x + (r.w - iw) / 2, y: pos, w: iw, h: ih };
-                draw_tray_item(ui, st, item, item_r);
+                draw_tray_item(ui, st, item, cell);
                 ui.zones.push(ui.slot, item_r, Act::TrayActivate(idx));
                 pos += ih + ITEM_GAP;
             }
@@ -76,14 +141,37 @@ impl Module for TrayMod {
         let mut pos = r.x;
         for (idx, item) in st.tray.iter().enumerate() {
             let (iw, ih) = tray_item_size(item, st);
+            let cell = Rect { x: pos, y: r.y, w: iw, h: r.h };
             let item_r = Rect { x: pos, y: r.y + (r.h - ih) / 2, w: iw, h: ih };
-            draw_tray_item(ui, st, item, item_r);
+            draw_tray_item(ui, st, item, cell);
             ui.zones.push(ui.slot, item_r, Act::TrayActivate(idx));
             pos += iw + ITEM_GAP;
         }
 
         let toggle_r = Rect { x: r.x + r.w - TOGGLE_W, y: r.y, w: TOGGLE_W, h: r.h };
         draw_toggle(ui, st, toggle_r, false, true);
+    }
+}
+
+/// Ink extent `(top, height)` of a 1-bit caret drawn at `CHEV_SCALE`.
+fn bits_ink(rows: &[u16], px: i32) -> (i32, i32) {
+    let sh = rows.len() as i32;
+    if sh == 0 || px <= 0 {
+        return (0, px.max(0));
+    }
+    let (mut top, mut bottom) = (px, -1);
+    for dy in 0..px {
+        if rows[((dy * sh) / px).min(sh - 1) as usize] != 0 {
+            if dy < top {
+                top = dy;
+            }
+            bottom = dy;
+        }
+    }
+    if bottom < 0 {
+        (0, px)
+    } else {
+        (top, bottom - top + 1)
     }
 }
 
@@ -96,10 +184,11 @@ fn draw_toggle(ui: &mut Ui<'_, '_>, st: &State, r: Rect, vertical: bool, open: b
         (true, true) => &icons::ICON_TRAY_UP_SOLID,
     };
     let color = if open { t.accent } else { t.text };
+    let (ink_t, ink_h) = bits_ink(icon, CHEV_SZ);
     icons::draw_bits_canvas(
         ui.cv,
         r.x + (r.w - CHEV_SZ) / 2,
-        r.y + (r.h - CHEV_SZ) / 2,
+        r.y + (r.h - ink_h).div_euclid(2) - ink_t,
         8,
         icon,
         CHEV_SCALE,
@@ -130,7 +219,7 @@ pub fn pick_applet_icon(item: &TrayItem, st: &State) -> Option<(AppletBitmap, u3
             || icon_name.contains("ethernet")
             || icon_name.starts_with("eth")
         {
-            return Some((AppletBitmap { w: 9, rows: &icons::ICON_ETH }, t.text));
+            return Some((AppletBitmap { w: 9, rows: &icons::ICON_ETH, native: false }, t.text));
         }
         if icon_name.contains("no-connection")
             || icon_name.contains("offline")
@@ -139,9 +228,12 @@ pub fn pick_applet_icon(item: &TrayItem, st: &State) -> Option<(AppletBitmap, u3
             || icon_name.contains("none")
             || icon_name.contains("error")
         {
-            return Some((AppletBitmap { w: 9, rows: &icons::ICON_WIFI_OFF }, t.dim));
+            return Some((
+                AppletBitmap { w: 9, rows: &icons::ICON_WIFI_OFF, native: false },
+                t.dim,
+            ));
         }
-        return Some((AppletBitmap { w: 9, rows: &icons::ICON_WIFI }, t.text));
+        return Some((AppletBitmap { w: 9, rows: &icons::ICON_WIFI, native: false }, t.text));
     }
 
     // Blueman / Bluetooth
@@ -150,15 +242,18 @@ pub fn pick_applet_icon(item: &TrayItem, st: &State) -> Option<(AppletBitmap, u3
             || icon_name.contains("off")
             || icon_name.contains("offline")
         {
-            return Some((AppletBitmap { w: 9, rows: &icons::ICON_BT_OFF }, t.dim));
+            return Some((AppletBitmap { w: 9, rows: &icons::ICON_BT_OFF, native: false }, t.dim));
         }
         if icon_name.contains("active")
             || icon_name.contains("paired")
             || icon_name.contains("connected")
         {
-            return Some((AppletBitmap { w: 9, rows: &icons::ICON_BT_CONN }, t.accent));
+            return Some((
+                AppletBitmap { w: 9, rows: &icons::ICON_BT_CONN, native: false },
+                t.accent,
+            ));
         }
-        return Some((AppletBitmap { w: 9, rows: &icons::ICON_BT_ON }, t.text));
+        return Some((AppletBitmap { w: 9, rows: &icons::ICON_BT_ON, native: false }, t.text));
     }
 
     // Fcitx5 / IBus / IME
@@ -185,26 +280,35 @@ pub fn pick_applet_icon(item: &TrayItem, st: &State) -> Option<(AppletBitmap, u3
                 && icon_name != "us"
                 && icon_name != "en");
         if is_vie {
-            return Some((AppletBitmap { w: 13, rows: &icons::ICON_IME_VIE_PILL }, t.accent));
+            return Some((
+                AppletBitmap { w: 16, rows: &icons::ICON_IME_VI_BOX, native: true },
+                t.accent,
+            ));
         }
-        return Some((AppletBitmap { w: 13, rows: &icons::ICON_IME_ENG_PLAIN }, t.text));
+        return Some((AppletBitmap { w: 16, rows: &icons::ICON_IME_EN_BOX, native: true }, t.text));
     }
 
     None
 }
 
+/// Draw one applet inside `r`, centred on the pixels that actually carry ink so every applet
+/// shares the same visual baseline.
 fn draw_tray_item(ui: &mut Ui<'_, '_>, st: &State, item: &TrayItem, r: Rect) {
     if let Some((bmp, color)) = pick_applet_icon(item, st) {
-        let bw = i32::from(bmp.w) * 2;
-        let bh = (bmp.rows.len() as i32) * 2;
-        let ix = r.x + (r.w - bw) / 2;
-        let iy = r.y + (r.h - bh) / 2;
-        icons::draw_bits_canvas(ui.cv, ix, iy, bmp.w, bmp.rows, 2, color);
+        let (bw, bh) = applet_art_size(&bmp);
+        let (ink_l, ink_t, ink_w, ink_h) = ink_box(&bmp);
+        let ix = r.x + (r.w - ink_w).div_euclid(2) - ink_l;
+        let iy = r.y + (r.h - ink_h).div_euclid(2) - ink_t;
+        if bmp.native {
+            icons::draw_bits_canvas(ui.cv, ix, iy, bmp.w, bmp.rows, 1, color);
+        } else {
+            icons::draw_bits_scaled(ui.cv, ix, iy, bmp.w, bmp.rows, bw, bh, color);
+        }
         return;
     }
 
     if item.icon_w > 0 && item.icon_h > 0 && !item.icon_argb.is_empty() {
-        let dst_sz = 16;
+        let dst_sz = APPLET_SZ;
         ui.cv.blit_argb_scaled(
             r.x + (r.w - dst_sz) / 2,
             r.y + (r.h - dst_sz) / 2,
@@ -325,22 +429,22 @@ mod tests {
 
         let ime_default =
             pick_applet_icon(&mk_item("Fcitx", "Input Method", "input-keyboard"), &st).unwrap().0;
-        assert_eq!(ime_default.w, 13);
-        assert_eq!(ime_default.rows, &icons::ICON_IME_ENG_PLAIN);
+        assert_eq!(ime_default.w, 16);
+        assert_eq!(ime_default.rows, &icons::ICON_IME_EN_BOX);
 
         let ime_unikey =
             pick_applet_icon(&mk_item("Fcitx", "Input Method", "fcitx-unikey"), &st).unwrap().0;
-        assert_eq!(ime_unikey.w, 13);
-        assert_eq!(ime_unikey.rows, &icons::ICON_IME_VIE_PILL);
+        assert_eq!(ime_unikey.w, 16);
+        assert_eq!(ime_unikey.rows, &icons::ICON_IME_VI_BOX);
 
         let ime_bamboo =
             pick_applet_icon(&mk_item("Fcitx", "Input Method", "fcitx-bamboo"), &st).unwrap().0;
-        assert_eq!(ime_bamboo.w, 13);
-        assert_eq!(ime_bamboo.rows, &icons::ICON_IME_VIE_PILL);
+        assert_eq!(ime_bamboo.w, 16);
+        assert_eq!(ime_bamboo.rows, &icons::ICON_IME_VI_BOX);
 
         let mut ime_label_vi = mk_item("Fcitx", "Input Method", "input-keyboard");
         ime_label_vi.label = "VI".into();
-        assert_eq!(pick_applet_icon(&ime_label_vi, &st).unwrap().0.rows, &icons::ICON_IME_VIE_PILL);
+        assert_eq!(pick_applet_icon(&ime_label_vi, &st).unwrap().0.rows, &icons::ICON_IME_VI_BOX);
     }
 
     #[test]
@@ -396,21 +500,27 @@ mod tests {
         TrayMod::draw(&mut ui, &st, "DP-1", Rect { x: 4, y: 0, w: cw, h: 34 }, false);
         assert_eq!(zones.hit((10.0, 17.0)), Some(&Act::TrayToggle));
 
-        // Expanded shows items (18 + 18 + 26 + 18 = 80) + 4 gaps (24) + trailing `>` toggle (14)
+        // Expanded: raster 12px, wifi 9x9 -> 14px, IME 16x13 native, blueman 9x9 -> 14px.
         st.tray_open = true;
         let ew = TrayMod::measure(&st, "DP-1", &fonts, 1, false);
-        assert_eq!(ew, (18 + 18 + 26 + 18) + 4 * ITEM_GAP + TOGGLE_W);
+        let expected: i32 = st.tray.iter().map(|it| tray_item_size(it, &st).0).sum::<i32>()
+            + (st.tray.len() as i32) * ITEM_GAP
+            + TOGGLE_W;
+        assert_eq!(ew, expected);
+        assert_eq!(ew, (APPLET_SZ + 14 + 16 + 14) + 4 * ITEM_GAP + TOGGLE_W);
         zones.clear_all();
         zones.begin_slot(0);
         cv.fill(st.set.theme.bg);
         let mut ui2 = Ui { cv: &mut cv, fonts: &mut fonts, zones: &mut zones, slot: 0, scale: 1 };
         TrayMod::draw(&mut ui2, &st, "DP-1", Rect { x: 4, y: 0, w: ew, h: 34 }, false);
 
-        // Item 0: [4, 22), Item 1: [28, 46), Item 2 (13x7@2x=26): [52, 78), Item 3: [84, 102)
-        assert_eq!(zones.hit((10.0, 17.0)), Some(&Act::TrayActivate(0)));
-        assert_eq!(zones.hit((34.0, 17.0)), Some(&Act::TrayActivate(1)));
-        assert_eq!(zones.hit((65.0, 17.0)), Some(&Act::TrayActivate(2)));
-        assert_eq!(zones.hit((90.0, 17.0)), Some(&Act::TrayActivate(3)));
+        let mut x = 4;
+        for (idx, item) in st.tray.iter().enumerate() {
+            let (iw, _) = tray_item_size(item, &st);
+            let cx = f64::from(x) + f64::from(iw) / 2.0;
+            assert_eq!(zones.hit((cx, 17.0)), Some(&Act::TrayActivate(idx)), "item {idx} at {cx}");
+            x += iw + ITEM_GAP;
+        }
         assert_eq!(zones.hit((f64::from(4 + ew - 7), 17.0)), Some(&Act::TrayToggle));
     }
 }

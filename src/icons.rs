@@ -575,6 +575,69 @@ pub fn draw_bits_canvas(
     }
 }
 
+/// Nearest-neighbour blit of a 1-bit bitmap into a `tw x th` box, so art can be drawn at a
+/// non-integer scale of the `2x` block grid. Every destination pixel is one logical pixel.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_bits_scaled(
+    cv: &mut crate::canvas::Canvas<'_>,
+    lx: i32,
+    ly: i32,
+    w: u8,
+    rows: &[u16],
+    tw: i32,
+    th: i32,
+    argb: u32,
+) {
+    if w == 0 || w > 16 || rows.is_empty() || tw <= 0 || th <= 0 {
+        return;
+    }
+    let sw = i32::from(w);
+    let sh = rows.len() as i32;
+    for dy in 0..th {
+        let row = rows[((dy * sh) / th).max(0).min(sh - 1) as usize];
+        for dx in 0..tw {
+            let sx = (dx * sw) / tw;
+            if (row & (1u16 << (w - 1 - sx as u8))) != 0 {
+                cv.rect(lx + dx, ly + dy, 1, 1, argb);
+            }
+        }
+    }
+}
+
+/// English IME badge: `EN` inside an outlined box (`16x13`).
+pub const ICON_IME_EN_BOX: [u16; 13] = [
+    0b0111111111111110,
+    0b1000000000000001,
+    0b1000000000000001,
+    0b1011111001000101,
+    0b1010000001100101,
+    0b1010000001010101,
+    0b1011110001001101,
+    0b1010000001000101,
+    0b1010000001000101,
+    0b1011111001000101,
+    0b1000000000000001,
+    0b1000000000000001,
+    0b0111111111111110,
+];
+
+/// Vietnamese IME badge: `VI` inside an outlined box (`16x13`).
+pub const ICON_IME_VI_BOX: [u16; 13] = [
+    0b0111111111111110,
+    0b1000000000000001,
+    0b1000000000000001,
+    0b1010001001111101,
+    0b1010001000010001,
+    0b1010001000010001,
+    0b1010001000010001,
+    0b1010001000010001,
+    0b1001010000010001,
+    0b1000100001111101,
+    0b1000000000000001,
+    0b1000000000000001,
+    0b0111111111111110,
+];
+
 pub fn draw_icon_9x9_canvas(
     cv: &mut crate::canvas::Canvas<'_>,
     lx: i32,
@@ -585,36 +648,6 @@ pub fn draw_icon_9x9_canvas(
 ) {
     draw_bits_canvas(cv, lx, ly, 9, icon, s, argb);
 }
-
-pub const ICON_IME_VIE_PILL: [u16; 7] = [
-    0b0111111111110,
-    0b1101010100011,
-    0b1101010101111,
-    0b1101010100111,
-    0b1101010101111,
-    0b1110110100011,
-    0b0111111111110,
-];
-
-pub const ICON_IME_VIE_PLAIN: [u16; 7] = [
-    0b0000000000000,
-    0b0101011101110,
-    0b0101001001000,
-    0b0101001001100,
-    0b0101001001000,
-    0b0010011101110,
-    0b0000000000000,
-];
-
-pub const ICON_IME_ENG_PLAIN: [u16; 7] = [
-    0b0000000000000,
-    0b0111011100110,
-    0b0100010101000,
-    0b0110010101010,
-    0b0100010101010,
-    0b0111010100110,
-    0b0000000000000,
-];
 
 pub const ICON_VOL_MUTE: [u16; 9] = [
     0b000010000,
@@ -908,10 +941,17 @@ mod tests {
             assert!(icon.iter().all(|&row| row <= 0b1_1111_1111));
         }
 
-        let icons_13x7 = [ICON_IME_VIE_PILL, ICON_IME_VIE_PLAIN, ICON_IME_ENG_PLAIN];
-        for icon in icons_13x7 {
+        let icons_16x13 = [ICON_IME_EN_BOX, ICON_IME_VI_BOX];
+        for icon in icons_16x13 {
+            assert_eq!(icon.len(), 13);
             assert!(icon.iter().any(|&row| row != 0));
-            assert!(icon.iter().all(|&row| row < (1u16 << 13)));
+            assert!(icon.iter().all(|&row| row < u16::MAX));
+            // Outlined box: rounded top/bottom edges plus solid 1px sides on every inner row.
+            assert_eq!(icon[0], 0b0111111111111110);
+            assert_eq!(icon[12], 0b0111111111111110);
+            for row in &icon[1..12] {
+                assert_eq!(row & 0b1000000000000001, 0b1000000000000001, "box sides must be drawn");
+            }
         }
 
         let icons_12x7 =
@@ -925,10 +965,12 @@ mod tests {
         let mut buf = vec![0u8; 40 * 30 * 4];
         let mut cv = crate::canvas::Canvas::new(&mut buf, 40, 30, 1, true).unwrap();
         cv.fill(0xFF00_0000);
-        draw_bits_canvas(&mut cv, 2, 2, 13, &ICON_IME_VIE_PILL, 2, 0xFFFF_FFFF);
-        // Row 0 of ICON_IME_VIE_PILL starts with bit 12 = 0 (at x=2), bit 11 = 1 (at x=4)
+        draw_bits_canvas(&mut cv, 2, 2, 16, &ICON_IME_VI_BOX, 1, 0xFFFF_FFFF);
+        // Row 0 is the rounded top edge: corner dark, next column lit.
         assert_eq!(cv.pixel_at_phys(2, 2), [0x00, 0x00, 0x00, 0xFF]);
-        assert_eq!(cv.pixel_at_phys(4, 2), [0xFF, 0xFF, 0xFF, 0xFF]);
+        assert_eq!(cv.pixel_at_phys(3, 2), [0xFF, 0xFF, 0xFF, 0xFF]);
+        // Row 1 is the box interior: sides only.
+        assert_eq!(cv.pixel_at_phys(3, 3), [0x00, 0x00, 0x00, 0xFF]);
 
         cv.fill(0xFF00_0000);
         draw_bits_canvas(&mut cv, 2, 2, 12, &ICON_BAT_4, 2, 0xFFAA_BBCC);
