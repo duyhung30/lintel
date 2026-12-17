@@ -1,8 +1,7 @@
 use std::fmt::Write as _;
 
 use crate::{
-    font::Fonts,
-    icons,
+    font::{self, Fonts},
     modules::{Module, StackStr, Ui},
     msg::{Act, Rect, State, TrayItem},
 };
@@ -11,8 +10,7 @@ pub struct TrayMod;
 
 const ICON_SZ: i32 = 16;
 const ITEM_GAP: i32 = 4;
-const TOGGLE_W: i32 = 16;
-const CHEVRON_SZ: i32 = 12;
+const TOGGLE_W: i32 = 14;
 
 impl Module for TrayMod {
     const ID: &'static str = "tray";
@@ -26,12 +24,8 @@ impl Module for TrayMod {
     }
 
     fn draw(ui: &mut Ui<'_, '_>, st: &State, _out_name: &str, r: Rect, vertical: bool) {
-        let t = &st.set.theme;
         if !st.tray_open {
-            let ix = r.x + (r.w - CHEVRON_SZ) / 2;
-            let iy = r.y + (r.h - CHEVRON_SZ) / 2;
-            ui.cv.blit_icon_1bit(ix, iy, &icons::CHEVRON_LEFT, t.dim);
-            ui.zones.push(ui.slot, r, Act::TrayToggle);
+            draw_toggle(ui, st, r, false);
             return;
         }
 
@@ -44,13 +38,7 @@ impl Module for TrayMod {
                 pos += ICON_SZ + ITEM_GAP;
             }
             let toggle_r = Rect { x: r.x, y: r.y + r.h - TOGGLE_W, w: r.w, h: TOGGLE_W };
-            ui.cv.blit_icon_1bit(
-                toggle_r.x + (toggle_r.w - CHEVRON_SZ) / 2,
-                toggle_r.y + (toggle_r.h - CHEVRON_SZ) / 2,
-                &icons::CHEVRON_RIGHT,
-                t.accent,
-            );
-            ui.zones.push(ui.slot, toggle_r, Act::TrayToggle);
+            draw_toggle(ui, st, toggle_r, true);
             return;
         }
 
@@ -63,14 +51,20 @@ impl Module for TrayMod {
         }
 
         let toggle_r = Rect { x: r.x + r.w - TOGGLE_W, y: r.y, w: TOGGLE_W, h: r.h };
-        ui.cv.blit_icon_1bit(
-            toggle_r.x + (toggle_r.w - CHEVRON_SZ) / 2,
-            toggle_r.y + (toggle_r.h - CHEVRON_SZ) / 2,
-            &icons::CHEVRON_RIGHT,
-            t.accent,
-        );
-        ui.zones.push(ui.slot, toggle_r, Act::TrayToggle);
+        draw_toggle(ui, st, toggle_r, true);
     }
+}
+
+fn draw_toggle(ui: &mut Ui<'_, '_>, st: &State, r: Rect, open: bool) {
+    let t = &st.set.theme;
+    let sym = if open { ">" } else { "<" };
+    let color = if open { t.accent } else { t.text };
+    let gw = font::measure_builtin(sym, st.set.font_px);
+    let gh = font::height_builtin(st.set.font_px);
+    let gx = r.x + (r.w - gw) / 2;
+    let gy = r.y + (r.h - gh) / 2;
+    font::draw_builtin_text(ui.cv, sym, gx, gy, st.set.font_px, color);
+    ui.zones.push(ui.slot, r, Act::TrayToggle);
 }
 
 fn draw_tray_item(ui: &mut Ui<'_, '_>, st: &State, item: &TrayItem, r: Rect) {
@@ -179,6 +173,6 @@ mod tests {
 
         assert_eq!(zones.hit((10.0, 16.0)), Some(&Act::TrayActivate(0)));
         assert_eq!(zones.hit((30.0, 16.0)), Some(&Act::TrayActivate(1)));
-        assert_eq!(zones.hit((f64::from(4 + ew - 8), 16.0)), Some(&Act::TrayToggle));
+        assert_eq!(zones.hit((f64::from(4 + ew - 7), 16.0)), Some(&Act::TrayToggle));
     }
 }

@@ -96,6 +96,8 @@ const fn glyph_for(ch: char) -> Glyph {
         '?' => g(3, 0b111, 0b001, 0b011, 0b000, 0b010),
         '~' => g(3, 0b000, 0b010, 0b101, 0b000, 0b000),
         '*' => g(3, 0b101, 0b010, 0b101, 0b000, 0b000),
+        '<' => g(3, 0b001, 0b010, 0b100, 0b010, 0b001),
+        '>' => g(3, 0b100, 0b010, 0b001, 0b010, 0b100),
 
         // Fallback: small hollow box
         _ => g(3, 0b111, 0b101, 0b101, 0b101, 0b111),
@@ -292,6 +294,28 @@ impl Fonts {
             }
         }
     }
+}
+
+#[allow(dead_code)]
+pub fn measure_builtin(text: &str, font_px: u32) -> i32 {
+    measure(text, pixel_scale(font_px))
+}
+
+#[allow(dead_code)]
+pub const fn height_builtin(font_px: u32) -> i32 {
+    height(pixel_scale(font_px))
+}
+
+#[allow(dead_code)]
+pub fn draw_builtin_text(
+    canvas: &mut Canvas<'_>,
+    text: &str,
+    lx: i32,
+    top_y: i32,
+    font_px: u32,
+    argb: u32,
+) -> i32 {
+    draw_builtin_canvas(canvas, text, lx, top_y + height_builtin(font_px), font_px, argb)
 }
 
 fn draw_builtin_canvas(
@@ -717,6 +741,8 @@ mod tests {
         assert_eq!(measure("35°C", 1), 14);
         assert_eq!(measure("100%", 2), 30);
         assert_eq!(measure("4.1/31 GB", 1), 32);
+        assert_eq!(measure("<", 2), 6);
+        assert_eq!(measure(">", 2), 6);
 
         // Partial out-of-bounds must clip safely without panicking
         let mut buf = vec![0u32; 10 * 5];

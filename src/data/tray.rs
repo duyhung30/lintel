@@ -1,18 +1,24 @@
 use std::{
-    sync::mpsc::{self, Sender},
+    sync::{
+        mpsc::{self, Sender},
+        Arc, Mutex,
+    },
     thread::{self, JoinHandle},
 };
 
 use calloop::channel::Sender as CalloopSender;
 use zbus::{
-    blocking::{Connection, MessageIterator, Proxy},
-    message::Type as MsgType,
+    blocking::{fdo::DBusProxy, Connection, MessageIterator, Proxy},
+    fdo::{RequestNameFlags, RequestNameReply},
+    interface,
+    message::{Header, Type as MsgType},
     MatchRule,
 };
 
 use crate::msg::{TrayItem, WorkerMsg};
 
 enum TrayCmd {
+    Refresh,
     Activate { service: String, path: String, x: i32, y: i32 },
     Close,
 }
@@ -38,10 +44,11 @@ impl TrayController {
             return;
         }
         let (cmd_tx, cmd_rx) = mpsc::channel::<TrayCmd>();
+        let notify_tx = cmd_tx.clone();
         let msg_tx = self.msg_tx.clone();
         let handle = thread::Builder::new()
             .name("lintel-tray-ctl".to_string())
-            .spawn(move || run_tray_session(msg_tx, cmd_rx))
+            .spawn(move || run_tray_session(msg_tx, notify_tx, cmd_rx))
             .ok();
         self.active = Some((cmd_tx, handle));
     }
@@ -51,7 +58,6 @@ impl TrayController {
             let _ = tx.send(TrayCmd::Close);
             drop(tx);
             if let Some(h) = handle {
-                // Reap thread in background or quickly without blocking calloop if busy.
                 let _ =
                     thread::Builder::new().name("lintel-tray-reap".to_string()).spawn(move || {
                         let _ = h.join();
@@ -79,27 +85,123 @@ impl Drop for TrayController {
     }
 }
 
-fn run_tray_session(msg_tx: CalloopSender<WorkerMsg>, cmd_rx: mpsc::Receiver<TrayCmd>) {
+struct LocalWatcher {
+    items: Arc<Mutex<Vec<(String, String)>>>,
+    cmd_tx: Sender<TrayCmd>,
+}
+
+#[interface(name = "org.kde.StatusNotifierWatcher")]
+impl LocalWatcher {
+    fn register_status_notifier_item(&self, service: &str, #[zbus(header)] header: Header<'_>) {
+        let sender = header.sender().map(|s| s.as_str());
+        let Some((svc, path)) = resolve_registered_item(service, sender) else {
+            return;
+        };
+        if let Ok(mut guard) = self.items.lock() {
+            if !guard.iter().any(|(s, p)| s == &svc && p == &path) {
+                guard.push((svc, path));
+            }
+        }
+        let _ = self.cmd_tx.send(TrayCmd::Refresh);
+    }
+
+    fn register_status_notifier_host(&self, _service: &str) {}
+
+    #[zbus(property)]
+    fn registered_status_notifier_items(&self) -> Vec<String> {
+        let Ok(guard) = self.items.lock() else {
+            return Vec::new();
+        };
+        guard.iter().map(|(s, p)| format!("{s}{p}")).collect()
+    }
+
+    #[zbus(property)]
+    fn is_status_notifier_host_registered(&self) -> bool {
+        true
+    }
+
+    #[zbus(property)]
+    fn protocol_version(&self) -> i32 {
+        0
+    }
+}
+
+fn run_tray_session(
+    msg_tx: CalloopSender<WorkerMsg>,
+    cmd_tx: Sender<TrayCmd>,
+    cmd_rx: mpsc::Receiver<TrayCmd>,
+) {
     let Ok(conn) = Connection::session() else {
         let _ = msg_tx.send(WorkerMsg::Tray(Vec::new()));
         return;
     };
 
+    let items = Arc::new(Mutex::new(Vec::<(String, String)>::new()));
+    let watcher = LocalWatcher { items: Arc::clone(&items), cmd_tx: cmd_tx.clone() };
+    let _ = conn.object_server().at("/StatusNotifierWatcher", watcher);
+
+    let is_watcher = matches!(
+        conn.request_name_with_flags(
+            "org.kde.StatusNotifierWatcher",
+            RequestNameFlags::DoNotQueue.into(),
+        ),
+        Ok(RequestNameReply::PrimaryOwner | RequestNameReply::AlreadyOwner)
+    );
+
+    let mut last_items: Vec<TrayItem> = Vec::new();
+
+    if is_watcher {
+        seed_sni_names(&conn, &items);
+        let initial = fetch_from_local(&conn, &items);
+        if !initial.is_empty() {
+            last_items = initial.clone();
+            let _ = msg_tx.send(WorkerMsg::Tray(initial));
+        }
+    }
+
     let watch_conn = conn.clone();
-    let watch_tx = msg_tx.clone();
+    let watch_tx = cmd_tx;
+    let watch_items = Arc::clone(&items);
     let watch_handle = thread::Builder::new()
         .name("lintel-tray-watch".to_string())
-        .spawn(move || run_tray_listener(&watch_conn, &watch_tx))
+        .spawn(move || {
+            if is_watcher {
+                run_owner_watcher(&watch_conn, &watch_items, &watch_tx);
+            } else {
+                let _ = watch_tx.send(TrayCmd::Refresh);
+                run_client_listener(&watch_conn, &watch_tx);
+            }
+        })
         .ok();
 
     while let Ok(cmd) = cmd_rx.recv() {
         match cmd {
             TrayCmd::Close => break,
+            TrayCmd::Refresh => {
+                let next = if is_watcher {
+                    fetch_from_local(&conn, &items)
+                } else {
+                    fetch_from_remote(&conn)
+                };
+                if next != last_items {
+                    last_items = next.clone();
+                    let _ = msg_tx.send(WorkerMsg::Tray(next));
+                }
+            }
             TrayCmd::Activate { service, path, x, y } => {
                 if let Ok(proxy) =
                     Proxy::new(&conn, service.as_str(), path.as_str(), "org.kde.StatusNotifierItem")
                 {
-                    let _: Result<(), _> = proxy.call("Activate", &(x, y));
+                    if proxy.call::<_, _, ()>("Activate", &(x, y)).is_err() {
+                        if let Ok(ap) = Proxy::new(
+                            &conn,
+                            service.as_str(),
+                            path.as_str(),
+                            "org.ayatana.StatusNotifierItem",
+                        ) {
+                            let _: Result<(), _> = ap.call("Activate", &(x, y));
+                        }
+                    }
                 }
             }
         }
@@ -111,26 +213,77 @@ fn run_tray_session(msg_tx: CalloopSender<WorkerMsg>, cmd_rx: mpsc::Receiver<Tra
     }
 }
 
-fn run_tray_listener(conn: &Connection, msg_tx: &CalloopSender<WorkerMsg>) {
-    let Ok(watcher) = Proxy::new(
+fn seed_sni_names(conn: &Connection, items: &Arc<Mutex<Vec<(String, String)>>>) {
+    let Ok(dbus) = DBusProxy::new(conn) else {
+        return;
+    };
+    let Ok(names) = dbus.list_names() else {
+        return;
+    };
+    let Ok(mut guard) = items.lock() else {
+        return;
+    };
+    for name in names {
+        let s = name.as_str();
+        if s.contains("StatusNotifierItem")
+            && !guard.iter().any(|(svc, path)| svc == s && path == "/StatusNotifierItem")
+        {
+            guard.push((s.to_string(), "/StatusNotifierItem".to_string()));
+        }
+    }
+}
+
+fn run_owner_watcher(
+    conn: &Connection,
+    items: &Arc<Mutex<Vec<(String, String)>>>,
+    cmd_tx: &Sender<TrayCmd>,
+) {
+    let Ok(rule) = MatchRule::builder()
+        .msg_type(MsgType::Signal)
+        .interface("org.freedesktop.DBus")
+        .and_then(|b| b.member("NameOwnerChanged"))
+        .map(|b| b.build())
+    else {
+        return;
+    };
+    let Ok(iter) = MessageIterator::for_match_rule(rule, conn, Some(64)) else {
+        return;
+    };
+
+    for msg_res in iter {
+        let Ok(msg) = msg_res else {
+            break;
+        };
+        let Ok((name, old_owner, new_owner)) = msg.body().deserialize::<(String, String, String)>()
+        else {
+            continue;
+        };
+        if new_owner.is_empty() {
+            let mut removed = false;
+            if let Ok(mut guard) = items.lock() {
+                let before = guard.len();
+                guard
+                    .retain(|(svc, _)| svc != &name && (old_owner.is_empty() || svc != &old_owner));
+                removed = guard.len() != before;
+            }
+            if removed {
+                let _ = cmd_tx.send(TrayCmd::Refresh);
+            }
+        }
+    }
+}
+
+fn run_client_listener(conn: &Connection, cmd_tx: &Sender<TrayCmd>) {
+    if let Ok(watcher) = Proxy::new(
         conn,
         "org.kde.StatusNotifierWatcher",
         "/StatusNotifierWatcher",
         "org.kde.StatusNotifierWatcher",
-    ) else {
-        return;
-    };
-
-    if let Some(unique) = conn.unique_name() {
-        let host = unique.as_str();
-        let _: Result<(), _> = watcher.call("RegisterStatusNotifierHost", &(host,));
-    }
-
-    let mut last_items: Vec<TrayItem> = Vec::new();
-    let initial = fetch_items(conn, &watcher);
-    if !initial.is_empty() {
-        last_items = initial.clone();
-        let _ = msg_tx.send(WorkerMsg::Tray(initial));
+    ) {
+        if let Some(unique) = conn.unique_name() {
+            let host = unique.as_str();
+            let _: Result<(), _> = watcher.call("RegisterStatusNotifierHost", &(host,));
+        }
     }
 
     let Ok(rule) = MatchRule::builder()
@@ -140,7 +293,6 @@ fn run_tray_listener(conn: &Connection, msg_tx: &CalloopSender<WorkerMsg>) {
     else {
         return;
     };
-
     let Ok(iter) = MessageIterator::for_match_rule(rule, conn, Some(32)) else {
         return;
     };
@@ -153,40 +305,110 @@ fn run_tray_listener(conn: &Connection, msg_tx: &CalloopSender<WorkerMsg>) {
         let member = header.member().map(|m| m.as_str());
         if matches!(member, Some("StatusNotifierItemRegistered" | "StatusNotifierItemUnregistered"))
         {
-            let next = fetch_items(conn, &watcher);
-            if next != last_items {
-                last_items = next.clone();
-                let _ = msg_tx.send(WorkerMsg::Tray(next));
-            }
+            let _ = cmd_tx.send(TrayCmd::Refresh);
         }
     }
 }
 
-fn fetch_items(conn: &Connection, watcher: &Proxy<'_>) -> Vec<TrayItem> {
-    let Ok(raw_list) = watcher.get_property::<Vec<String>>("RegisteredStatusNotifierItems") else {
-        return Vec::new();
-    };
+fn fetch_from_local(conn: &Connection, items: &Arc<Mutex<Vec<(String, String)>>>) -> Vec<TrayItem> {
+    let entries: Vec<(String, String)> = items.lock().map(|g| g.clone()).unwrap_or_default();
+    let mut out = Vec::with_capacity(entries.len());
+    let mut dead = Vec::new();
+    for (service, path) in entries {
+        if let Some(item) = query_sni_item(conn, &service, &path) {
+            out.push(item);
+        } else {
+            dead.push((service, path));
+        }
+    }
+    if !dead.is_empty() {
+        if let Ok(mut guard) = items.lock() {
+            guard.retain(|pair| !dead.contains(pair));
+        }
+    }
+    out
+}
 
-    let mut out = Vec::with_capacity(raw_list.len());
-    for entry in raw_list {
-        let Some((service, path)) = parse_sni_service_path(&entry) else {
+fn fetch_from_remote(conn: &Connection) -> Vec<TrayItem> {
+    let mut entries: Vec<(String, String)> = Vec::new();
+    if let Ok(watcher) = Proxy::new(
+        conn,
+        "org.kde.StatusNotifierWatcher",
+        "/StatusNotifierWatcher",
+        "org.kde.StatusNotifierWatcher",
+    ) {
+        if let Ok(raw_list) = watcher.get_property::<Vec<String>>("RegisteredStatusNotifierItems") {
+            for raw in raw_list {
+                if let Some((s, p)) = parse_sni_service_path(&raw) {
+                    if !entries.iter().any(|(es, ep)| es == &s && ep == &p) {
+                        entries.push((s, p));
+                    }
+                }
+            }
+        }
+    }
+
+    if let Ok(dbus) = DBusProxy::new(conn) {
+        if let Ok(names) = dbus.list_names() {
+            for name in names {
+                let s = name.as_str();
+                if s.contains("StatusNotifierItem")
+                    && !entries.iter().any(|(es, ep)| es == s && ep == "/StatusNotifierItem")
+                {
+                    entries.push((s.to_string(), "/StatusNotifierItem".to_string()));
+                }
+            }
+        }
+    }
+
+    let mut out = Vec::with_capacity(entries.len());
+    for (service, path) in entries {
+        if let Some(item) = query_sni_item(conn, &service, &path) {
+            out.push(item);
+        }
+    }
+    out
+}
+
+fn query_sni_item(conn: &Connection, service: &str, path: &str) -> Option<TrayItem> {
+    for iface in ["org.kde.StatusNotifierItem", "org.ayatana.StatusNotifierItem"] {
+        let Ok(proxy) = Proxy::new(conn, service, path, iface) else {
             continue;
         };
-        let Ok(proxy) =
-            Proxy::new(conn, service.as_str(), path.as_str(), "org.kde.StatusNotifierItem")
-        else {
-            continue;
-        };
-        let id = proxy.get_property::<String>("Id").unwrap_or_else(|_| service.clone());
+        let id = proxy.get_property::<String>("Id");
         let title = proxy.get_property::<String>("Title").unwrap_or_default();
         let pixmaps =
             proxy.get_property::<Vec<(i32, i32, Vec<u8>)>>("IconPixmap").unwrap_or_default();
-        drop(proxy);
+        if id.is_err() && title.is_empty() && pixmaps.is_empty() {
+            continue;
+        }
         let (icon_w, icon_h, icon_argb) = pick_best_pixmap(&pixmaps);
-
-        out.push(TrayItem { id, service, path, title, icon_w, icon_h, icon_argb });
+        return Some(TrayItem {
+            id: id.unwrap_or_else(|_| service.to_string()),
+            service: service.to_string(),
+            path: path.to_string(),
+            title,
+            icon_w,
+            icon_h,
+            icon_argb,
+        });
     }
-    out
+    None
+}
+
+pub fn resolve_registered_item(raw: &str, sender: Option<&str>) -> Option<(String, String)> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return sender
+            .filter(|s| !s.is_empty())
+            .map(|s| (s.to_string(), "/StatusNotifierItem".into()));
+    }
+    if trimmed.starts_with('/') {
+        let svc = sender.filter(|s| !s.is_empty())?;
+        Some((svc.to_string(), trimmed.to_string()))
+    } else {
+        parse_sni_service_path(trimmed)
+    }
 }
 
 pub fn parse_sni_service_path(raw: &str) -> Option<(String, String)> {
@@ -286,6 +508,19 @@ mod tests {
             Some(("org.kde.StatusNotifierItem-123".into(), "/StatusNotifierItem".into()))
         );
         assert_eq!(parse_sni_service_path(""), None);
+
+        assert_eq!(
+            resolve_registered_item("/org/ayatana/NotificationItem/nm_applet", Some(":1.19")),
+            Some((":1.19".into(), "/org/ayatana/NotificationItem/nm_applet".into()))
+        );
+        assert_eq!(resolve_registered_item("/MenuBar", None), None);
+        assert_eq!(
+            resolve_registered_item("org.freedesktop.StatusNotifierItem-182483-1", Some(":1.2698")),
+            Some((
+                "org.freedesktop.StatusNotifierItem-182483-1".into(),
+                "/StatusNotifierItem".into()
+            ))
+        );
     }
 
     #[test]
