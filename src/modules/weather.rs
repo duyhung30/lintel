@@ -64,7 +64,10 @@ impl Module for WeatherMod {
         }
         let t = &st.set.theme;
         let open = st.popup.as_ref().is_some_and(|p| p.kind == "wx");
-        let (frame, fg) = if open { (t.accent, t.accent) } else { (t.border, t.text) };
+        // Icon keeps the pill's foreground; the temperature sits one step darker so the glyphs
+        // never compete with the icon.
+        let (frame, icon_col, temp_col) =
+            if open { (t.accent, t.accent, t.dim) } else { (t.border, t.text, t.dim) };
         let label = temp_label(st);
         let icon = wx_icon_bitmap(st.wx.map(|w| w.icon));
         let (ascent, line_h) = ui.fonts.line_metrics(st.set.font_px, ui.scale, st.set.pixel_font);
@@ -73,7 +76,7 @@ impl Module for WeatherMod {
             let ix = r.x + (r.w - ICON_BOX) / 2;
             let tmp_w =
                 ui.fonts.measure_text(label.as_str(), st.set.font_px, ui.scale, st.set.pixel_font);
-            icons::draw_icon_9x9_canvas(ui.cv, ix, r.y, icon, ICON_SCALE, fg);
+            icons::draw_icon_9x9_canvas(ui.cv, ix, r.y, icon, ICON_SCALE, icon_col);
             ui.fonts.draw_text(
                 ui.cv,
                 label.as_str(),
@@ -81,7 +84,7 @@ impl Module for WeatherMod {
                 r.y + ICON_BOX + V_GAP + ascent,
                 st.set.font_px,
                 st.set.pixel_font,
-                fg,
+                temp_col,
             );
             ui.zones.push(ui.slot, r, Act::PopupToggle("wx"));
             return;
@@ -98,7 +101,7 @@ impl Module for WeatherMod {
             y + (h - ICON_BOX) / 2,
             icon,
             ICON_SCALE,
-            fg,
+            icon_col,
         );
         ui.fonts.draw_text(
             ui.cv,
@@ -107,7 +110,7 @@ impl Module for WeatherMod {
             y + (h - line_h) / 2 + ascent,
             st.set.font_px,
             st.set.pixel_font,
-            fg,
+            temp_col,
         );
         ui.zones.push(ui.slot, Rect { x: r.x, y: r.y, w: PILL_W, h: r.h }, Act::PopupToggle("wx"));
     }
@@ -169,6 +172,30 @@ mod tests {
         let t = &st.set.theme;
         assert_eq!(cv.pixel_at_phys(10, 6), rgba(t.border));
         assert_eq!(cv.pixel_at_phys(20, 17), rgba(t.panel));
+    }
+
+    #[test]
+    fn icon_keeps_the_foreground_and_the_temperature_is_darker() {
+        let mut fonts = Fonts::new();
+        let st = state();
+        let t = &st.set.theme;
+        let mut buf = vec![0u8; (200 * 34 * 4) as usize];
+        let mut cv = Canvas::new(&mut buf, 200, 34, 1, true).unwrap();
+        let mut zones = Zones::new();
+        let r = Rect { x: 10, y: 0, w: 54, h: 34 };
+        {
+            let mut ui =
+                Ui { cv: &mut cv, fonts: &mut fonts, zones: &mut zones, slot: 0, scale: 1 };
+            WeatherMod::draw(&mut ui, &st, "eDP-1", r, false);
+        }
+        let hit = |cv: &Canvas<'_>, x0: i32, x1: i32, want: [u8; 4]| {
+            (x0..x1).any(|x| (6..28).any(|y| cv.pixel_at_phys(x, y) == want))
+        };
+        // Icon slot: 18x18 at x + 5.
+        assert!(hit(&cv, 15, 33, rgba(t.text)), "icon must stay text-coloured");
+        // Temperature glyphs: from x + 27 rightwards, one step darker.
+        assert!(hit(&cv, 37, 60, rgba(t.dim)), "temperature must be dim");
+        assert!(!hit(&cv, 37, 60, rgba(t.text)), "temperature must not use text colour");
     }
 
     #[test]

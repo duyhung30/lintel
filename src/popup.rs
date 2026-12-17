@@ -11,7 +11,7 @@ use crate::{
     font::Fonts,
     icons,
     modules::{vol::pick_vol_icon, StackStr},
-    msg::{Act, Rect, State},
+    msg::{Act, Ram, Rect, State},
     zones::Zones,
 };
 
@@ -316,6 +316,23 @@ fn draw_sys_card(cv: &mut Canvas<'_>, fonts: &mut Fonts, st: &State, c: &SysCard
     }
 }
 
+/// `MEMORY` card readout: percentage first, then used/total in GB.
+fn ram_label(ram: Option<Ram>) -> StackStr<24> {
+    let mut s = StackStr::<24>::new();
+    match ram {
+        Some(r) => {
+            let used_tenths = (r.used_mb.min(999_999) * 10 + 512) / 1024;
+            let tot_gb = (r.total_mb + 512) / 1024;
+            let _ =
+                write!(s, "{}%  {}.{}/{} GB", r.pct, used_tenths / 10, used_tenths % 10, tot_gb);
+        }
+        None => {
+            let _ = s.write_str("--");
+        }
+    }
+    s
+}
+
 fn draw_sys_popup(cv: &mut Canvas<'_>, fonts: &mut Fonts, st: &State, w: i32) {
     let t = &st.set.theme;
     let card_x = 10;
@@ -346,17 +363,7 @@ fn draw_sys_popup(cv: &mut Canvas<'_>, fonts: &mut Fonts, st: &State, w: i32) {
         },
     );
 
-    let mut ram_s = StackStr::<20>::new();
-    match st.ram {
-        Some(r) => {
-            let used_tenths = (r.used_mb.min(999_999) * 10 + 512) / 1024;
-            let tot_gb = (r.total_mb + 512) / 1024;
-            let _ = write!(ram_s, "{}.{}/{} GB", used_tenths / 10, used_tenths % 10, tot_gb);
-        }
-        None => {
-            let _ = ram_s.write_str("--");
-        }
-    }
+    let ram_s = ram_label(st.ram);
     draw_sys_card(
         cv,
         fonts,
@@ -802,6 +809,19 @@ mod tests {
         assert_eq!(first_weekday_mon0(2026, 12), 1);
         assert_eq!(step_month(2026, 1, -1), (2025, 12));
         assert_eq!(step_month(2026, 12, 1), (2027, 1));
+    }
+
+    #[test]
+    fn memory_card_leads_with_the_percentage() {
+        assert_eq!(
+            ram_label(Some(Ram { pct: 42, used_mb: 8000, total_mb: 16000 })).as_str(),
+            "42%  7.8/16 GB"
+        );
+        assert_eq!(
+            ram_label(Some(Ram { pct: 100, used_mb: 32768, total_mb: 32768 })).as_str(),
+            "100%  32.0/32 GB"
+        );
+        assert_eq!(ram_label(None).as_str(), "--");
     }
 
     #[test]

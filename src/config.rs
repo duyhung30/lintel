@@ -216,6 +216,7 @@ impl Default for Settings {
         popup.insert("cpu".to_string(), "sys".to_string());
         popup.insert("ram".to_string(), "sys".to_string());
         popup.insert("temp".to_string(), "sys".to_string());
+        popup.insert("eq".to_string(), "sys".to_string());
         popup.insert("vol".to_string(), "sound".to_string());
         Self {
             bar_pos: BarPos::Top,
@@ -239,9 +240,7 @@ impl Default for Settings {
             bar_right: vec![
                 "tray".to_string(),
                 "sep".to_string(),
-                "cpu".to_string(),
-                "ram".to_string(),
-                "temp".to_string(),
+                "eq".to_string(),
                 "sep".to_string(),
                 "vol".to_string(),
                 "backlight".to_string(),
@@ -284,7 +283,10 @@ impl Settings {
     }
 
     pub fn has_sys_monitor(&self) -> bool {
-        self.has_module("cpu") || self.has_module("ram") || self.has_module("temp")
+        self.has_module("cpu")
+            || self.has_module("ram")
+            || self.has_module("temp")
+            || self.has_module("eq")
     }
 
     pub fn uses_builtin_pixel_font(&self) -> bool {
@@ -655,12 +657,9 @@ mod tests {
         assert_eq!(s.launcher_logo, "lintel");
         assert_eq!(s.bar_left, vec!["launcher", "sep", "ws", "sep", "weather", "sep", "title"]);
         assert_eq!(s.bar_center, vec!["clock"]);
-        assert_eq!(
-            s.bar_right,
-            vec!["tray", "sep", "cpu", "ram", "temp", "sep", "vol", "backlight", "power"]
-        );
+        assert_eq!(s.bar_right, vec!["tray", "sep", "eq", "sep", "vol", "backlight", "power"]);
         assert_eq!(s.popup.get("vol").map(String::as_str), Some("sound"));
-        assert!(s.has_module("cpu"));
+        assert!(s.has_module("eq"));
         assert!(s.has_sys_monitor());
         assert!(s.has_module("tray"));
         assert!(!s.tray_apps_only);

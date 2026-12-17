@@ -28,6 +28,7 @@ pub const DIRTY_RAM: u16 = 1 << 7;
 pub const DIRTY_TEMP: u16 = 1 << 8;
 pub const DIRTY_BACKLIGHT: u16 = 1 << 9;
 pub const DIRTY_WEATHER: u16 = 1 << 10;
+pub const DIRTY_EQ: u16 = 1 << 11;
 pub const DIRTY_ALL: u16 = 0xFFFF;
 
 pub fn module_dirty_bit(id: &str) -> u16 {
@@ -43,6 +44,7 @@ pub fn module_dirty_bit(id: &str) -> u16 {
         "title" => DIRTY_TITLE,
         "tray" => DIRTY_TRAY,
         "weather" => DIRTY_WEATHER,
+        "eq" => DIRTY_EQ,
         _ => 0,
     }
 }

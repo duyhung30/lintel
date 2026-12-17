@@ -40,7 +40,7 @@ use crate::{
     font::Fonts,
     input::InputState,
     layout::{
-        self, DIRTY_ALL, DIRTY_BACKLIGHT, DIRTY_CLOCK, DIRTY_CPU, DIRTY_RAM, DIRTY_TEMP,
+        self, DIRTY_ALL, DIRTY_BACKLIGHT, DIRTY_CLOCK, DIRTY_CPU, DIRTY_EQ, DIRTY_RAM, DIRTY_TEMP,
         DIRTY_TITLE, DIRTY_VOL, DIRTY_WEATHER, DIRTY_WS,
     },
     msg::{Clock, Cpu, OsdKind, OsdState, PopupState, Rect, State, WorkerMsg},
@@ -302,7 +302,7 @@ impl App {
                 if mr == fallback {
                     found_anchor = true;
                 }
-                let is_sys = matches!(id.as_str(), "cpu" | "ram" | "temp")
+                let is_sys = matches!(id.as_str(), "cpu" | "ram" | "temp" | "eq")
                     || self.st.set.popup.get(id.as_str()).is_some_and(|p| p == "sys");
                 if is_sys {
                     union = Some(match union {
@@ -543,6 +543,7 @@ impl App {
 
     pub fn poll_sys_once(&mut self) {
         let mut dirty_bits = 0u16;
+        let eq_before = crate::modules::eq::rung_signature(&self.st);
         if let Some(reader) = self.cpu_reader.as_mut() {
             let next = reader.read();
             if let Some(c) = next {
@@ -573,6 +574,10 @@ impl App {
                 dirty_bits |= DIRTY_TEMP;
             }
         }
+        // The `eq` box only changes when a rung flips, so 12% -> 14% never repaints it.
+        if crate::modules::eq::rung_signature(&self.st) != eq_before {
+            dirty_bits |= DIRTY_EQ;
+        }
         if dirty_bits != 0 {
             self.mark_module_dirty(dirty_bits);
         }
@@ -585,9 +590,9 @@ impl App {
     }
 
     pub fn sync_sys_timer(&mut self) {
-        let want_cpu = self.st.set.has_module("cpu");
-        let want_ram = self.st.set.has_module("ram");
-        let want_temp = self.st.set.has_module("temp");
+        let want_cpu = self.st.set.has_module("cpu") || self.st.set.has_module("eq");
+        let want_ram = self.st.set.has_module("ram") || self.st.set.has_module("eq");
+        let want_temp = self.st.set.has_module("temp") || self.st.set.has_module("eq");
 
         if want_cpu {
             if self.cpu_reader.is_none() {

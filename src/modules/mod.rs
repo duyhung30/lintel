@@ -2,6 +2,7 @@ pub mod backlight;
 pub mod bat;
 pub mod clock;
 pub mod cpu;
+pub mod eq;
 pub mod launcher;
 pub mod ram;
 pub mod sep;
@@ -75,6 +76,29 @@ pub fn popup_action_for(st: &State, mod_id: &str) -> Option<Act> {
         Some("sound") => Some(Act::PopupToggle("sound")),
         _ => None,
     }
+}
+
+/// Popup bookkeeping for tests: a `PopupState` of `kind` with no real Wayland object attached.
+#[cfg(test)]
+pub(crate) fn test_popup(kind: &'static str) -> crate::msg::PopupState {
+    crate::msg::PopupState {
+        kind,
+        out_id: wayland_client::backend::ObjectId::null(),
+        out_name: "eDP-1".to_string(),
+        anchor_rect: Rect { x: 0, y: 0, w: 10, h: 10 },
+        cal_year: 2026,
+        cal_month: 12,
+        slider_rect: None,
+    }
+}
+
+/// True when the popup this module toggles is the one currently open, so its frame can light up
+/// the way the weather pill does.
+pub fn popup_open_for(st: &State, mod_id: &str) -> bool {
+    let Some(Act::PopupToggle(kind)) = popup_action_for(st, mod_id) else {
+        return false;
+    };
+    st.popup.as_ref().is_some_and(|p| p.kind == kind)
 }
 
 const SEG_COUNT: i32 = 5;
@@ -173,6 +197,7 @@ pub fn measure_module(
         bat::BatMod::ID => bat::BatMod::measure(st, out_name, f, scale, vertical),
         bat::PowerMod::ID => bat::PowerMod::measure(st, out_name, f, scale, vertical),
         cpu::CpuMod::ID => cpu::CpuMod::measure(st, out_name, f, scale, vertical),
+        eq::EqMod::ID => eq::EqMod::measure(st, out_name, f, scale, vertical),
         ram::RamMod::ID => ram::RamMod::measure(st, out_name, f, scale, vertical),
         temp::TempMod::ID => temp::TempMod::measure(st, out_name, f, scale, vertical),
         backlight::BacklightMod::ID => {
@@ -208,6 +233,7 @@ pub fn draw_module(
         bat::BatMod::ID => bat::BatMod::draw(ui, st, out_name, r, vertical),
         bat::PowerMod::ID => bat::PowerMod::draw(ui, st, out_name, r, vertical),
         cpu::CpuMod::ID => cpu::CpuMod::draw(ui, st, out_name, r, vertical),
+        eq::EqMod::ID => eq::EqMod::draw(ui, st, out_name, r, vertical),
         ram::RamMod::ID => ram::RamMod::draw(ui, st, out_name, r, vertical),
         temp::TempMod::ID => temp::TempMod::draw(ui, st, out_name, r, vertical),
         backlight::BacklightMod::ID => backlight::BacklightMod::draw(ui, st, out_name, r, vertical),

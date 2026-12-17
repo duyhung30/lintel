@@ -2,7 +2,7 @@ use std::fmt::Write as _;
 
 use crate::{
     font::Fonts,
-    modules::{popup_action_for, Module, StackStr, Ui},
+    modules::{popup_action_for, popup_open_for, Module, StackStr, Ui},
     msg::{Rect, State},
 };
 
@@ -57,10 +57,12 @@ impl Module for ClockMod {
         }
         let (ascent, line_h) = ui.fonts.line_metrics(st.set.font_px, ui.scale, st.set.pixel_font);
         let t = &st.set.theme;
+        // Same cue as the weather pill: the frame lights up while its popup is open.
+        let frame = if popup_open_for(st, Self::ID) { t.accent } else { t.border };
 
         if vertical {
             ui.cv.rect(r.x + 3, r.y, r.w - 6, r.h, t.panel);
-            ui.cv.outline(r.x + 3, r.y, r.w - 6, r.h, 1, t.border);
+            ui.cv.outline(r.x + 3, r.y, r.w - 6, r.h, 1, frame);
 
             let hh = format_two(st.clock.h);
             let mm = format_two(st.clock.m);
@@ -112,7 +114,7 @@ impl Module for ClockMod {
         let bh = BOX_H.min(r.h - 4).max(line_h + 4);
         let by = r.y + (r.h - bh) / 2;
         ui.cv.rect(r.x, by, r.w, bh, t.panel);
-        ui.cv.outline(r.x, by, r.w, bh, 1, t.border);
+        ui.cv.outline(r.x, by, r.w, bh, 1, frame);
 
         let t_s = format_time(st);
         let d_s = format_date(st);
@@ -140,5 +142,74 @@ impl Module for ClockMod {
             st.set.pixel_font,
             t.dim,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use super::*;
+    use crate::{
+        canvas::Canvas,
+        config::Settings,
+        msg::{Clock, State, SysHistory, Vol},
+        zones::Zones,
+    };
+
+    fn state() -> State {
+        State {
+            set: Settings::default(),
+            clock: Clock { year: 2026, month: 12, day: 17, weekday: 3, h: 21, m: 15, s: 0 },
+            bat: None,
+            cpu: None,
+            ram: None,
+            temp: None,
+            backlight: None,
+            sys_hist: SysHistory::default(),
+            vol: Vol::default(),
+            vol_known: false,
+            ws: Vec::new(),
+            titles: HashMap::new(),
+            popup: None,
+            osd: None,
+            wx: None,
+            #[cfg(feature = "tray")]
+            tray_open: false,
+            #[cfg(feature = "tray")]
+            tray: Vec::new(),
+        }
+    }
+
+    fn rgba(c: u32) -> [u8; 4] {
+        [
+            (c & 0xFF) as u8,
+            ((c >> 8) & 0xFF) as u8,
+            ((c >> 16) & 0xFF) as u8,
+            ((c >> 24) & 0xFF) as u8,
+        ]
+    }
+
+    fn frame_pixel(st: &State) -> [u8; 4] {
+        let mut fonts = Fonts::new();
+        let mut buf = vec![0u8; (200 * 34 * 4) as usize];
+        let mut cv = Canvas::new(&mut buf, 200, 34, 1, true).unwrap();
+        let mut zones = Zones::new();
+        {
+            let mut ui =
+                Ui { cv: &mut cv, fonts: &mut fonts, zones: &mut zones, slot: 0, scale: 1 };
+            ClockMod::draw(&mut ui, st, "eDP-1", Rect { x: 10, y: 0, w: 120, h: 34 }, false);
+        }
+        cv.pixel_at_phys(10, 6)
+    }
+
+    #[test]
+    fn frame_lights_up_only_while_the_cal_popup_is_open() {
+        let mut st = state();
+        assert_eq!(frame_pixel(&st), rgba(st.set.theme.border));
+        st.popup = Some(crate::modules::test_popup("cal"));
+        assert_eq!(frame_pixel(&st), rgba(st.set.theme.accent));
+        st.popup = Some(crate::modules::test_popup("sys"));
+        assert_eq!(frame_pixel(&st), rgba(st.set.theme.border));
     }
 }

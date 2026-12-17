@@ -16,7 +16,7 @@
   "tray_ignore": [],
   "bar_left": ["launcher", "sep", "ws", "sep", "weather", "sep", "title"],
   "bar_center": ["clock"],
-  "bar_right": ["tray", "sep", "cpu", "ram", "temp", "sep", "vol", "backlight", "power"],
+  "bar_right": ["tray", "sep", "eq", "sep", "vol", "backlight", "power"],
   "weather": {
     "lat": 21.0285,
     "lon": 105.8542,
