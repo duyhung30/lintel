@@ -2,14 +2,15 @@ use std::fmt::Write as _;
 
 use crate::{
     font::{self, Fonts},
+    icons,
     modules::{Module, StackStr, Ui},
     msg::{Act, Rect, State, TrayItem},
 };
 
 pub struct TrayMod;
 
-const ICON_SZ: i32 = 16;
-const ITEM_GAP: i32 = 4;
+const ICON_SZ: i32 = 18;
+const ITEM_GAP: i32 = 6;
 const TOGGLE_W: i32 = 14;
 
 impl Module for TrayMod {
@@ -67,9 +68,99 @@ fn draw_toggle(ui: &mut Ui<'_, '_>, st: &State, r: Rect, open: bool) {
     ui.zones.push(ui.slot, r, Act::TrayToggle);
 }
 
+pub fn pick_applet_icon(item: &TrayItem, st: &State) -> Option<(&'static [u16; 9], u32)> {
+    let t = &st.set.theme;
+    let id = item.id.to_ascii_lowercase();
+    let title = item.title.to_ascii_lowercase();
+    let icon_name = item.icon_name.to_ascii_lowercase();
+
+    let has = |kw: &str| id.contains(kw) || title.contains(kw) || icon_name.contains(kw);
+
+    // NetworkManager / Wi-Fi / Ethernet
+    if has("nm-")
+        || has("network")
+        || has("wifi")
+        || has("wireless")
+        || has("wired")
+        || has("ethernet")
+        || icon_name.starts_with("eth")
+    {
+        if icon_name.contains("wired")
+            || icon_name.contains("ethernet")
+            || icon_name.starts_with("eth")
+        {
+            return Some((&icons::ICON_ETH, t.text));
+        }
+        if icon_name.contains("no-connection")
+            || icon_name.contains("offline")
+            || icon_name.contains("disconnected")
+            || icon_name.contains("disabled")
+            || icon_name.contains("none")
+            || icon_name.contains("error")
+        {
+            return Some((&icons::ICON_WIFI_OFF, t.dim));
+        }
+        return Some((&icons::ICON_WIFI, t.text));
+    }
+
+    // Blueman / Bluetooth
+    if has("blueman") || has("bluetooth") {
+        if icon_name.contains("disabled")
+            || icon_name.contains("off")
+            || icon_name.contains("offline")
+        {
+            return Some((&icons::ICON_BT_OFF, t.dim));
+        }
+        if icon_name.contains("active")
+            || icon_name.contains("paired")
+            || icon_name.contains("connected")
+        {
+            return Some((&icons::ICON_BT_CONN, t.accent));
+        }
+        return Some((&icons::ICON_BT_ON, t.text));
+    }
+
+    // Fcitx5 / IBus / IME
+    if has("fcitx") || has("ibus") || has("input method") || has("input-keyboard") || has("kbd") {
+        let non_default_layout = !icon_name.is_empty()
+            && (icon_name.contains("unikey")
+                || icon_name.contains("bamboo")
+                || icon_name.contains("viet")
+                || icon_name.contains("globe")
+                || icon_name.contains("pinyin")
+                || icon_name.contains("mozc")
+                || icon_name.contains("hangul")
+                || (!icon_name.contains("keyboard")
+                    && !icon_name.contains("kbd")
+                    && !icon_name.ends_with("-us")));
+        if non_default_layout {
+            return Some((&icons::ICON_IME_GLOBE, t.accent));
+        }
+        return Some((&icons::ICON_IME_KBD, t.text));
+    }
+
+    None
+}
+
 fn draw_tray_item(ui: &mut Ui<'_, '_>, st: &State, item: &TrayItem, r: Rect) {
     if item.icon_w > 0 && item.icon_h > 0 && !item.icon_argb.is_empty() {
-        ui.cv.blit_argb_scaled(r.x, r.y, r.w, r.h, item.icon_w, item.icon_h, &item.icon_argb);
+        let dst_sz = 16;
+        ui.cv.blit_argb_scaled(
+            r.x + (r.w - dst_sz) / 2,
+            r.y + (r.h - dst_sz) / 2,
+            dst_sz,
+            dst_sz,
+            item.icon_w,
+            item.icon_h,
+            &item.icon_argb,
+        );
+        return;
+    }
+
+    if let Some((icon, color)) = pick_applet_icon(item, st) {
+        let ix = r.x + (r.w - 18) / 2;
+        let iy = r.y + (r.h - 18) / 2;
+        icons::draw_icon_9x9_canvas(ui.cv, ix, iy, icon, 2, color);
         return;
     }
 
@@ -105,6 +196,76 @@ mod tests {
     use super::*;
     use crate::{canvas::Canvas, config::Settings, msg::Clock, msg::Vol, zones::Zones};
 
+    fn mk_item(id: &str, title: &str, icon_name: &str) -> TrayItem {
+        TrayItem {
+            id: id.into(),
+            service: ":1.10".into(),
+            path: "/StatusNotifierItem".into(),
+            title: title.into(),
+            icon_name: icon_name.into(),
+            icon_w: 0,
+            icon_h: 0,
+            icon_argb: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn maps_system_applets_to_9x9_icons() {
+        let st = State {
+            set: Settings::default(),
+            clock: Clock::default(),
+            bat: None,
+            cpu: None,
+            ram: None,
+            temp: None,
+            backlight: None,
+            sys_hist: crate::msg::SysHistory::default(),
+            vol: Vol::default(),
+            vol_known: false,
+            ws: Vec::new(),
+            titles: HashMap::new(),
+            popup: None,
+            osd: None,
+            tray_open: true,
+            tray: Vec::new(),
+        };
+
+        assert_eq!(
+            pick_applet_icon(&mk_item("nm-applet", "Network", "nm-signal-75"), &st).unwrap().0,
+            &icons::ICON_WIFI
+        );
+        assert_eq!(
+            pick_applet_icon(&mk_item("nm-applet", "Network", "nm-device-wired"), &st).unwrap().0,
+            &icons::ICON_ETH
+        );
+        assert_eq!(
+            pick_applet_icon(&mk_item("nm-applet", "Network", "nm-no-connection"), &st).unwrap().0,
+            &icons::ICON_WIFI_OFF
+        );
+
+        assert_eq!(
+            pick_applet_icon(&mk_item("blueman", "Bluetooth", "blueman-tray"), &st).unwrap().0,
+            &icons::ICON_BT_ON
+        );
+        assert_eq!(
+            pick_applet_icon(&mk_item("blueman", "Bluetooth", "blueman-active"), &st).unwrap().0,
+            &icons::ICON_BT_CONN
+        );
+        assert_eq!(
+            pick_applet_icon(&mk_item("blueman", "Bluetooth", "blueman-disabled"), &st).unwrap().0,
+            &icons::ICON_BT_OFF
+        );
+
+        assert_eq!(
+            pick_applet_icon(&mk_item("Fcitx", "Input Method", "input-keyboard"), &st).unwrap().0,
+            &icons::ICON_IME_KBD
+        );
+        assert_eq!(
+            pick_applet_icon(&mk_item("Fcitx", "Input Method", "fcitx-unikey"), &st).unwrap().0,
+            &icons::ICON_IME_GLOBE
+        );
+    }
+
     #[test]
     fn measures_and_draws_collapsed_and_expanded_tray() {
         let mut fonts = Fonts::new();
@@ -126,10 +287,11 @@ mod tests {
             tray_open: false,
             tray: vec![
                 TrayItem {
-                    id: "nm".into(),
+                    id: "antigravity".into(),
                     service: ":1.10".into(),
                     path: "/StatusNotifierItem".into(),
-                    title: "Network".into(),
+                    title: "Antigravity".into(),
+                    icon_name: String::new(),
                     icon_w: 2,
                     icon_h: 2,
                     icon_argb: vec![
@@ -137,42 +299,38 @@ mod tests {
                         0xFF, 0xFF, 0xFF, 0xFF,
                     ],
                 },
-                TrayItem {
-                    id: "fcitx".into(),
-                    service: ":1.11".into(),
-                    path: "/StatusNotifierItem".into(),
-                    title: "Fcitx".into(),
-                    icon_w: 0,
-                    icon_h: 0,
-                    icon_argb: Vec::new(),
-                },
+                mk_item("nm-applet", "Network", "nm-signal-100"),
+                mk_item("Fcitx", "Input Method", "fcitx-unikey"),
+                mk_item("blueman", "Bluetooth", "blueman-tray"),
             ],
         };
 
         // Collapsed shows only `<` toggle
         let cw = TrayMod::measure(&st, "DP-1", &fonts, 1, false);
         assert_eq!(cw, TOGGLE_W);
-        let mut buf = vec![0u8; 80 * 32 * 4];
-        let mut cv = Canvas::new(&mut buf, 80, 32, 1, true).unwrap();
+        let mut buf = vec![0u8; 160 * 34 * 4];
+        let mut cv = Canvas::new(&mut buf, 160, 34, 1, true).unwrap();
         cv.fill(st.set.theme.bg);
         let mut zones = Zones::new();
         zones.begin_slot(0);
         let mut ui = Ui { cv: &mut cv, fonts: &mut fonts, zones: &mut zones, slot: 0, scale: 1 };
-        TrayMod::draw(&mut ui, &st, "DP-1", Rect { x: 4, y: 0, w: cw, h: 32 }, false);
-        assert_eq!(zones.hit((10.0, 16.0)), Some(&Act::TrayToggle));
+        TrayMod::draw(&mut ui, &st, "DP-1", Rect { x: 4, y: 0, w: cw, h: 34 }, false);
+        assert_eq!(zones.hit((10.0, 17.0)), Some(&Act::TrayToggle));
 
         // Expanded shows items + trailing `>` toggle
         st.tray_open = true;
         let ew = TrayMod::measure(&st, "DP-1", &fonts, 1, false);
-        assert_eq!(ew, 2 * ICON_SZ + 2 * ITEM_GAP + TOGGLE_W);
+        assert_eq!(ew, 4 * ICON_SZ + 4 * ITEM_GAP + TOGGLE_W);
         zones.clear_all();
         zones.begin_slot(0);
         cv.fill(st.set.theme.bg);
         let mut ui2 = Ui { cv: &mut cv, fonts: &mut fonts, zones: &mut zones, slot: 0, scale: 1 };
-        TrayMod::draw(&mut ui2, &st, "DP-1", Rect { x: 4, y: 0, w: ew, h: 32 }, false);
+        TrayMod::draw(&mut ui2, &st, "DP-1", Rect { x: 4, y: 0, w: ew, h: 34 }, false);
 
-        assert_eq!(zones.hit((10.0, 16.0)), Some(&Act::TrayActivate(0)));
-        assert_eq!(zones.hit((30.0, 16.0)), Some(&Act::TrayActivate(1)));
-        assert_eq!(zones.hit((f64::from(4 + ew - 7), 16.0)), Some(&Act::TrayToggle));
+        assert_eq!(zones.hit((10.0, 17.0)), Some(&Act::TrayActivate(0)));
+        assert_eq!(zones.hit((34.0, 17.0)), Some(&Act::TrayActivate(1)));
+        assert_eq!(zones.hit((58.0, 17.0)), Some(&Act::TrayActivate(2)));
+        assert_eq!(zones.hit((82.0, 17.0)), Some(&Act::TrayActivate(3)));
+        assert_eq!(zones.hit((f64::from(4 + ew - 7), 17.0)), Some(&Act::TrayToggle));
     }
 }

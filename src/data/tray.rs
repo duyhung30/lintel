@@ -251,14 +251,7 @@ fn run_owner_watcher(
     items: &Arc<Mutex<Vec<(String, String)>>>,
     cmd_tx: &Sender<TrayCmd>,
 ) {
-    let Ok(rule) = MatchRule::builder()
-        .msg_type(MsgType::Signal)
-        .interface("org.freedesktop.DBus")
-        .and_then(|b| b.member("NameOwnerChanged"))
-        .map(|b| b.build())
-    else {
-        return;
-    };
+    let rule = MatchRule::builder().msg_type(MsgType::Signal).build();
     let Ok(iter) = MessageIterator::for_match_rule(rule, conn, Some(64)) else {
         return;
     };
@@ -267,21 +260,37 @@ fn run_owner_watcher(
         let Ok(msg) = msg_res else {
             break;
         };
-        let Ok((name, old_owner, new_owner)) = msg.body().deserialize::<(String, String, String)>()
-        else {
-            continue;
-        };
-        if new_owner.is_empty() {
-            let mut removed = false;
-            if let Ok(mut guard) = items.lock() {
-                let before = guard.len();
-                guard
-                    .retain(|(svc, _)| svc != &name && (old_owner.is_empty() || svc != &old_owner));
-                removed = guard.len() != before;
+        let header = msg.header();
+        let iface = header.interface().map(|i| i.as_str());
+        let member = header.member().map(|m| m.as_str());
+        match (iface, member) {
+            (Some("org.freedesktop.DBus"), Some("NameOwnerChanged")) => {
+                let Ok((name, old_owner, new_owner)) =
+                    msg.body().deserialize::<(String, String, String)>()
+                else {
+                    continue;
+                };
+                if new_owner.is_empty() {
+                    let mut removed = false;
+                    if let Ok(mut guard) = items.lock() {
+                        let before = guard.len();
+                        guard.retain(|(svc, _)| {
+                            svc != &name && (old_owner.is_empty() || svc != &old_owner)
+                        });
+                        removed = guard.len() != before;
+                    }
+                    if removed {
+                        let _ = cmd_tx.send(TrayCmd::Refresh);
+                    }
+                }
             }
-            if removed {
+            (
+                Some("org.kde.StatusNotifierItem" | "org.ayatana.StatusNotifierItem"),
+                Some("NewIcon" | "NewStatus"),
+            ) => {
                 let _ = cmd_tx.send(TrayCmd::Refresh);
             }
+            _ => {}
         }
     }
 }
@@ -299,14 +308,8 @@ fn run_client_listener(conn: &Connection, cmd_tx: &Sender<TrayCmd>) {
         }
     }
 
-    let Ok(rule) = MatchRule::builder()
-        .msg_type(MsgType::Signal)
-        .interface("org.kde.StatusNotifierWatcher")
-        .map(|b| b.build())
-    else {
-        return;
-    };
-    let Ok(iter) = MessageIterator::for_match_rule(rule, conn, Some(32)) else {
+    let rule = MatchRule::builder().msg_type(MsgType::Signal).build();
+    let Ok(iter) = MessageIterator::for_match_rule(rule, conn, Some(64)) else {
         return;
     };
 
@@ -315,9 +318,18 @@ fn run_client_listener(conn: &Connection, cmd_tx: &Sender<TrayCmd>) {
             break;
         };
         let header = msg.header();
+        let iface = header.interface().map(|i| i.as_str());
         let member = header.member().map(|m| m.as_str());
-        if matches!(member, Some("StatusNotifierItemRegistered" | "StatusNotifierItemUnregistered"))
-        {
+        if matches!(
+            (iface, member),
+            (
+                Some("org.kde.StatusNotifierWatcher"),
+                Some("StatusNotifierItemRegistered" | "StatusNotifierItemUnregistered")
+            ) | (
+                Some("org.kde.StatusNotifierItem" | "org.ayatana.StatusNotifierItem"),
+                Some("NewIcon" | "NewStatus")
+            )
+        ) {
             let _ = cmd_tx.send(TrayCmd::Refresh);
         }
     }
@@ -441,6 +453,7 @@ fn query_sni_item(
             return QueryResult::Filtered;
         }
 
+        let icon_name = proxy.get_property::<String>("IconName").unwrap_or_default();
         let pixmaps =
             proxy.get_property::<Vec<(i32, i32, Vec<u8>)>>("IconPixmap").unwrap_or_default();
         let (icon_w, icon_h, icon_argb) = pick_best_pixmap(&pixmaps);
@@ -449,6 +462,7 @@ fn query_sni_item(
             service: service.to_string(),
             path: path.to_string(),
             title: title_str,
+            icon_name,
             icon_w,
             icon_h,
             icon_argb,

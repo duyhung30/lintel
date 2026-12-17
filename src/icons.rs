@@ -439,6 +439,123 @@ pub fn draw_icon_7x7_canvas(
     }
 }
 
+pub const ICON_WIFI: [u16; 9] = [
+    0b000000000,
+    0b011111110,
+    0b100000001,
+    0b001111100,
+    0b010000010,
+    0b000111000,
+    0b000000000,
+    0b000010000,
+    0b000000000,
+];
+
+pub const ICON_ETH: [u16; 9] = [
+    0b000111000,
+    0b000101000,
+    0b000111000,
+    0b000010000,
+    0b011111110,
+    0b010000010,
+    0b111000111,
+    0b101000101,
+    0b111000111,
+];
+
+pub const ICON_WIFI_OFF: [u16; 9] = [
+    0b000000000,
+    0b011111110,
+    0b100000001,
+    0b001111100,
+    0b010000010,
+    0b000110101,
+    0b000000010,
+    0b000010101,
+    0b000000000,
+];
+
+pub const ICON_IME_KBD: [u16; 9] = [
+    0b000000000,
+    0b111111111,
+    0b101010101,
+    0b100000001,
+    0b101010101,
+    0b100000001,
+    0b101111101,
+    0b111111111,
+    0b000000000,
+];
+
+pub const ICON_IME_GLOBE: [u16; 9] = [
+    0b001111100,
+    0b010101010,
+    0b101000101,
+    0b101000101,
+    0b111111111,
+    0b101000101,
+    0b101000101,
+    0b010101010,
+    0b001111100,
+];
+
+pub const ICON_BT_ON: [u16; 9] = [
+    0b000010000,
+    0b000011000,
+    0b001010100,
+    0b000111000,
+    0b000010000,
+    0b000111000,
+    0b001010100,
+    0b000011000,
+    0b000010000,
+];
+
+pub const ICON_BT_CONN: [u16; 9] = [
+    0b000010000,
+    0b000011000,
+    0b001010100,
+    0b000111000,
+    0b100010001,
+    0b000111000,
+    0b001010100,
+    0b000011000,
+    0b000010000,
+];
+
+pub const ICON_BT_OFF: [u16; 9] = [
+    0b000010000,
+    0b000011000,
+    0b001010100,
+    0b000111000,
+    0b000010000,
+    0b000110101,
+    0b001010010,
+    0b000010101,
+    0b000010000,
+];
+
+#[cfg_attr(not(feature = "tray"), allow(dead_code))]
+pub fn draw_icon_9x9_canvas(
+    cv: &mut crate::canvas::Canvas<'_>,
+    lx: i32,
+    ly: i32,
+    icon: &[u16; 9],
+    s: i32,
+    argb: u32,
+) {
+    if s <= 0 {
+        return;
+    }
+    for (r, &bits) in icon.iter().enumerate() {
+        for c in 0..9 {
+            if (bits & (0b1_0000_0000 >> c)) != 0 {
+                cv.rect(lx + c * s, ly + (r as i32) * s, s, s, argb);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -512,5 +629,23 @@ mod tests {
         let mut small = vec![0u32; 8 * 8];
         draw_icon_7x7(&mut small, 8, 8, -4, -4, &LOGO_RETICLE, 2, 0xFF11_2233);
         assert!(small.contains(&0xFF11_2233));
+    }
+
+    #[test]
+    fn tray_applet_icons_9x9_valid_and_non_empty() {
+        let icons_9x9 = [
+            ICON_WIFI,
+            ICON_ETH,
+            ICON_WIFI_OFF,
+            ICON_IME_KBD,
+            ICON_IME_GLOBE,
+            ICON_BT_ON,
+            ICON_BT_CONN,
+            ICON_BT_OFF,
+        ];
+        for icon in icons_9x9 {
+            assert!(icon.iter().any(|&row| row != 0));
+            assert!(icon.iter().all(|&row| row <= 0b1_1111_1111));
+        }
     }
 }
