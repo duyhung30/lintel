@@ -130,25 +130,28 @@ fn draw_bat(ui: &mut Ui<'_, '_>, st: &State, r: Rect, vertical: bool, id: &str) 
     let bx = r.x + (r.w - bw) / 2;
     let by = r.y + (r.h - bh) / 2;
 
+    // On a vertical bar the terminal leads: nub on top, body underneath it, so the cell reads like
+    // an upright battery instead of one standing on its terminal.
+    let body_y = if vertical { by + NUB_W } else { by };
     // Body: dark track plus the 1px frame.
     let (body_w, body_h) = if vertical { (BAT_H, BAT_BODY_W) } else { (BAT_BODY_W, BAT_H) };
-    ui.cv.rect(bx, by, body_w, body_h, pal.empty);
-    ui.cv.outline(bx, by, body_w, body_h, 1, pal.border);
+    ui.cv.rect(bx, body_y, body_w, body_h, pal.empty);
+    ui.cv.outline(bx, body_y, body_w, body_h, 1, pal.border);
 
     // Inner track: 44px of charge, growing right on a horizontal bar and upwards on a vertical.
     if filled > 0 {
         if vertical {
-            ui.cv.rect(bx + 1, by + 1 + (INNER_W - filled), BAT_H - 2, filled, pal.fill);
+            ui.cv.rect(bx + 1, body_y + 1 + (INNER_W - filled), BAT_H - 2, filled, pal.fill);
         } else {
             ui.cv.rect(bx + 1, by + 1, filled, BAT_H - 2, pal.fill);
         }
     }
-    let split = if vertical { by + 1 + (INNER_W - filled) } else { bx + 1 + filled };
+    let split = if vertical { body_y + 1 + (INNER_W - filled) } else { bx + 1 + filled };
 
     // Terminal nub: lights up with the fill once the cell is full.
     let nub_col = if pct == 100 { pal.fill } else { pal.border };
     if vertical {
-        ui.cv.rect(bx + (BAT_H - NUB_H) / 2, by + BAT_BODY_W, NUB_H, NUB_W, nub_col);
+        ui.cv.rect(bx + (BAT_H - NUB_H) / 2, by, NUB_H, NUB_W, nub_col);
     } else {
         ui.cv.rect(bx + BAT_BODY_W, by + (BAT_H - NUB_H) / 2, NUB_W, NUB_H, nub_col);
     }
@@ -166,7 +169,7 @@ fn draw_bat(ui: &mut Ui<'_, '_>, st: &State, r: Rect, vertical: bool, id: &str) 
     let tw = font::measure(label.as_str(), TEXT_SCALE);
     let tx = if vertical_label { bx + (BAT_H - tw) / 2 } else { bx + (BAT_BODY_W - tw) / 2 };
     let ty = if vertical_label {
-        by + (BAT_BODY_W - font::height(TEXT_SCALE)) / 2
+        body_y + (BAT_BODY_W - font::height(TEXT_SCALE)) / 2
     } else {
         by + TEXT_PAD_Y
     };
@@ -416,24 +419,25 @@ mod tests {
     }
 
     #[test]
-    fn vertical_cell_grows_upwards_with_the_nub_at_the_bottom() {
+    fn vertical_cell_grows_upwards_with_the_nub_on_top() {
         let st = state(Bat { pct: 50, charging: false });
         let pal = bat_palette(&st.set.theme, st.bat.unwrap());
         let (buf, w, h) = render(&st, true);
         assert_eq!((w, h), (BAT_H, BAT_TOTAL_W));
 
-        // Frame on all sides, nub 8x2 below the body.
-        assert_eq!(px(&buf, w, 0, 0), rgb(pal.border));
-        assert_eq!(px(&buf, w, BAT_H - 1, BAT_BODY_W - 1), rgb(pal.border));
-        assert_eq!(px(&buf, w, BAT_H / 2, BAT_BODY_W + 1), rgb(pal.border));
+        // Nub 8x2 leads the cell, body sits below it, frame on all sides.
+        let body_y = NUB_W;
+        assert_eq!(px(&buf, w, BAT_H / 2, 0), rgb(pal.border), "nub on the first row");
+        assert_eq!(px(&buf, w, 0, body_y), rgb(pal.border));
+        assert_eq!(px(&buf, w, BAT_H - 1, BAT_TOTAL_W - 1), rgb(pal.border));
         // Fill grows from the bottom: the last inner row is filled, the first one empty.
-        assert_eq!(px(&buf, w, 1, BAT_BODY_W - 2), rgb(pal.fill));
-        assert_eq!(px(&buf, w, 1, 1), rgb(pal.empty));
-        // `50` is 14px wide, centred at tx = (22 - 14) / 2 = 4, and ty = (46 - 10) / 2 = 18:
-        // `5` covers 4..9, `0` 12..17. The split sits at the first filled row (y = 23), so the `0`
-        // stem is light above it (y = 22) and dark inside the fill (y = 24).
-        let split_y = 1 + (INNER_W - fill_width(50));
-        assert_eq!(split_y, 23);
+        assert_eq!(px(&buf, w, 1, BAT_TOTAL_W - 2), rgb(pal.fill));
+        assert_eq!(px(&buf, w, 1, body_y + 1), rgb(pal.empty));
+        // `50` is 14px wide, centred at tx = (22 - 14) / 2 = 4, and ty = 2 + (46 - 10) / 2 = 20:
+        // `5` covers 4..9, `0` 12..17. The split sits at the first filled row (y = 25), so the `0`
+        // stem is light above it (y = 24) and dark inside the fill (y = 26).
+        let split_y = body_y + 1 + (INNER_W - fill_width(50));
+        assert_eq!(split_y, 25);
         assert_eq!(px(&buf, w, 12, split_y - 1), rgb(pal.on_empty), "light ink above the fill");
         assert_eq!(px(&buf, w, 12, split_y + 1), rgb(pal.on_fill), "dark ink inside the fill");
     }
