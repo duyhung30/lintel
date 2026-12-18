@@ -180,8 +180,11 @@ fn draw_toggle(ui: &mut Ui<'_, '_>, st: &State, r: Rect, vertical: bool, open: b
     let icon = match (vertical, open) {
         (false, false) => &icons::ICON_TRAY_OPEN_SOLID,
         (false, true) => &icons::ICON_TRAY_CLOSE_SOLID,
-        (true, false) => &icons::ICON_TRAY_DOWN_SOLID,
-        (true, true) => &icons::ICON_TRAY_UP_SOLID,
+        // On a vertical bar the drawer grows *upwards* out of the caret (the items stack above the
+        // toggle), so the closed caret points the way it will expand — up — and the open one points
+        // back down at the bar edge, mirroring the `<` / `>` pair on a horizontal bar.
+        (true, false) => &icons::ICON_TRAY_UP_SOLID,
+        (true, true) => &icons::ICON_TRAY_DOWN_SOLID,
     };
     let color = if open { t.accent } else { t.text };
     let (ink_t, ink_h) = bits_ink(icon, CHEV_SZ);
@@ -526,5 +529,93 @@ mod tests {
             x += iw + ITEM_GAP;
         }
         assert_eq!(zones.hit((f64::from(4 + ew - 7), 17.0)), Some(&Act::TrayToggle));
+    }
+    fn caret_state(open: bool) -> State {
+        State {
+            set: Settings::default(),
+            clock: Clock::default(),
+            bat: None,
+            cpu: None,
+            ram: None,
+            temp: None,
+            backlight: None,
+            sys_hist: crate::msg::SysHistory::default(),
+            vol: Vol::default(),
+            vol_known: false,
+            toggles: Default::default(),
+            idle_inhibit: true,
+            ws: Vec::new(),
+            titles: HashMap::new(),
+            popup: None,
+            osd: None,
+            wx: None,
+            tray_open: open,
+            tray: Vec::new(),
+        }
+    }
+
+    fn render_vertical(st: &State) -> (Vec<u8>, i32, i32) {
+        let mut fonts = Fonts::new();
+        let h = TrayMod::measure(st, "eDP-1", &fonts, 1, true);
+        let w = 34;
+        let mut buf = vec![0u8; (w * h * 4) as usize];
+        let mut zones = Zones::new();
+        {
+            let mut cv = Canvas::new(&mut buf, w, h, 1, true).unwrap();
+            cv.fill(st.set.theme.bg);
+            let mut ui =
+                Ui { cv: &mut cv, fonts: &mut fonts, zones: &mut zones, slot: 0, scale: 1 };
+            TrayMod::draw(&mut ui, st, "eDP-1", Rect { x: 0, y: 0, w, h }, true);
+        }
+        (buf, w, h)
+    }
+
+    /// Lit pixels per row of the caret, top to bottom.
+    fn row_widths(buf: &[u8], w: i32, h: i32, bg: [u8; 3]) -> Vec<usize> {
+        (0..h).map(|y| (0..w).filter(|&x| px(buf, w, x, y) != bg).count()).collect()
+    }
+
+    fn px(buf: &[u8], w: i32, x: i32, y: i32) -> [u8; 3] {
+        let i = ((y * w + x) * 4) as usize;
+        [buf[i + 2], buf[i + 1], buf[i]]
+    }
+
+    fn rgb(argb: u32) -> [u8; 3] {
+        [(argb >> 16) as u8, (argb >> 8) as u8, argb as u8]
+    }
+
+    #[test]
+    fn closed_vertical_caret_points_up_so_it_opens_the_way_the_drawer_grows() {
+        let st = caret_state(false);
+        let (buf, w, h) = render_vertical(&st);
+        assert_eq!((w, h), (34, TOGGLE_W));
+
+        let widths = row_widths(&buf, w, h, rgb(st.set.theme.bg));
+        let first = widths.iter().position(|&c| c > 0).expect("caret has ink");
+        let last = widths.iter().rposition(|&c| c > 0).expect("caret has ink");
+        // A triangle pointing up is narrow at the top and widest at the bottom.
+        assert!(widths[first] < widths[last], "wide end must sit at the bottom: {widths:?}");
+    }
+
+    #[test]
+    fn open_vertical_caret_points_down_and_lights_up() {
+        let mut st = caret_state(true);
+        st.tray = vec![mk_item("nm-applet", "Network", "nm-signal-75")];
+        let (buf, w, h) = render_vertical(&st);
+        assert_eq!(h, TrayMod::measure(&st, "eDP-1", &Fonts::new(), 1, true));
+
+        // The toggle owns the last `TOGGLE_W` rows of the open drawer.
+        let top = h - TOGGLE_W;
+        let widths: Vec<usize> = (0..TOGGLE_W)
+            .map(|y| (0..w).filter(|&x| px(&buf, w, x, top + y) != rgb(st.set.theme.bg)).count())
+            .collect();
+        let first = widths.iter().position(|&c| c > 0).expect("caret has ink");
+        let last = widths.iter().rposition(|&c| c > 0).expect("caret has ink");
+        assert!(widths[first] > widths[last], "wide end must sit on top: {widths:?}");
+        // Open caret takes the accent, so the drawer visibly points back where it came from.
+        let bg = rgb(st.set.theme.bg);
+        let y = (0..TOGGLE_W).find(|&y| widths[y as usize] > 0).unwrap();
+        let x = (0..w).find(|&x| px(&buf, w, x, top + y) != bg).unwrap();
+        assert_eq!(px(&buf, w, x, top + y), rgb(st.set.theme.accent));
     }
 }
