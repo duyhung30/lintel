@@ -750,6 +750,18 @@ impl App {
         crate::spawn::detached(&cmd);
     }
 
+    /// Right click on the vertical clock: swap `HH`/`MM` for `dd`/`mm`/`yy`. Horizontal bars show
+    /// the date beside the time already, so the flag is inert there.
+    pub fn toggle_clock_date(&mut self) {
+        if !self.st.set.bar_pos.is_vertical() {
+            return;
+        }
+        self.st.clock_date = !self.st.clock_date;
+        // The pill gains a line (30px -> 42px); `try_partial_redraw` refuses to patch a rect that
+        // moved, so the bar repaints in full and every module below keeps its place.
+        self.mark_module_dirty(DIRTY_CLOCK);
+    }
+
     pub fn step_cal_month(&mut self, delta: i8) {
         if let Some(pop_st) = self.st.popup.as_mut() {
             if pop_st.kind == "cal" {

@@ -23,6 +23,8 @@ pub struct ShotArgs {
     pub popup: Option<&'static str>,
     /// Pretend no MPRIS player is running, so `--popup cc` can preview the shorter layout.
     pub no_media: bool,
+    /// Preview the vertical clock's date view (`dd` / `mm` / `yy`) instead of the time.
+    pub clock_date: bool,
 }
 
 const POPUP_KINDS: [&str; 5] = ["cc", "cal", "sys", "sound", "wx"];
@@ -35,6 +37,7 @@ pub fn parse_shot_args(args: &[String]) -> Result<Option<ShotArgs>, String> {
     let mut pos: Option<BarPos> = None;
     let mut popup: Option<&'static str> = None;
     let mut no_media = false;
+    let mut clock_date = false;
 
     let mut i = 1;
     while i < args.len() {
@@ -81,12 +84,22 @@ pub fn parse_shot_args(args: &[String]) -> Result<Option<ShotArgs>, String> {
                 );
             }
             "--no-media" => no_media = true,
+            "--clock-date" => clock_date = true,
             other => return Err(format!("unknown argument '{other}'")),
         }
         i += 1;
     }
 
-    Ok(out_path.map(|out_path| ShotArgs { out_path, width, height, scale, pos, popup, no_media }))
+    Ok(out_path.map(|out_path| ShotArgs {
+        out_path,
+        width,
+        height,
+        scale,
+        pos,
+        popup,
+        no_media,
+        clock_date,
+    }))
 }
 
 pub fn render_shot(args: &ShotArgs) -> Result<(i32, i32), Box<dyn std::error::Error>> {
@@ -112,6 +125,7 @@ pub fn render_shot(args: &ShotArgs) -> Result<(i32, i32), Box<dyn std::error::Er
     if args.no_media {
         st.cc.probe.media = None;
     }
+    st.clock_date = args.clock_date;
 
     let (w, h) = match args.popup {
         Some(kind) => {
@@ -148,6 +162,7 @@ fn fixture_state(set: Settings) -> State {
     State {
         set,
         clock: Clock { year: 2026, month: 11, day: 13, weekday: 5, h: 0, m: 21, s: 0 },
+        clock_date: false,
         bat: Some(Bat { pct: 84, charging: false }),
         cpu: Some(Cpu { pct: 1 }),
         ram: Some(Ram { pct: 13, used_mb: 4200, total_mb: 31744 }),

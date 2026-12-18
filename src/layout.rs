@@ -340,6 +340,7 @@ mod tests {
         State {
             set,
             clock: Clock::default(),
+            clock_date: false,
             bat: None,
             cpu: None,
             ram: None,
@@ -401,6 +402,7 @@ mod tests {
         let st = State {
             set,
             clock: Clock { year: 2026, month: 12, day: 16, weekday: 3, h: 22, m: 50, s: 10 },
+            clock_date: false,
             bat: Some(Bat { pct: 88, charging: false }),
             cpu: Some(Cpu { pct: 23 }),
             ram: None,
@@ -459,6 +461,7 @@ mod tests {
         let mut st = State {
             set,
             clock: Clock { year: 2026, month: 12, day: 16, weekday: 3, h: 12, m: 34, s: 0 },
+            clock_date: false,
             bat: Some(Bat { pct: 80, charging: false }),
             cpu: Some(Cpu { pct: 12 }),
             ram: None,

@@ -101,6 +101,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut st = State {
         set,
         clock: Clock::now(),
+        clock_date: false,
         bat,
         cpu: None,
         ram,

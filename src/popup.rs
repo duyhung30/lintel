@@ -986,6 +986,7 @@ mod tests {
         let mut st = State {
             set: Settings::default(),
             clock: Clock { year: 2026, month: 12, day: 16, weekday: 3, h: 23, m: 10, s: 0 },
+            clock_date: false,
             bat: None,
             cpu: Some(Cpu { pct: 12 }),
             ram: Some(Ram { pct: 42, used_mb: 4200, total_mb: 31744 }),
@@ -1079,6 +1080,7 @@ mod tests {
         State {
             set: Settings::default(),
             clock: Clock::default(),
+            clock_date: false,
             bat: None,
             cpu: None,
             ram: None,

@@ -306,6 +306,10 @@ pub struct OsdState {
 pub struct State {
     pub set: Settings,
     pub clock: Clock,
+    /// On a vertical bar the clock shows `HH`/`MM`; a right click swaps that for the date, one
+    /// field per line (`dd` / `mm` / `yy`). Horizontal bars always show both, so this is inert
+    /// there.
+    pub clock_date: bool,
     pub bat: Option<Bat>,
     pub cpu: Option<Cpu>,
     pub ram: Option<Ram>,

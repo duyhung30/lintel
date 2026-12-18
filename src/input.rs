@@ -316,6 +316,13 @@ impl PointerHandler for App {
                     {
                         // Right click on the volume chip = mute toggle.
                         self.vol_ctrl.send(VolCmd::MuteToggle);
+                    } else if *button == BTN_RIGHT
+                        && matches!(hit, Some((Act::PopupToggle("cal"), _)))
+                    {
+                        // Right click on the clock: on a vertical bar this swaps the time for the
+                        // stacked `dd`/`mm`/`yy` date (a no-op on a horizontal bar, which already
+                        // shows both).
+                        self.toggle_clock_date();
                     } else if *button == BTN_RIGHT && matches!(hit, Some((Act::SunsetToggle, _))) {
                         // Right click on the sunset chip = swap auto/forced-night.
                         self.cycle_sunset_mode();

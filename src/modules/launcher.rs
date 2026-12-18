@@ -71,6 +71,7 @@ mod tests {
         State {
             set,
             clock: Clock::default(),
+            clock_date: false,
             bat: None,
             cpu: None,
             ram: None,

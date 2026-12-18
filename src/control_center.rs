@@ -1248,6 +1248,7 @@ mod tests {
         let mut st = State {
             set: Settings::default(),
             clock: crate::msg::Clock::default(),
+            clock_date: false,
             bat: Some(Bat { pct: 84, charging: true }),
             cpu: Some(crate::msg::Cpu { pct: 7 }),
             ram: None,

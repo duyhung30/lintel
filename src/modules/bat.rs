@@ -245,6 +245,7 @@ mod tests {
         State {
             set: Settings::default(),
             clock: Clock::default(),
+            clock_date: false,
             bat: Some(bat),
             cpu: None,
             ram: None,
