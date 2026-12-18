@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 use crate::{
     font::Fonts,
     icons,
-    modules::{Module, StackStr, Ui},
+    modules::{pill_box, Module, StackStr, Ui},
     msg::{Act, Rect, State},
     weather::WxIcon,
 };
@@ -14,7 +14,6 @@ use crate::{
 pub struct WeatherMod;
 
 const PILL_W: i32 = 54;
-const PILL_H: i32 = 22;
 const ICON_SCALE: i32 = 2;
 const ICON_BOX: i32 = 9 * ICON_SCALE;
 const ICON_X: i32 = 5;
@@ -91,8 +90,7 @@ impl Module for WeatherMod {
         }
 
         // Framed pill: theme panel with a border that lights up to `accent` while open.
-        let h = PILL_H.min(r.h - 4).max(18);
-        let y = r.y + (r.h - h) / 2;
+        let (y, h) = pill_box(r);
         ui.cv.rect(r.x, y, PILL_W, h, t.panel);
         ui.cv.outline(r.x, y, PILL_W, h, 1, frame);
         icons::draw_icon_9x9_canvas(

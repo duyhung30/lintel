@@ -73,6 +73,31 @@ pub trait Module {
     fn draw(ui: &mut Ui<'_, '_>, st: &State, out_name: &str, r: Rect, vertical: bool);
 }
 
+/// Height of the framed bar pills (`weather`, `vol`, `backlight`): the panel is 22px tall, centred
+/// in the module rect, so every framed element on the bar shares one height.
+pub const PILL_H: i32 = 22;
+
+/// Horizontal air inside a pill between its frame and the first glyph/icon.
+pub const PILL_PAD_X: i32 = 5;
+
+/// Air between a pill's icon and its label.
+pub const PILL_GAP: i32 = 4;
+
+/// `(top, height)` of a pill inside a module rect: 22px, centred, never taller than the bar minus
+/// its 2px rule, and never shorter than the 18px icon it has to hold.
+pub fn pill_box(r: Rect) -> (i32, i32) {
+    let h = PILL_H.min(r.h - 4).max(18);
+    (r.y + (r.h - h) / 2, h)
+}
+
+/// Air between the `9x9` art and the percentage on a vertical bar (`vol`, `backlight`). The two
+/// lines are stacked along the bar, so this is the only gap the pair gets inside its own box.
+pub const STACK_GAP: i32 = 5;
+
+/// Padding above and below an icon-over-label stack on a vertical bar. It is what separates two
+/// such modules from each other and from the `sep` rule between them (`GAP_MOD + 2 * STACK_PAD`).
+pub const STACK_PAD: i32 = 3;
+
 /// Side of the toggle art bitmaps (`8x8` rows of `u8`).
 pub const TOGGLE_ICON_W: u8 = 8;
 
