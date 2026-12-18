@@ -16,12 +16,28 @@
   "tray_ignore": [],
   "bar_left": ["launcher", "sep", "ws", "sep", "weather", "sep", "title"],
   "bar_center": ["clock"],
-  "bar_right": ["tray", "sep", "eq", "sep", "vol", "backlight", "power"],
+  "bar_right": [
+    "tray",
+    "sep",
+    "caffeine",
+    "sunset",
+    "sep",
+    "eq",
+    "sep",
+    "vol",
+    "backlight",
+    "power"
+  ],
   "weather": {
     "lat": 21.0285,
     "lon": 105.8542,
     "city": "HA NOI",
     "refresh_mins": 15
+  },
+  "sunset": {
+    "cmd": "wlsunset",
+    "day_temp": 6500,
+    "night_temp": 3500
   },
   "theme": {
     "bg": "#0e0e0e",

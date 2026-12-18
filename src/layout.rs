@@ -29,6 +29,8 @@ pub const DIRTY_TEMP: u16 = 1 << 8;
 pub const DIRTY_BACKLIGHT: u16 = 1 << 9;
 pub const DIRTY_WEATHER: u16 = 1 << 10;
 pub const DIRTY_EQ: u16 = 1 << 11;
+pub const DIRTY_CAFFEINE: u16 = 1 << 12;
+pub const DIRTY_SUNSET: u16 = 1 << 13;
 pub const DIRTY_ALL: u16 = 0xFFFF;
 
 pub fn module_dirty_bit(id: &str) -> u16 {
@@ -45,6 +47,8 @@ pub fn module_dirty_bit(id: &str) -> u16 {
         "tray" => DIRTY_TRAY,
         "weather" => DIRTY_WEATHER,
         "eq" => DIRTY_EQ,
+        "caffeine" => DIRTY_CAFFEINE,
+        "sunset" => DIRTY_SUNSET,
         _ => 0,
     }
 }
@@ -344,6 +348,8 @@ mod tests {
             sys_hist: SysHistory::default(),
             vol: Vol::default(),
             vol_known: false,
+            toggles: Default::default(),
+            idle_inhibit: true,
             ws: Vec::new(),
             titles: HashMap::new(),
             popup: None,
@@ -402,6 +408,8 @@ mod tests {
             sys_hist: SysHistory::default(),
             vol: Vol::default(),
             vol_known: false,
+            toggles: Default::default(),
+            idle_inhibit: true,
             ws: Vec::new(),
             titles: HashMap::new(),
             popup: None,
@@ -457,6 +465,8 @@ mod tests {
             sys_hist: SysHistory::default(),
             vol: Vol::default(),
             vol_known: false,
+            toggles: Default::default(),
+            idle_inhibit: true,
             ws: Vec::new(),
             titles: HashMap::new(),
             popup: None,

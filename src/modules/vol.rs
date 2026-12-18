@@ -127,6 +127,8 @@ mod tests {
             sys_hist: SysHistory::default(),
             vol: mk_vol(60, false),
             vol_known: true,
+            toggles: Default::default(),
+            idle_inhibit: true,
             ws: Vec::new(),
             titles: HashMap::new(),
             popup: None,

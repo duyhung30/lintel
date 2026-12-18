@@ -117,6 +117,8 @@ mod tests {
             sys_hist: SysHistory::default(),
             vol: Vol::default(),
             vol_known: false,
+            toggles: Default::default(),
+            idle_inhibit: true,
             ws: vec![
                 Workspace {
                     id: 10,

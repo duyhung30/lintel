@@ -228,6 +228,19 @@ pub struct Workspace {
     pub urgent: bool,
 }
 
+/// The two clickable on/off chips. `Copy` and `Eq` so a redraw only marks dirty when a toggle
+/// really flipped, the same gating the data readers use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Toggles {
+    /// An idle inhibitor lives on the bar surface, so hypridle/swayidle never see idleness.
+    pub caffeine: bool,
+    /// A `wlsunset` child is applying a gamma ramp.
+    pub sunset: bool,
+    /// Forced-night mode: `wlsunset` is pinned to the night temperature instead of following the
+    /// sun. Only meaningful while `sunset` is on.
+    pub sunset_night: bool,
+}
+
 #[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Act {
@@ -247,6 +260,10 @@ pub enum Act {
     WsStep(i8),
     Launch,
     BacklightStep(i8),
+    /// Left click on the caffeine chip: create/destroy the idle inhibitor.
+    CaffeineToggle,
+    /// Left click on the sunset chip: start/stop the gamma daemon.
+    SunsetToggle,
     #[cfg(feature = "tray")]
     TrayToggle,
     #[cfg(feature = "tray")]
@@ -292,6 +309,10 @@ pub struct State {
     pub sys_hist: SysHistory,
     pub vol: Vol,
     pub vol_known: bool,
+    pub toggles: Toggles,
+    /// The compositor exposed `zwp_idle_inhibit_manager_v1`; without it the caffeine chip
+    /// collapses instead of offering a button that cannot work.
+    pub idle_inhibit: bool,
     pub ws: Vec<Workspace>,
     pub titles: HashMap<String, String>,
     pub popup: Option<PopupState>,

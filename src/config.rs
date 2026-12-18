@@ -182,6 +182,49 @@ impl WeatherCfg {
     }
 }
 
+/// The `sunset` chip drives an external gamma daemon (`wlsunset` by default). Keeping the colour
+/// maths out of the bar means no per-output LUT, no `wlr-gamma-control` binding and no re-apply
+/// on hotplug; the chip only owns the child process' lifetime.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct SunsetCfg {
+    /// Binary to drive (swap in `gammastep` or a wrapper script).
+    pub cmd: String,
+    /// Daytime colour temperature, passed as `-T` (wlsunset's high bound).
+    pub day_temp: u16,
+    /// Night colour temperature, passed as `-t` (wlsunset's low bound).
+    pub night_temp: u16,
+    /// Observing latitude; `None` falls back to `weather.lat`.
+    pub lat: Option<f64>,
+    /// Observing longitude; `None` falls back to `weather.lon`.
+    pub lon: Option<f64>,
+}
+
+impl Default for SunsetCfg {
+    fn default() -> Self {
+        Self { cmd: "wlsunset".into(), day_temp: 6500, night_temp: 3500, lat: None, lon: None }
+    }
+}
+
+impl SunsetCfg {
+    /// Coordinates to pass to the daemon, falling back to the weather location so the two places
+    /// in the config cannot disagree.
+    pub fn coords(&self, weather: &WeatherCfg) -> (f64, f64) {
+        (self.lat.unwrap_or(weather.lat), self.lon.unwrap_or(weather.lon))
+    }
+
+    /// `-t`/`-T` bounds for the current mode. Forced night keeps the two ends 1 K apart because
+    /// `wlsunset` rejects a high bound that is not strictly above the low one ("high temp must be
+    /// higher than low temp"); a 1 K span puts the whole schedule on the night colour.
+    pub fn temps(&self, night_only: bool) -> (u16, u16) {
+        if night_only {
+            (self.night_temp, self.night_temp.saturating_add(1))
+        } else {
+            (self.night_temp, self.day_temp)
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -207,6 +250,7 @@ pub struct Settings {
     pub theme: Theme,
     pub popup: HashMap<String, String>,
     pub weather: WeatherCfg,
+    pub sunset: SunsetCfg,
 }
 
 impl Default for Settings {
@@ -240,6 +284,9 @@ impl Default for Settings {
             bar_right: vec![
                 "tray".to_string(),
                 "sep".to_string(),
+                "caffeine".to_string(),
+                "sunset".to_string(),
+                "sep".to_string(),
                 "eq".to_string(),
                 "sep".to_string(),
                 "vol".to_string(),
@@ -256,6 +303,7 @@ impl Default for Settings {
             tray_ignore: Vec::new(),
             theme: Theme::default(),
             weather: WeatherCfg::default(),
+            sunset: SunsetCfg::default(),
             popup,
         }
     }
@@ -656,6 +704,25 @@ mod tests {
     }
 
     #[test]
+    fn sunset_reuses_the_weather_coordinates_and_pins_night() {
+        let mut cfg = SunsetCfg::default();
+        let wx = WeatherCfg::default();
+        assert_eq!(cfg.coords(&wx), (21.0285, 105.8542));
+        assert_eq!(cfg.temps(false), (3500, 6500));
+        assert_eq!(cfg.temps(true), (3500, 3501));
+
+        cfg.lat = Some(10.0);
+        cfg.lon = Some(106.0);
+        assert_eq!(cfg.coords(&wx), (10.0, 106.0));
+
+        let parsed = Settings::from_json_str(r#"{"sunset":{"night_temp":3000}}"#);
+        assert_eq!(parsed.sunset.night_temp, 3000);
+        assert_eq!(parsed.sunset.day_temp, 6500);
+        assert_eq!(parsed.sunset.cmd, "wlsunset");
+        assert_eq!(parsed.sunset.lat, None);
+    }
+
+    #[test]
     fn deserializes_example_config() {
         let raw = include_str!("../config.example.json");
         let s = Settings::from_json_str(raw);
@@ -672,7 +739,24 @@ mod tests {
         assert_eq!(s.launcher_logo, "kai");
         assert_eq!(s.bar_left, vec!["launcher", "sep", "ws", "sep", "weather", "sep", "title"]);
         assert_eq!(s.bar_center, vec!["clock"]);
-        assert_eq!(s.bar_right, vec!["tray", "sep", "eq", "sep", "vol", "backlight", "power"]);
+        assert_eq!(
+            s.bar_right,
+            vec![
+                "tray",
+                "sep",
+                "caffeine",
+                "sunset",
+                "sep",
+                "eq",
+                "sep",
+                "vol",
+                "backlight",
+                "power"
+            ]
+        );
+        assert_eq!(s.sunset, SunsetCfg::default());
+        assert!(s.has_module("caffeine"));
+        assert!(s.has_module("sunset"));
         assert_eq!(s.popup.get("vol").map(String::as_str), Some("sound"));
         assert!(s.has_module("eq"));
         assert!(s.has_sys_monitor());

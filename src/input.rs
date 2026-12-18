@@ -117,6 +117,8 @@ impl App {
                 let cmd = self.st.set.launcher_cmd.clone();
                 spawn_detached(&cmd);
             }
+            Act::CaffeineToggle => self.toggle_caffeine(),
+            Act::SunsetToggle => self.toggle_sunset(),
             Act::BacklightStep(delta) => {
                 if delta != 0 {
                     crate::data::sysfs::adjust_backlight(delta);
@@ -263,6 +265,9 @@ impl PointerHandler for App {
                     {
                         // Right click on the volume chip = mute toggle.
                         self.vol_ctrl.send(VolCmd::MuteToggle);
+                    } else if *button == BTN_RIGHT && matches!(hit, Some((Act::SunsetToggle, _))) {
+                        // Right click on the sunset chip = swap auto/forced-night.
+                        self.cycle_sunset_mode();
                     } else if (*button == BTN_RIGHT || *button == BTN_MIDDLE)
                         && matches!(hit, Some((Act::PopupToggle("wx"), _)))
                     {

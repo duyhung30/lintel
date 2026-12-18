@@ -831,6 +831,25 @@ pub const ICON_WX_NIGHT: [u16; 9] = [
     0b000000000,
 ];
 
+/// Caffeine chip, idle: the mug alone. Turning it on lights the two steam wisps and fills the cup.
+pub const ICON_CAF_OFF: [u8; 8] = [
+    0b00000000, 0b00000000, 0b00000000, 0b11111100, 0b10000111, 0b10000101, 0b10000111, 0b01111000,
+];
+
+pub const ICON_CAF_ON: [u8; 8] = [
+    0b00101000, 0b01010000, 0b00000000, 0b11111100, 0b11111111, 0b11111101, 0b11111111, 0b01111000,
+];
+
+/// Sunset chip, idle: a bare sun over the horizon. On adds the rays and the lit sun, so the
+/// on/off state reads even in a monochrome palette.
+pub const ICON_SUNSET_OFF: [u8; 8] = [
+    0b00000000, 0b00000000, 0b00011000, 0b00100100, 0b00100100, 0b11111111, 0b00000000, 0b00111100,
+];
+
+pub const ICON_SUNSET_ON: [u8; 8] = [
+    0b00000000, 0b01000010, 0b00011000, 0b10111101, 0b00111100, 0b11111111, 0b00000000, 0b01111110,
+];
+
 pub const ICON_BAT_CRIT: [u16; 7] = [
     0b011111111100,
     0b100000000010,
@@ -1001,6 +1020,16 @@ mod tests {
             ICON_BL_MID,
             ICON_BL_HIGH,
         ];
+
+        // `u8` rows cover the 8 columns by construction, so only the silhouettes are worth
+        // asserting: enough lit rows to read, and a state that actually changes.
+        let icons_8x8 = [ICON_CAF_OFF, ICON_CAF_ON, ICON_SUNSET_OFF, ICON_SUNSET_ON];
+        for icon in icons_8x8 {
+            assert_eq!(icon.len(), 8);
+            assert!(icon.iter().filter(|&&row| row != 0).count() >= 3);
+        }
+        assert_ne!(ICON_CAF_OFF, ICON_CAF_ON);
+        assert_ne!(ICON_SUNSET_OFF, ICON_SUNSET_ON);
         for icon in icons_9x9 {
             assert!(icon.iter().any(|&row| row != 0));
             assert!(icon.iter().all(|&row| row <= 0b1_1111_1111));

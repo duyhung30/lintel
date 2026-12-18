@@ -36,6 +36,7 @@ use smithay_client_toolkit::{
     shm::Shm,
 };
 use wayland_client::{globals::registry_queue_init, Connection};
+use wayland_protocols::wp::idle_inhibit::zv1::client::zwp_idle_inhibit_manager_v1::ZwpIdleInhibitManagerV1;
 
 use crate::{
     app::App,
@@ -96,7 +97,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         sys_hist.push_temp(t.celsius);
     }
 
-    let st = State {
+    let mut st = State {
         set,
         clock: Clock::now(),
         bat,
@@ -107,6 +108,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         sys_hist,
         vol: Vol::default(),
         vol_known: false,
+        toggles: Default::default(),
+        idle_inhibit: false,
         ws: Vec::new(),
         titles: HashMap::new(),
         popup: None,
@@ -130,6 +133,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let registry_state = RegistryState::new(&globals);
     let output_state = OutputState::new(&globals, &qh);
     let seat_state = SeatState::new(&globals, &qh);
+    // Optional: without it the caffeine chip collapses instead of offering a dead button.
+    let idle_inhibit_mgr = globals.bind::<ZwpIdleInhibitManagerV1, _, _>(&qh, 1..=1, ()).ok();
+    st.idle_inhibit = idle_inhibit_mgr.is_some();
 
     let mut event_loop: EventLoop<App> = EventLoop::try_new()?;
     let loop_handle = event_loop.handle();
@@ -172,6 +178,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         vol_ctrl,
         #[cfg(feature = "tray")]
         tray_ctrl,
+        idle_inhibit_mgr,
+        idle_inhibitor: None,
+        sunset_child: None,
+        sunset_token: None,
         clock_token: None,
         sys_token: None,
         bl_token: None,

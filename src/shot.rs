@@ -5,7 +5,10 @@ use crate::{
     config::{BarPos, Settings},
     font::Fonts,
     layout,
-    msg::{AudioSink, Backlight, Bat, Clock, Cpu, Ram, State, SysHistory, Temp, Vol, Workspace},
+    msg::{
+        AudioSink, Backlight, Bat, Clock, Cpu, Ram, State, SysHistory, Temp, Toggles, Vol,
+        Workspace,
+    },
     zones::Zones,
 };
 
@@ -116,6 +119,8 @@ fn fixture_state(set: Settings) -> State {
             }],
         },
         vol_known: true,
+        toggles: Toggles { caffeine: true, sunset: true, sunset_night: false },
+        idle_inhibit: true,
         ws: vec![
             Workspace {
                 id: 1,

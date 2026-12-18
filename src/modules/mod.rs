@@ -1,11 +1,13 @@
 pub mod backlight;
 pub mod bat;
+pub mod caffeine;
 pub mod clock;
 pub mod cpu;
 pub mod eq;
 pub mod launcher;
 pub mod ram;
 pub mod sep;
+pub mod sunset;
 pub mod temp;
 pub mod title;
 #[cfg(feature = "tray")]
@@ -22,7 +24,9 @@ use std::{
 
 use crate::{
     canvas::Canvas,
+    config::mix,
     font::Fonts,
+    icons,
     msg::{Act, Rect, State},
     zones::Zones,
 };
@@ -67,6 +71,66 @@ pub trait Module {
     const ID: &'static str;
     fn measure(st: &State, out_name: &str, f: &Fonts, scale: i32, vertical: bool) -> i32;
     fn draw(ui: &mut Ui<'_, '_>, st: &State, out_name: &str, r: Rect, vertical: bool);
+}
+
+/// Side of the toggle art bitmaps (`8x8` rows of `u8`).
+pub const TOGGLE_ICON_W: u8 = 8;
+
+/// Scale the chip art is painted at (`8x8` -> `16x16px`).
+pub const TOGGLE_ICON_SCALE: i32 = 2;
+
+/// Air between the 1px chip frame and the art. The toggle glyphs light their outermost row/column
+/// (the mug's handle, the sunset horizon), so anything below 2px reads as the icon spilling over
+/// the frame.
+pub const TOGGLE_PAD: i32 = 2;
+
+/// Side of the square the on/off chips (`caffeine`, `sunset`) occupy: frame + pad + art + pad +
+/// frame (`1 + 2 + 16 + 2 + 1 = 22px`, the height every framed module on the bar shares). Both
+/// modules measure and draw from this one number so the box never drifts from the ink.
+pub const TOGGLE_BOX: i32 = TOGGLE_ICON_W as i32 * TOGGLE_ICON_SCALE + 2 * TOGGLE_PAD + 2;
+
+/// Paint one on/off chip: `theme.panel` fill, a 1px frame that lights to `theme.accent` while the
+/// toggle is live (the same feedback the clock/eq/weather chips give for their popups) and the art
+/// in `ink`, centred in the box.
+pub fn draw_toggle_chip(
+    ui: &mut Ui<'_, '_>,
+    st: &State,
+    r: Rect,
+    on: bool,
+    icon: &[u8; TOGGLE_ICON_W as usize],
+    ink: u32,
+) {
+    let t = &st.set.theme;
+    // The layout hands a module the full bar thickness (34px horizontally, the bar height
+    // vertically), so the chip has to paint its own `TOGGLE_BOX` square centred on both axes.
+    // Framing `r` directly left an empty band above and below the art.
+    let bw = TOGGLE_BOX.min(r.w);
+    let bh = TOGGLE_BOX.min(r.h);
+    let bx = r.x + (r.w - bw) / 2;
+    let by = r.y + (r.h - bh) / 2;
+    ui.cv.rect(bx, by, bw, bh, t.panel);
+    ui.cv.outline(bx, by, bw, bh, 1, if on { t.accent } else { t.border });
+    // `draw_bits_canvas` reads `u16` rows; the toggle art is `u8`, so widen on the stack.
+    let mut rows = [0u16; TOGGLE_ICON_W as usize];
+    for (dst, src) in rows.iter_mut().zip(icon.iter()) {
+        *dst = u16::from(*src);
+    }
+    let art = i32::from(TOGGLE_ICON_W) * TOGGLE_ICON_SCALE;
+    icons::draw_bits_canvas(
+        ui.cv,
+        bx + (bw - art) / 2,
+        by + (bh - art) / 2,
+        TOGGLE_ICON_W,
+        &rows,
+        TOGGLE_ICON_SCALE,
+        ink,
+    );
+}
+
+/// Ink for a chip that is off: `theme.text` pulled towards the panel, so the control stays visible
+/// without competing with the live modules next to it.
+pub fn toggle_off_ink(st: &State) -> u32 {
+    mix(st.set.theme.text, st.set.theme.panel, 55)
 }
 
 pub fn popup_action_for(st: &State, mod_id: &str) -> Option<Act> {
@@ -198,6 +262,10 @@ pub fn measure_module(
         bat::PowerMod::ID => bat::PowerMod::measure(st, out_name, f, scale, vertical),
         cpu::CpuMod::ID => cpu::CpuMod::measure(st, out_name, f, scale, vertical),
         eq::EqMod::ID => eq::EqMod::measure(st, out_name, f, scale, vertical),
+        caffeine::CaffeineMod::ID => {
+            caffeine::CaffeineMod::measure(st, out_name, f, scale, vertical)
+        }
+        sunset::SunsetMod::ID => sunset::SunsetMod::measure(st, out_name, f, scale, vertical),
         ram::RamMod::ID => ram::RamMod::measure(st, out_name, f, scale, vertical),
         temp::TempMod::ID => temp::TempMod::measure(st, out_name, f, scale, vertical),
         backlight::BacklightMod::ID => {
@@ -234,6 +302,8 @@ pub fn draw_module(
         bat::PowerMod::ID => bat::PowerMod::draw(ui, st, out_name, r, vertical),
         cpu::CpuMod::ID => cpu::CpuMod::draw(ui, st, out_name, r, vertical),
         eq::EqMod::ID => eq::EqMod::draw(ui, st, out_name, r, vertical),
+        caffeine::CaffeineMod::ID => caffeine::CaffeineMod::draw(ui, st, out_name, r, vertical),
+        sunset::SunsetMod::ID => sunset::SunsetMod::draw(ui, st, out_name, r, vertical),
         ram::RamMod::ID => ram::RamMod::draw(ui, st, out_name, r, vertical),
         temp::TempMod::ID => temp::TempMod::draw(ui, st, out_name, r, vertical),
         backlight::BacklightMod::ID => backlight::BacklightMod::draw(ui, st, out_name, r, vertical),

@@ -79,6 +79,8 @@ mod tests {
             sys_hist: SysHistory::default(),
             vol: Default::default(),
             vol_known: false,
+            toggles: Default::default(),
+            idle_inhibit: true,
             ws: Vec::new(),
             titles: HashMap::new(),
             popup: None,
