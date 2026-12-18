@@ -202,7 +202,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     app.request_weather();
 
     if app.bat_reader.is_some() {
-        let bat_timer = Timer::from_duration(Duration::from_secs(30));
+        // Two preads on already-open sysfs descriptors cost ~2 us, so a 2s cadence keeps the
+        // charger state responsive (plug/unplug shows up almost at once) for ~0.0002% CPU. The
+        // value only changes when the kernel reports a new percentage or status, and the callback
+        // marks `DIRTY_BAT` just then, so most polls do not repaint the bar at all.
+        const BAT_POLL: Duration = Duration::from_secs(2);
+        let bat_timer = Timer::from_duration(BAT_POLL);
         loop_handle.insert_source(bat_timer, |_, _, app| {
             if let Some(reader) = app.bat_reader.as_ref() {
                 let next = reader.read();
@@ -211,7 +216,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     app.mark_module_dirty(DIRTY_BAT);
                 }
             }
-            TimeoutAction::ToDuration(Duration::from_secs(30))
+            TimeoutAction::ToDuration(BAT_POLL)
         })?;
     }
 

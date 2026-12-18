@@ -90,10 +90,21 @@ impl BatReader {
         let mut st_buf = [0u8; 32];
         let st_n = pread_stack(&self.status_fd, &mut st_buf);
         let status = trim_ascii(&st_buf[..st_n]);
-        let charging = status.starts_with(b"Charging");
 
-        Some(Bat { pct, charging })
+        Some(Bat { pct, charging: status_is_plugged(status) })
     }
+}
+
+/// `true` while the pack sits on external power.
+///
+/// Firmware reports `Charging` only until the pack fills up: a plugged-in laptop at 100% says
+/// `Full`, and one held at a charge limit says `Not charging`. Both are still "on AC", so the bar
+/// keeps its charging green instead of falling back to the discharge palette.
+#[inline]
+pub fn status_is_plugged(status: &[u8]) -> bool {
+    status.starts_with(b"Charging")
+        || status.starts_with(b"Full")
+        || status.starts_with(b"Not charging")
 }
 
 pub struct CpuReader {
@@ -324,6 +335,16 @@ pub fn adjust_backlight(delta: i8) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn treats_full_and_limited_packs_as_plugged_in() {
+        assert!(status_is_plugged(b"Charging"));
+        assert!(status_is_plugged(b"Full"));
+        assert!(status_is_plugged(b"Not charging"));
+        assert!(!status_is_plugged(b"Discharging"));
+        assert!(!status_is_plugged(b"Unknown"));
+        assert!(!status_is_plugged(b""));
+    }
 
     #[test]
     fn parses_ascii_percentage() {

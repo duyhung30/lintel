@@ -188,6 +188,66 @@ pub fn draw(
     ((cx - x) - scale).max(0)
 }
 
+/// Which axis the ink split runs along.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SplitAxis {
+    /// Split at a vertical edge: ink left of `split` takes `left`, the rest `right`.
+    X,
+    /// Split at a horizontal edge: ink above `split` takes `left`, the rest `right`.
+    Y,
+}
+
+/// Draw built-in pixel text into a `Canvas` with the ink colour flipping exactly at `split`.
+///
+/// Every glyph pixel is painted one device-independent pixel at a time, so a hard colour edge
+/// can cut straight through a digit (the inline-fill battery relies on this) without any mask or
+/// alpha blending. Returns the rendered width in logical pixels.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_split(
+    cv: &mut Canvas<'_>,
+    text: &str,
+    lx: i32,
+    ly: i32,
+    scale: i32,
+    split: i32,
+    axis: SplitAxis,
+    left: u32,
+    right: u32,
+) -> i32 {
+    if scale <= 0 || text.is_empty() {
+        return 0;
+    }
+    let mut cx = lx;
+    for ch in text.chars() {
+        let gl = glyph_for(ch);
+        let gw = i32::from(gl.w);
+        for row in 0..GLYPH_H {
+            let bits = (gl.bits >> ((4 - row) * 3)) & 0b111;
+            if bits == 0 {
+                continue;
+            }
+            for col in 0..gw {
+                if (bits & (0b100 >> col)) == 0 {
+                    continue;
+                }
+                let px0 = cx + col * scale;
+                let py0 = ly + row * scale;
+                for dy in 0..scale {
+                    for dx in 0..scale {
+                        let lit = match axis {
+                            SplitAxis::X => px0 + dx < split,
+                            SplitAxis::Y => py0 + dy < split,
+                        };
+                        cv.rect(px0 + dx, py0 + dy, 1, 1, if lit { left } else { right });
+                    }
+                }
+            }
+        }
+        cx += (gw + 1) * scale;
+    }
+    ((cx - lx) - scale).max(0)
+}
+
 #[inline]
 pub const fn pixel_scale(font_px: u32) -> i32 {
     let s = (font_px as i32) / GLYPH_H;
