@@ -402,7 +402,20 @@ pub const ICON_KANJI_KAI: [u16; 9] = [
     0b100000100,
 ];
 
-/// Launcher mark: the `11x11` rocket, a taller/detailed take on the `7x7` logos.
+/// Launcher mark: an `8x8` AI chip — a square die with pins on all four sides and a filled core.
+/// `u8` rows (8 columns exactly), the same packing as the toggle chips.
+pub const ICON_AI_CHIP: [u8; 8] = [
+    0b00100100, 0b01111110, 0b11000011, 0b01011010, 0b01011010, 0b11000011, 0b01111110, 0b00100100,
+];
+
+/// Launcher mark: an `8x8` flying saucer — a dome on a wide rim with a centre cockpit punched out
+/// (a dark cell reads as glazing in monochrome) and two landing legs under the hull.
+pub const ICON_SHIP: [u8; 8] = [
+    0b00011000, 0b00111100, 0b01111110, 0b11111111, 0b11100111, 0b11111111, 0b01111110, 0b00100100,
+];
+
+/// Launcher mark: the `11x11` rocket — a taller/detailed take on the `7x7` logos, also reachable as
+/// `"launcher_logo": "spaceship"`.
 pub const ICON_LAUNCHER_ROCKET_11X11: [u16; 11] = [
     0b00000100000,
     0b00001110000,
@@ -417,10 +430,12 @@ pub const ICON_LAUNCHER_ROCKET_11X11: [u16; 11] = [
     0b01101110110,
 ];
 
-/// Which shape a launcher mark uses: the classic `7x7` `u8` logo, or wider `u16`-row art.
+/// Which shape a launcher mark uses: the classic `7x7` `u8` logo, an `8x8` `u8`-row mark (the AI
+/// chip), or wider `u16`-row art.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LauncherLogo {
     Mark(&'static [u8; 7]),
+    Bytes(&'static [u8; 8]),
     Bits { w: u8, rows: &'static [u16] },
 }
 
@@ -429,9 +444,19 @@ impl LauncherLogo {
     pub fn size(self) -> (i32, i32) {
         match self {
             LauncherLogo::Mark(_) => (7, 7),
+            LauncherLogo::Bytes(_) => (8, 8),
             LauncherLogo::Bits { w, rows } => (i32::from(w), rows.len() as i32),
         }
     }
+}
+
+/// `draw_bits_canvas` reads `u16` rows, so `u8` art is widened on the caller's stack first.
+pub fn widen_u8_rows(rows: &[u8; 8]) -> [u16; 8] {
+    let mut out = [0u16; 8];
+    for (dst, src) in out.iter_mut().zip(rows.iter()) {
+        *dst = u16::from(*src);
+    }
+    out
 }
 
 pub fn launcher_logo(name: &str) -> LauncherLogo {
@@ -447,8 +472,15 @@ pub fn launcher_logo(name: &str) -> LauncherLogo {
         LauncherLogo::Mark(&LOGO_RETICLE)
     } else if name.eq_ignore_ascii_case("kai") || name.eq_ignore_ascii_case("kanji") {
         LauncherLogo::Bits { w: 9, rows: &ICON_KANJI_KAI }
-    } else if name.eq_ignore_ascii_case("rocket") {
+    } else if name.eq_ignore_ascii_case("rocket") || name.eq_ignore_ascii_case("spaceship") {
         LauncherLogo::Bits { w: 11, rows: &ICON_LAUNCHER_ROCKET_11X11 }
+    } else if name.eq_ignore_ascii_case("chip") || name.eq_ignore_ascii_case("ai") {
+        LauncherLogo::Bytes(&ICON_AI_CHIP)
+    } else if name.eq_ignore_ascii_case("ship")
+        || name.eq_ignore_ascii_case("saucer")
+        || name.eq_ignore_ascii_case("ufo")
+    {
+        LauncherLogo::Bytes(&ICON_SHIP)
     } else {
         LauncherLogo::Mark(&LOGO_LINTEL)
     }
@@ -996,9 +1028,19 @@ mod tests {
         assert_eq!(launcher_logo("rocket"), rocket);
         assert_eq!(launcher_logo("kai"), kai);
         assert_eq!(launcher_logo("Kanji"), kai);
+        let chip = LauncherLogo::Bytes(&ICON_AI_CHIP);
+        let ship = LauncherLogo::Bytes(&ICON_SHIP);
+        assert_eq!(launcher_logo("chip"), chip);
+        assert_eq!(launcher_logo("AI"), chip);
+        assert_eq!(launcher_logo("ship"), ship);
+        assert_eq!(launcher_logo("Saucer"), ship);
+        // The `11x11` art is the one the user calls the spaceship.
+        assert_eq!(launcher_logo("Spaceship"), rocket);
         assert_eq!(launcher_logo("unknown"), LauncherLogo::Mark(&LOGO_LINTEL));
         assert_eq!(rocket.size(), (11, 11));
         assert_eq!(kai.size(), (9, 9));
+        assert_eq!(chip.size(), (8, 8));
+        assert_eq!(ship.size(), (8, 8));
 
         // Both `u16`-row marks stay inside their column payload and are not empty.
         let marks: [(u8, &[u16]); 2] = [(11, &ICON_LAUNCHER_ROCKET_11X11), (9, &ICON_KANJI_KAI)];
@@ -1007,6 +1049,13 @@ mod tests {
             assert!(rows.iter().any(|&r| r != 0));
             assert!(rows.iter().all(|&r| r < (1u16 << w)));
         }
+        // The `8x8` chip: every row fits its 8 columns by construction, so assert the shape reads
+        // (pins on row 0, a full die band on row 1) and that widening keeps the bits in place.
+        assert_eq!(ICON_AI_CHIP[0], 0b0010_0100);
+        assert_eq!(ICON_AI_CHIP[1], 0b0111_1110);
+        let widened = widen_u8_rows(&ICON_AI_CHIP);
+        assert!(widened.iter().all(|&r| r < (1u16 << 8)));
+        assert_eq!(widened[1], u16::from(ICON_AI_CHIP[1]));
 
         let mut buf = vec![0u32; 20 * 20];
         draw_icon_7x7(&mut buf, 20, 20, 3, 3, &LOGO_LINTEL, 2, 0xFFFF_FFFF);
@@ -1044,7 +1093,7 @@ mod tests {
 
         // `u8` rows cover the 8 columns by construction, so only the silhouettes are worth
         // asserting: enough lit rows to read, and a state that actually changes.
-        let icons_8x8 = [ICON_CAF_OFF, ICON_CAF_ON, ICON_SUNSET_OFF, ICON_SUNSET_ON];
+        let icons_8x8 = [ICON_CAF_OFF, ICON_CAF_ON, ICON_SUNSET_OFF, ICON_SUNSET_ON, ICON_AI_CHIP];
         for icon in icons_8x8 {
             assert_eq!(icon.len(), 8);
             assert!(icon.iter().filter(|&&row| row != 0).count() >= 3);

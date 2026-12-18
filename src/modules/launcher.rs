@@ -7,19 +7,24 @@ use crate::{
 
 pub struct LauncherMod;
 
-/// Art pixel scale: `7x7` marks paint at `14x14`, the `11x11` rocket at `22x22`.
+/// Art pixel scale: `7x7`/`8x8` marks paint at `14x14`/`16x16`, the `11x11` rocket at `22x22`.
 const ICON_SCALE: i32 = 2;
-/// Padding around a `7x7` mark inside its clickable box.
-const PAD: i32 = 4;
+/// Footprint of every framed element on the bar, so the launcher chip lines up with the toggles.
+const BOX: i32 = 22;
 /// The `11x11` rocket needs a `22px` footprint, so it only gets `2px` of padding to stay inside
 /// the 34px bar with room to breathe.
 const PAD_WIDE: i32 = 2;
 
-/// Clickable box for a mark: art size plus symmetric padding.
+/// Clickable box for a mark: `BOX` for art that fits inside it (the padding adapts), and
+/// `art + PAD_WIDE * 2` for the over-sized rocket.
 fn box_size(logo: LauncherLogo) -> i32 {
     let (w, h) = logo.size();
     let art = w.max(h) * ICON_SCALE;
-    art + 2 * if art > 16 { PAD_WIDE } else { PAD }
+    if art + 2 * PAD_WIDE > BOX {
+        art + 2 * PAD_WIDE
+    } else {
+        BOX
+    }
 }
 
 impl Module for LauncherMod {
@@ -35,9 +40,9 @@ impl Module for LauncherMod {
         let box_sz = box_size(logo);
         let box_r =
             Rect { x: r.x + (r.w - box_sz) / 2, y: r.y + (r.h - box_sz) / 2, w: box_sz, h: box_sz };
-        ui.cv.rect(box_r.x, box_r.y, box_r.w, box_r.h, t.bg);
-        ui.cv.outline(box_r.x, box_r.y, box_r.w, box_r.h, 1, t.border);
-
+        // Borderless on purpose: no frame and no panel fill, so the mark sits straight on the bar
+        // like the workspace digits instead of reading as one more chip. `box_r` is now only the
+        // click target and the centring frame for the art.
         let (art_w, art_h) = logo.size();
         let (iw, ih) = (art_w * ICON_SCALE, art_h * ICON_SCALE);
         let ix = box_r.x + (box_r.w - iw) / 2;
@@ -45,6 +50,10 @@ impl Module for LauncherMod {
         match logo {
             LauncherLogo::Mark(mark) => {
                 icons::draw_icon_7x7_canvas(ui.cv, ix, iy, mark, ICON_SCALE, t.text);
+            }
+            LauncherLogo::Bytes(rows) => {
+                let widened = icons::widen_u8_rows(rows);
+                icons::draw_bits_canvas(ui.cv, ix, iy, 8, &widened, ICON_SCALE, t.text);
             }
             LauncherLogo::Bits { w, rows } => {
                 icons::draw_bits_canvas(ui.cv, ix, iy, w, rows, ICON_SCALE, t.text);
@@ -97,16 +106,53 @@ mod tests {
 
     #[test]
     fn box_follows_the_configured_mark() {
-        // 7x7 mark: 14px art + 4px padding; 9x9 kanji: 18px art + 2px; 11x11 rocket: 22px + 2px.
+        // Every mark that fits inside the 22px chip shares that box: 7x7 art (14px) and the 8x8
+        // AI chip (16px) get more padding, the 9x9 kanji (18px) less; only the 22px rocket grows.
         assert_eq!(box_size(icons::launcher_logo("lintel")), 22);
         assert_eq!(box_size(icons::launcher_logo("niri")), 22);
         assert_eq!(box_size(icons::launcher_logo("kai")), 22);
+        assert_eq!(box_size(icons::launcher_logo("chip")), 22);
         assert_eq!(box_size(icons::launcher_logo("rocket")), 26);
         // `measure` follows the configured mark, so the bar reserves the right width.
         let fonts = Fonts::new();
         assert_eq!(LauncherMod::measure(&state("kai"), "DP-1", &fonts, 1, false), 22);
         assert_eq!(LauncherMod::measure(&state("rocket"), "DP-1", &fonts, 1, false), 26);
         assert_eq!(LauncherMod::measure(&state("lintel"), "DP-1", &fonts, 1, false), 22);
+        assert_eq!(LauncherMod::measure(&state("chip"), "DP-1", &fonts, 1, false), 22);
+    }
+
+    #[test]
+    fn draws_the_ai_chip_centred_in_its_box() {
+        let st = state("chip");
+        let mut fonts = Fonts::new();
+        let mut zones = Zones::new();
+        let mut buf = vec![0u8; (22 * 34 * 4) as usize];
+        let mut cv = Canvas::new(&mut buf, 22, 34, 1, true).unwrap();
+        cv.fill(st.set.theme.bg);
+        let mut ui = Ui { cv: &mut cv, fonts: &mut fonts, zones: &mut zones, slot: 0, scale: 1 };
+        LauncherMod::draw(&mut ui, &st, "DP-1", Rect { x: 0, y: 0, w: 22, h: 34 }, false);
+        assert_eq!(zones.hit((11.0, 17.0)), Some(&Act::Launch));
+
+        let px = |x: i32, y: i32| {
+            let i = ((y * 22 + x) * 4) as usize;
+            [buf[i + 2], buf[i + 1], buf[i]]
+        };
+        let text = [
+            (st.set.theme.text >> 16) as u8,
+            (st.set.theme.text >> 8) as u8,
+            st.set.theme.text as u8,
+        ];
+        let bg =
+            [(st.set.theme.bg >> 16) as u8, (st.set.theme.bg >> 8) as u8, st.set.theme.bg as u8];
+        // 16px art inside the 22px box centred at y = 6: art origin is (3, 9), and each art pixel
+        // covers `ICON_SCALE` = 2 bar pixels. Row 0 of the chip is `0b00100100`, so the pins at art
+        // columns 2 and 5 light up and the gaps stay dark.
+        assert_eq!(px(3 + 2 * 2, 9), text);
+        assert_eq!(px(3 + 5 * 2, 9), text);
+        assert_eq!(px(3, 9), bg);
+        // Row 3 is `0b01011010`: its core band covers art columns 3 and 4.
+        assert_eq!(px(3 + 3 * 2, 9 + 3 * 2), text);
+        assert_eq!(px(3 + 4 * 2, 9 + 3 * 2), text);
     }
 
     #[test]
@@ -161,20 +207,23 @@ mod tests {
 
         // The box is centred in the 34px bar and matches the measured width.
         assert_eq!(zones.hit((13.0, 17.0)), Some(&Act::Launch));
-        // Frame corners take the border colour, the art leaves the interior otherwise untouched.
+        // Borderless: the box corners and its interior stay bar background, only the art paints.
         let px = |x: i32, y: i32| {
             let i = ((y * 26 + x) * 4) as usize;
             // Canvas stores BGRA.
             [buf[i + 2], buf[i + 1], buf[i]]
         };
+        let bg =
+            [(st.set.theme.bg >> 16) as u8, (st.set.theme.bg >> 8) as u8, st.set.theme.bg as u8];
         let border = [
             (st.set.theme.border >> 16) as u8,
             (st.set.theme.border >> 8) as u8,
             st.set.theme.border as u8,
         ];
         // Box origin: x = 0, y = (34 - 26) / 2 = 4.
-        assert_eq!(px(0, 4), border);
-        assert_eq!(px(25, 29), border);
+        assert_eq!(px(0, 4), bg);
+        assert_eq!(px(25, 29), bg);
+        assert!(!(0..34).any(|y| (0..26).any(|x| px(x, y) == border)), "no frame may be painted");
 
         // At least one lit pixel of the 22x22 art: it starts at (2, 6) inside the box.
         let text = [

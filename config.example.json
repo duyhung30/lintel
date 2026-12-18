@@ -10,7 +10,7 @@
   "font_px": 14,
   "font_fallbacks": [],
   "osd_timeout_ms": 1200,
-  "launcher_logo": "kai",
+  "launcher_logo": "rocket",
   "launcher_cmd": ["anyrun"],
   "tray_apps_only": false,
   "tray_ignore": [],
