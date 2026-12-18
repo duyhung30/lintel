@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 use crate::{
     font::Fonts,
     icons,
-    modules::{pill_box, Module, StackStr, Ui},
+    modules::{pill_box, Module, StackStr, Ui, STACK_GAP},
     msg::{Act, Rect, State},
     weather::WxIcon,
 };
@@ -18,7 +18,6 @@ const ICON_SCALE: i32 = 2;
 const ICON_BOX: i32 = 9 * ICON_SCALE;
 const ICON_X: i32 = 5;
 const TEMP_X: i32 = 27;
-const V_GAP: i32 = 2;
 
 pub fn wx_icon_bitmap(icon: Option<WxIcon>) -> &'static [u16; 9] {
     match icon {
@@ -52,7 +51,9 @@ impl Module for WeatherMod {
         }
         if vertical {
             let (_, line_h) = f.line_metrics(st.set.font_px, scale, st.set.pixel_font);
-            return ICON_BOX + V_GAP + line_h;
+            // Same air as `vol`/`backlight`: the icon and the readout are two lines of one stack,
+            // and 2px read as a collision once the glyphs sit under a 18px bitmap.
+            return ICON_BOX + STACK_GAP + line_h;
         }
         PILL_W
     }
@@ -80,7 +81,7 @@ impl Module for WeatherMod {
                 ui.cv,
                 label.as_str(),
                 r.x + (r.w - tmp_w) / 2,
-                r.y + ICON_BOX + V_GAP + ascent,
+                r.y + ICON_BOX + STACK_GAP + ascent,
                 st.set.font_px,
                 st.set.pixel_font,
                 temp_col,
@@ -197,6 +198,40 @@ mod tests {
         // Temperature glyphs: from x + 27 rightwards, one step darker.
         assert!(hit(&cv, 37, 60, rgba(t.dim)), "temperature must be dim");
         assert!(!hit(&cv, 37, 60, rgba(t.text)), "temperature must not use text colour");
+    }
+
+    #[test]
+    fn vertical_stack_keeps_the_shared_gap_below_the_icon() {
+        let mut fonts = Fonts::new();
+        let st = state();
+        let line_h = 10; // built-in 3x5 at 2x
+        let h = ICON_BOX + STACK_GAP + line_h;
+        assert_eq!(WeatherMod::measure(&st, "DP-1", &fonts, 1, true), h);
+        // The horizontal pill is untouched by the vertical stack.
+        assert_eq!(WeatherMod::measure(&st, "DP-1", &fonts, 1, false), PILL_W);
+
+        let mut buf = vec![0u8; (34 * h * 4) as usize];
+        let mut cv = Canvas::new(&mut buf, 34, h, 1, true).unwrap();
+        cv.fill(st.set.theme.bg);
+        let mut zones = Zones::new();
+        let r = Rect { x: 0, y: 0, w: 34, h };
+        {
+            let mut ui =
+                Ui { cv: &mut cv, fonts: &mut fonts, zones: &mut zones, slot: 0, scale: 1 };
+            WeatherMod::draw(&mut ui, &st, "DP-1", r, true);
+        }
+
+        // The band between the 18px bitmap and the readout stays empty, and the readout starts
+        // right below it: this is the gap the vertical stack shares with `vol`/`backlight`.
+        let band = (0..34).all(|x| {
+            (ICON_BOX..ICON_BOX + STACK_GAP)
+                .all(|y| cv.pixel_at_phys(x, y) == rgba(st.set.theme.bg))
+        });
+        assert!(band, "the icon must not touch the readout");
+        let readout = (0..34).any(|x| {
+            (ICON_BOX + STACK_GAP..h).any(|y| cv.pixel_at_phys(x, y) == rgba(st.set.theme.dim))
+        });
+        assert!(readout, "the readout must sit below the gap");
     }
 
     #[test]

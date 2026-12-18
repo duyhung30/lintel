@@ -90,9 +90,13 @@ pub fn pill_box(r: Rect) -> (i32, i32) {
     (r.y + (r.h - h) / 2, h)
 }
 
-/// Air between the `9x9` art and the percentage on a vertical bar (`vol`, `backlight`). The two
-/// lines are stacked along the bar, so this is the only gap the pair gets inside its own box.
+/// Air between the `9x9` art and the readout under it on a vertical bar (`vol`, `backlight`,
+/// `weather`). The two lines are stacked along the bar, so this is the only gap the pair gets
+/// inside its own box.
 pub const STACK_GAP: i32 = 5;
+
+/// An 18px bitmap above 10px of glyphs needs real air: `2px` reads as a collision.
+const _: () = assert!(STACK_GAP >= 4);
 
 /// Padding above and below an icon-over-label stack on a vertical bar. It is what separates two
 /// such modules from each other and from the `sep` rule between them (`GAP_MOD + 2 * STACK_PAD`).
