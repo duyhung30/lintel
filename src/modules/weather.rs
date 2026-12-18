@@ -18,6 +18,11 @@ const ICON_SCALE: i32 = 2;
 const ICON_BOX: i32 = 9 * ICON_SCALE;
 const ICON_X: i32 = 5;
 const TEMP_X: i32 = 27;
+/// Air between the 1px frame and the art on a vertical bar. Same rule as `TOGGLE_PAD`: the
+/// weather glyphs light their outermost column, so anything below 2px reads as spilling over.
+const V_PILL_PAD: i32 = 2;
+/// Rotated pill: frame + pad + a 18px glyph + pad + frame.
+const V_PILL_W: i32 = ICON_BOX + 2 * V_PILL_PAD + 2;
 
 pub fn wx_icon_bitmap(icon: Option<WxIcon>) -> &'static [u16; 9] {
     match icon {
@@ -51,9 +56,9 @@ impl Module for WeatherMod {
         }
         if vertical {
             let (_, line_h) = f.line_metrics(st.set.font_px, scale, st.set.pixel_font);
-            // Same air as `vol`/`backlight`: the icon and the readout are two lines of one stack,
-            // and 2px read as a collision once the glyphs sit under a 18px bitmap.
-            return ICON_BOX + STACK_GAP + line_h;
+            // The same pill, stood on end: frame + pad + 18px glyph + `STACK_GAP` + readout +
+            // pad + frame. Same air as `vol`/`backlight`, which use `STACK_GAP` too.
+            return ICON_BOX + STACK_GAP + line_h + 2 * V_PILL_PAD + 2;
         }
         PILL_W
     }
@@ -73,15 +78,25 @@ impl Module for WeatherMod {
         let (ascent, line_h) = ui.fonts.line_metrics(st.set.font_px, ui.scale, st.set.pixel_font);
 
         if vertical {
-            let ix = r.x + (r.w - ICON_BOX) / 2;
+            // Framed pill stood on end: `V_PILL_W` wide, as tall as its own stack, centred in the
+            // bar band the way `eq` rotates its 46x22 box.
+            let pw = V_PILL_W.min(r.w);
+            let ph = ICON_BOX + STACK_GAP + line_h + 2 * V_PILL_PAD + 2;
+            let px = r.x + (r.w - pw) / 2;
+            let py = r.y + (r.h - ph) / 2;
+            ui.cv.rect(px, py, pw, ph, t.panel);
+            ui.cv.outline(px, py, pw, ph, 1, frame);
+
+            let ix = px + (pw - ICON_BOX) / 2;
+            let iy = py + 1 + V_PILL_PAD;
             let tmp_w =
                 ui.fonts.measure_text(label.as_str(), st.set.font_px, ui.scale, st.set.pixel_font);
-            icons::draw_icon_9x9_canvas(ui.cv, ix, r.y, icon, ICON_SCALE, icon_col);
+            icons::draw_icon_9x9_canvas(ui.cv, ix, iy, icon, ICON_SCALE, icon_col);
             ui.fonts.draw_text(
                 ui.cv,
                 label.as_str(),
-                r.x + (r.w - tmp_w) / 2,
-                r.y + ICON_BOX + STACK_GAP + ascent,
+                px + (pw - tmp_w) / 2,
+                iy + ICON_BOX + STACK_GAP + ascent,
                 st.set.font_px,
                 st.set.pixel_font,
                 temp_col,
@@ -202,37 +217,63 @@ mod tests {
     }
 
     #[test]
-    fn vertical_stack_keeps_the_shared_gap_below_the_icon() {
+    fn vertical_pill_frames_the_stack_and_keeps_the_gap() {
         let mut fonts = Fonts::new();
         let st = state();
         let line_h = 10; // built-in 3x5 at 2x
-        let h = ICON_BOX + STACK_GAP + line_h;
-        assert_eq!(WeatherMod::measure(&st, "DP-1", &fonts, 1, true), h);
-        // The horizontal pill is untouched by the vertical stack.
-        assert_eq!(WeatherMod::measure(&st, "DP-1", &fonts, 1, false), PILL_W);
+        let ph = ICON_BOX + STACK_GAP + line_h + 2 * V_PILL_PAD + 2;
+        assert_eq!(WeatherMod::measure(&st, "DP-1", &fonts, 1, true), ph);
 
-        let mut buf = vec![0u8; (34 * h * 4) as usize];
-        let mut cv = Canvas::new(&mut buf, 34, h, 1, true).unwrap();
+        let mut buf = vec![0u8; (34 * ph * 4) as usize];
+        let mut cv = Canvas::new(&mut buf, 34, ph, 1, true).unwrap();
         cv.fill(st.set.theme.bg);
         let mut zones = Zones::new();
-        let r = Rect { x: 0, y: 0, w: 34, h };
+        let r = Rect { x: 0, y: 0, w: 34, h: ph };
         {
             let mut ui =
                 Ui { cv: &mut cv, fonts: &mut fonts, zones: &mut zones, slot: 0, scale: 1 };
             WeatherMod::draw(&mut ui, &st, "DP-1", r, true);
         }
+        let t = &st.set.theme;
+        let px = (34 - V_PILL_W) / 2;
 
-        // The band between the 18px bitmap and the readout stays empty, and the readout starts
-        // right below it: this is the gap the vertical stack shares with `vol`/`backlight`.
-        let band = (0..34).all(|x| {
-            (ICON_BOX..ICON_BOX + STACK_GAP)
-                .all(|y| cv.pixel_at_phys(x, y) == rgba(st.set.theme.bg))
+        // 1px frame around a panel fill, centred in the bar band like a rotated pill.
+        assert_eq!(cv.pixel_at_phys(px, 0), rgba(t.border));
+        assert_eq!(cv.pixel_at_phys(px + 1, 1), rgba(t.panel));
+        assert_eq!(cv.pixel_at_phys(px + V_PILL_W - 1, ph - 1), rgba(t.border));
+        // Left of the frame the bar shows through.
+        assert_eq!(cv.pixel_at_phys(px - 1, 5), rgba(t.bg));
+
+        // The `STACK_GAP` band between the 18px bitmap and the readout holds no ink at all.
+        let icon_bottom = 1 + V_PILL_PAD + ICON_BOX;
+        let band = (px + 1..px + V_PILL_W - 1).all(|x| {
+            (icon_bottom..icon_bottom + STACK_GAP).all(|y| cv.pixel_at_phys(x, y) == rgba(t.panel))
         });
         assert!(band, "the icon must not touch the readout");
-        let readout = (0..34).any(|x| {
-            (ICON_BOX + STACK_GAP..h).any(|y| cv.pixel_at_phys(x, y) == rgba(st.set.theme.dim))
-        });
+        let readout = (px + 1..px + V_PILL_W - 1)
+            .any(|x| (icon_bottom + STACK_GAP..ph).any(|y| cv.pixel_at_phys(x, y) == rgba(t.dim)));
         assert!(readout, "the readout must sit below the gap");
+        assert!(matches!(zones.hit((17.0, 5.0)), Some(Act::PopupToggle("wx"))));
+    }
+
+    #[test]
+    fn vertical_pill_frame_lights_up_while_the_panel_is_open() {
+        let mut fonts = Fonts::new();
+        let mut st = state();
+        st.popup = Some(crate::modules::test_popup("wx"));
+        let ph = WeatherMod::measure(&st, "DP-1", &fonts, 1, true);
+        let mut buf = vec![0u8; (34 * ph * 4) as usize];
+        let mut cv = Canvas::new(&mut buf, 34, ph, 1, true).unwrap();
+        cv.fill(st.set.theme.bg);
+        let mut zones = Zones::new();
+        let r = Rect { x: 0, y: 0, w: 34, h: ph };
+        {
+            let mut ui =
+                Ui { cv: &mut cv, fonts: &mut fonts, zones: &mut zones, slot: 0, scale: 1 };
+            WeatherMod::draw(&mut ui, &st, "DP-1", r, true);
+        }
+        let px = (34 - V_PILL_W) / 2;
+        assert_eq!(cv.pixel_at_phys(px, 0), rgba(st.set.theme.accent));
     }
 
     #[test]
