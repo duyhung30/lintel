@@ -470,6 +470,21 @@ fn consider_font_file(path: &Path, needle: &str, best: &mut Option<(u8, PathBuf)
     }
 }
 
+/// Linear blend of `fg` over `bg` at `pct` percent; alpha stays fully opaque.
+///
+/// Modules derive their softer tints (frames, unlit rungs, muted warnings) from the two or three
+/// theme tokens they own instead of hardcoding hexes, so a `config.json` palette change carries.
+#[inline]
+pub fn mix(fg: u32, bg: u32, pct: u32) -> u32 {
+    let p = pct.min(100);
+    let ch = |shift: u32| {
+        let f = (fg >> shift) & 0xFF;
+        let b = (bg >> shift) & 0xFF;
+        ((f * p + b * (100 - p)) / 100) & 0xFF
+    };
+    0xFF00_0000 | (ch(16) << 16) | (ch(8) << 8) | ch(0)
+}
+
 pub fn argb_to_xrgb_bytes(argb: u32) -> [u8; 4] {
     let r = ((argb >> 16) & 0xFF) as u8;
     let g = ((argb >> 8) & 0xFF) as u8;

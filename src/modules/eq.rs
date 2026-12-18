@@ -6,7 +6,7 @@
 //! the box inside the palette instead of hardcoding hexes.
 
 use crate::{
-    config::Theme,
+    config::{mix, Theme},
     font::Fonts,
     modules::{popup_action_for, popup_open_for, Module, Ui},
     msg::{Rect, State},
@@ -69,18 +69,6 @@ fn isqrt(n: u32) -> u32 {
         y = (x + n / x) / 2;
     }
     x
-}
-
-/// Linear blend of `fg` over `bg` at `pct` percent (alpha stays fully opaque).
-#[inline]
-fn mix(fg: u32, bg: u32, pct: u32) -> u32 {
-    let p = pct.min(100);
-    let ch = |shift: u32| {
-        let f = (fg >> shift) & 0xFF;
-        let b = (bg >> shift) & 0xFF;
-        ((f * p + b * (100 - p)) / 100) & 0xFF
-    };
-    0xFF00_0000 | (ch(16) << 16) | (ch(8) << 8) | ch(0)
 }
 
 /// The three bars as `(lit rungs, body colour, cap colour)`, plus the frame colour.
