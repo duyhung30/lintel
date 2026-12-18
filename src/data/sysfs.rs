@@ -332,6 +332,25 @@ pub fn adjust_backlight(delta: i8) {
     }
 }
 
+/// Absolute backlight percentage, for the control centre's drag slider: 5% steps make the
+/// relative `adjust_backlight` unsuitable for absolute jumps.
+pub fn set_backlight_pct(pct: u8) {
+    let pct = pct.clamp(1, 100);
+    let arg = format!("{pct}%");
+    if let Ok(mut child) = Command::new("brightnessctl")
+        .env("LC_ALL", "C")
+        .args(["set", &arg])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

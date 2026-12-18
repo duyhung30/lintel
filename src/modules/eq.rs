@@ -184,6 +184,7 @@ mod tests {
             idle_inhibit: true,
             ws: Vec::new(),
             titles: HashMap::new(),
+            cc: Default::default(),
             popup: None,
             osd: None,
             wx: None,

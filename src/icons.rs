@@ -850,6 +850,27 @@ pub const ICON_SUNSET_ON: [u8; 8] = [
     0b00000000, 0b01000010, 0b00011000, 0b10111101, 0b00111100, 0b11111111, 0b00000000, 0b01111110,
 ];
 
+/// MPRIS transport buttons for the control-centre panel (`8x8`, painted at `2x` = `16px` inside
+/// the `22x22` buttons). Same `u8` row packing as the toggle chips, widened on the stack by the
+/// caller, so they share the `draw_bits_canvas` path with every other piece of art.
+pub const ICON_MEDIA_PREV: [u8; 8] = [
+    0b10000000, 0b10001000, 0b10001100, 0b10001110, 0b10001110, 0b10001100, 0b10001000, 0b10000000,
+];
+
+/// Pause: two 2px bars, the lit one while a player is playing.
+pub const ICON_MEDIA_PAUSE: [u8; 8] = [
+    0b00000000, 0b00110110, 0b00110110, 0b00110110, 0b00110110, 0b00110110, 0b00110110, 0b00000000,
+];
+
+/// Play: a 3px-wide triangle, shown while the player is paused or stopped.
+pub const ICON_MEDIA_PLAY: [u8; 8] = [
+    0b00000000, 0b00010000, 0b00011000, 0b00011100, 0b00011100, 0b00011000, 0b00010000, 0b00000000,
+];
+
+pub const ICON_MEDIA_NEXT: [u8; 8] = [
+    0b00000001, 0b00010001, 0b00110001, 0b01110001, 0b01110001, 0b00110001, 0b00010001, 0b00000001,
+];
+
 pub const ICON_BAT_CRIT: [u16; 7] = [
     0b011111111100,
     0b100000000010,

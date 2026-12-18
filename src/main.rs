@@ -1,6 +1,7 @@
 mod app;
 mod canvas;
 mod config;
+mod control_center;
 mod data;
 mod font;
 mod icons;
@@ -112,6 +113,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         idle_inhibit: false,
         ws: Vec::new(),
         titles: HashMap::new(),
+        cc: Default::default(),
         popup: None,
         osd: None,
         wx: None,
@@ -191,6 +193,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         wx_token: None,
         wx_inflight: false,
         wx_fails: 0,
+        cc_reader: None,
+        cc_token: None,
+        cc_confirm_token: None,
+        cc_inflight: false,
+        cc_tick: 0,
         compositor_kind,
         compositor_backend: None,
         compositor_token: None,

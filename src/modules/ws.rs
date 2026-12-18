@@ -149,6 +149,7 @@ mod tests {
                 },
             ],
             titles: Default::default(),
+            cc: Default::default(),
             popup: None,
             osd: None,
             wx: None,

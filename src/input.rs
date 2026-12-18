@@ -13,6 +13,7 @@ use wayland_client::{
 
 use crate::{
     app::App,
+    control_center::{self, CcAct},
     data::{dispatch_cmd, CompositorCmd},
     msg::{Act, Rect, VolCmd},
     popup,
@@ -29,6 +30,9 @@ pub struct InputState {
     pub press_serial: u32,
     pub dragging_slider: bool,
     pub last_slider_pct: Option<u8>,
+    /// Which control-centre ladder the pointer is dragging, if any.
+    pub cc_drag: Option<CcAct>,
+    pub last_cc_pct: Option<u8>,
     pub last_cursor: CursorIcon,
 }
 
@@ -45,6 +49,8 @@ impl InputState {
             press_serial: 0,
             dragging_slider: false,
             last_slider_pct: None,
+            cc_drag: None,
+            last_cc_pct: None,
             last_cursor: CursorIcon::Default,
         }
     }
@@ -86,6 +92,39 @@ impl App {
         }
     }
 
+    /// Follow the pointer on one of the control centre's ladders. 5% steps mean the backend only
+    /// hears about a change when the value actually moved, and the panel paints the new value on
+    /// the same frame instead of waiting for the reader to confirm it.
+    fn apply_cc_drag(&mut self, pos_x: f64) {
+        let Some(kind) = self.input.cc_drag else {
+            return;
+        };
+        let row = usize::from(kind == CcAct::DragBl);
+        let mut pct = control_center::percent_from_x(control_center::ladder_rect(row), pos_x);
+        if kind == CcAct::DragBl {
+            // Never let a drag reach 0: on many panels that is a black screen with no way back.
+            pct = pct.max(5);
+        }
+        if self.input.last_cc_pct == Some(pct) {
+            return;
+        }
+        self.input.last_cc_pct = Some(pct);
+        if kind == CcAct::DragBl {
+            crate::data::sysfs::set_backlight_pct(pct);
+            if let Some(bl) = self.st.backlight.as_mut() {
+                bl.pct = pct;
+            }
+            self.mark_popup_dirty("cc");
+            self.schedule_backlight_refresh();
+        } else {
+            self.vol_ctrl.send(VolCmd::SetPct(pct));
+            if !self.st.vol.muted {
+                self.st.vol.value = pct;
+            }
+            self.mark_popup_dirty("cc");
+        }
+    }
+
     fn execute_action(&mut self, act: Act, surf_id: &ObjectId, rect: Rect) {
         match act {
             Act::WsGo(id) => {
@@ -115,7 +154,7 @@ impl App {
             Act::CalNextMonth => self.step_cal_month(1),
             Act::Launch => {
                 let cmd = self.st.set.launcher_cmd.clone();
-                spawn_detached(&cmd);
+                crate::spawn::detached(&cmd);
             }
             Act::CaffeineToggle => self.toggle_caffeine(),
             Act::SunsetToggle => self.toggle_sunset(),
@@ -138,6 +177,7 @@ impl App {
                     );
                 }
             }
+            Act::Cc(kind) => self.run_cc_action(kind),
             Act::ClosePopup => self.close_popup(),
             Act::Quit => self.exit = true,
         }
@@ -231,7 +271,9 @@ impl PointerHandler for App {
                 PointerEventKind::Motion { .. } => {
                     self.input.hover_surface = Some(surf_id.clone());
                     self.input.hover_pos = event.position;
-                    if self.input.dragging_slider {
+                    if self.input.cc_drag.is_some() {
+                        self.apply_cc_drag(event.position.0);
+                    } else if self.input.dragging_slider {
                         self.apply_slider_drag(event.position.0);
                     } else {
                         let icon = if self.hit_for_surface(&surf_id, event.position).is_some() {
@@ -248,6 +290,8 @@ impl PointerHandler for App {
                     }
                     self.input.dragging_slider = false;
                     self.input.last_slider_pct = None;
+                    self.input.cc_drag = None;
+                    self.input.last_cc_pct = None;
                 }
                 PointerEventKind::Press { button, serial, .. } => {
                     let hit = self.hit_for_surface(&surf_id, event.position);
@@ -259,6 +303,13 @@ impl PointerHandler for App {
                             self.input.dragging_slider = true;
                             self.input.last_slider_pct = None;
                             self.apply_slider_drag(event.position.0);
+                        }
+                        if let Some((Act::Cc(kind), _)) = hit.as_ref() {
+                            if matches!(kind, CcAct::DragVol | CcAct::DragBl) {
+                                self.input.cc_drag = Some(*kind);
+                                self.input.last_cc_pct = None;
+                                self.apply_cc_drag(event.position.0);
+                            }
                         }
                     } else if *button == BTN_RIGHT
                         && matches!(hit, Some((Act::PopupToggle("sound") | Act::VolChip, _)))
@@ -273,14 +324,24 @@ impl PointerHandler for App {
                     {
                         // Right/middle click on the weather pill = fetch now.
                         self.request_weather();
+                    } else if *button == BTN_RIGHT {
+                        if let Some((Act::Cc(kind @ (CcAct::Wifi | CcAct::Bt)), _)) = hit.as_ref() {
+                            // Right click on a radio tile hands over to the TUI manager.
+                            self.open_cc_tui(*kind);
+                        }
                     }
                 }
                 PointerEventKind::Release { button, .. } => {
                     if *button == BTN_LEFT {
                         let was_dragging = self.input.dragging_slider;
+                        let was_cc_drag = self.input.cc_drag.take().is_some();
                         self.input.dragging_slider = false;
                         self.input.last_slider_pct = None;
-                        if !was_dragging && self.input.pressed_surface.as_ref() == Some(&surf_id) {
+                        self.input.last_cc_pct = None;
+                        if !was_dragging
+                            && !was_cc_drag
+                            && self.input.pressed_surface.as_ref() == Some(&surf_id)
+                        {
                             let hit = self.hit_for_surface(&surf_id, event.position);
                             if let Some((act, rect)) = hit {
                                 if self.input.pressed_act.as_ref() == Some(&act) {
@@ -327,6 +388,20 @@ impl PointerHandler for App {
                                     rect,
                                 );
                             }
+                            Act::Cc(CcAct::DragVol) => {
+                                self.vol_ctrl.send(if scroll_up {
+                                    VolCmd::Up
+                                } else {
+                                    VolCmd::Down
+                                });
+                            }
+                            Act::Cc(CcAct::DragBl) => {
+                                self.execute_action(
+                                    Act::BacklightStep(if scroll_up { 5 } else { -5 }),
+                                    &surf_id,
+                                    rect,
+                                );
+                            }
                             Act::BacklightStep(_) => {
                                 self.execute_action(
                                     Act::BacklightStep(if scroll_up { 5 } else { -5 }),
@@ -360,26 +435,5 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for App {
         {
             state.close_popup();
         }
-    }
-}
-
-fn spawn_detached(cmd: &[String]) {
-    let Some(prog) = cmd.first() else {
-        return;
-    };
-    let args = &cmd[1..];
-    match crate::spawn::command(prog)
-        .args(args)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-    {
-        Ok(mut child) => {
-            std::thread::spawn(move || {
-                let _ = child.wait();
-            });
-        }
-        Err(err) => eprintln!("lintel: failed to launch '{prog}': {err}"),
     }
 }

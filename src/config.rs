@@ -247,6 +247,10 @@ pub struct Settings {
     pub launcher_cmd: Vec<String>,
     pub tray_apps_only: bool,
     pub tray_ignore: Vec<String>,
+    /// Terminal command that opens the Wi-Fi manager (right click on the control-centre tile).
+    pub cc_wifi_tui: Vec<String>,
+    /// Terminal command that opens the Bluetooth manager.
+    pub cc_bt_tui: Vec<String>,
     pub theme: Theme,
     pub popup: HashMap<String, String>,
     pub weather: WeatherCfg,
@@ -262,6 +266,9 @@ impl Default for Settings {
         popup.insert("temp".to_string(), "sys".to_string());
         popup.insert("eq".to_string(), "sys".to_string());
         popup.insert("vol".to_string(), "sound".to_string());
+        // A click on the battery opens the control centre.
+        popup.insert("bat".to_string(), "cc".to_string());
+        popup.insert("power".to_string(), "cc".to_string());
         Self {
             bar_pos: BarPos::Top,
             bar_h: 34,
@@ -301,6 +308,8 @@ impl Default for Settings {
             launcher_cmd: vec!["anyrun".to_string()],
             tray_apps_only: false,
             tray_ignore: Vec::new(),
+            cc_wifi_tui: vec!["ghostty".to_string(), "-e".to_string(), "impala".to_string()],
+            cc_bt_tui: vec!["ghostty".to_string(), "-e".to_string(), "bluetui".to_string()],
             theme: Theme::default(),
             weather: WeatherCfg::default(),
             sunset: SunsetCfg::default(),
@@ -758,6 +767,10 @@ mod tests {
         assert!(s.has_module("caffeine"));
         assert!(s.has_module("sunset"));
         assert_eq!(s.popup.get("vol").map(String::as_str), Some("sound"));
+        assert_eq!(s.popup.get("bat").map(String::as_str), Some("cc"));
+        assert_eq!(s.popup.get("power").map(String::as_str), Some("cc"));
+        assert_eq!(s.cc_wifi_tui.first().map(String::as_str), Some("ghostty"));
+        assert_eq!(s.cc_wifi_tui.last().map(String::as_str), Some("impala"));
         assert!(s.has_module("eq"));
         assert!(s.has_sys_monitor());
         assert!(s.has_module("tray"));

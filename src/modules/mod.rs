@@ -159,12 +159,18 @@ pub fn toggle_off_ink(st: &State) -> u32 {
 }
 
 pub fn popup_action_for(st: &State, mod_id: &str) -> Option<Act> {
-    match st.set.popup.get(mod_id).map(String::as_str) {
-        Some("cal") => Some(Act::PopupToggle("cal")),
-        Some("sys") => Some(Act::PopupToggle("sys")),
-        Some("sound") => Some(Act::PopupToggle("sound")),
-        _ => None,
-    }
+    let kind = match st.set.popup.get(mod_id).map(String::as_str) {
+        Some("cal") => "cal",
+        Some("sys") => "sys",
+        Some("sound") => "sound",
+        Some("cc") => "cc",
+        // A `popup` map in `config.json` replaces the defaults wholesale, so a config written
+        // before the control centre existed would leave the battery click dead. The battery is
+        // the panel's only trigger, so it keeps working without editing the file by hand.
+        None if matches!(mod_id, "bat" | "power") => "cc",
+        _ => return None,
+    };
+    Some(Act::PopupToggle(kind))
 }
 
 /// Popup bookkeeping for tests: a `PopupState` of `kind` with no real Wayland object attached.

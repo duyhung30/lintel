@@ -6,9 +6,10 @@ use crate::{
     font::Fonts,
     layout,
     msg::{
-        AudioSink, Backlight, Bat, Clock, Cpu, Ram, State, SysHistory, Temp, Toggles, Vol,
-        Workspace,
+        AudioSink, Backlight, Bat, Clock, Cpu, PopupState, Ram, Rect, State, SysHistory, Temp,
+        Toggles, Vol, Workspace,
     },
+    popup,
     zones::Zones,
 };
 
@@ -18,7 +19,13 @@ pub struct ShotArgs {
     pub height: Option<i32>,
     pub scale: i32,
     pub pos: Option<BarPos>,
+    /// Render one popup on its own canvas instead of the bar (`cc`, `cal`, `sys`, `sound`, `wx`).
+    pub popup: Option<&'static str>,
+    /// Pretend no MPRIS player is running, so `--popup cc` can preview the shorter layout.
+    pub no_media: bool,
 }
+
+const POPUP_KINDS: [&str; 5] = ["cc", "cal", "sys", "sound", "wx"];
 
 pub fn parse_shot_args(args: &[String]) -> Result<Option<ShotArgs>, String> {
     let mut out_path: Option<PathBuf> = None;
@@ -26,6 +33,8 @@ pub fn parse_shot_args(args: &[String]) -> Result<Option<ShotArgs>, String> {
     let mut height: Option<i32> = None;
     let mut scale: i32 = 1;
     let mut pos: Option<BarPos> = None;
+    let mut popup: Option<&'static str> = None;
+    let mut no_media = false;
 
     let mut i = 1;
     while i < args.len() {
@@ -61,12 +70,23 @@ pub fn parse_shot_args(args: &[String]) -> Result<Option<ShotArgs>, String> {
                     _ => return Err(format!("invalid --pos '{v}'")),
                 });
             }
+            "--popup" => {
+                i += 1;
+                let v = args.get(i).ok_or("--popup requires cc|cal|sys|sound|wx")?;
+                popup = Some(
+                    *POPUP_KINDS
+                        .iter()
+                        .find(|k| **k == v.as_str())
+                        .ok_or_else(|| format!("unknown popup '{v}'"))?,
+                );
+            }
+            "--no-media" => no_media = true,
             other => return Err(format!("unknown argument '{other}'")),
         }
         i += 1;
     }
 
-    Ok(out_path.map(|out_path| ShotArgs { out_path, width, height, scale, pos }))
+    Ok(out_path.map(|out_path| ShotArgs { out_path, width, height, scale, pos, popup, no_media }))
 }
 
 pub fn render_shot(args: &ShotArgs) -> Result<(i32, i32), Box<dyn std::error::Error>> {
@@ -75,13 +95,39 @@ pub fn render_shot(args: &ShotArgs) -> Result<(i32, i32), Box<dyn std::error::Er
         set.bar_pos = pos;
     }
     let vertical = set.bar_pos.is_vertical();
-    let w = args.width.unwrap_or_else(|| if vertical { set.bar_h.max(36) as i32 } else { 1920 });
-    let h = args.height.unwrap_or_else(|| if vertical { 800 } else { set.bar_h.max(20) as i32 });
-    let scale = args.scale.max(1);
-
     let mut fonts = Fonts::load_from_settings(&set);
-    let st = fixture_state(set);
-    let bytes = render_fixture_bytes(&st, &mut fonts, w, h, scale)?;
+    let mut st = fixture_state(set);
+    if let Some(kind) = args.popup {
+        st.popup = Some(PopupState {
+            kind,
+            out_id: wayland_client::backend::ObjectId::null(),
+            out_name: "DP-1".to_string(),
+            anchor_rect: Rect { x: 0, y: 0, w: 10, h: 10 },
+            cal_year: st.clock.year,
+            cal_month: st.clock.month,
+            slider_rect: None,
+        });
+    }
+
+    if args.no_media {
+        st.cc.probe.media = None;
+    }
+
+    let (w, h) = match args.popup {
+        Some(kind) => {
+            let (pw, ph) = popup::popup_size(kind, &st);
+            (args.width.unwrap_or(pw), args.height.unwrap_or(ph))
+        }
+        None => (
+            args.width.unwrap_or_else(|| if vertical { st.set.bar_h.max(36) as i32 } else { 1920 }),
+            args.height.unwrap_or_else(|| if vertical { 800 } else { st.set.bar_h.max(20) as i32 }),
+        ),
+    };
+    let scale = args.scale.max(1);
+    let bytes = match args.popup {
+        Some(_) => render_popup_bytes(&mut st, &mut fonts, w, h, scale)?,
+        None => render_fixture_bytes(&st, &mut fonts, w, h, scale)?,
+    };
 
     let pw = w * scale;
     let ph = h * scale;
@@ -220,6 +266,7 @@ fn fixture_state(set: Settings) -> State {
             updated_hhmm: (17, 31),
             offline: false,
         }),
+        cc: crate::control_center::demo(),
         #[cfg(feature = "tray")]
         tray_open: false,
         #[cfg(feature = "tray")]
@@ -264,6 +311,29 @@ fn render_fixture_bytes(
         h,
         st.set.bar_pos.is_vertical(),
     );
+    Ok(buf)
+}
+
+/// `--popup`: one panel on its own canvas, drawn through the same `draw_popup` the bar uses, so a
+/// preview can never drift from what a click actually shows.
+fn render_popup_bytes(
+    st: &mut State,
+    fonts: &mut Fonts,
+    w: i32,
+    h: i32,
+    scale: i32,
+) -> Result<Vec<u8>, String> {
+    let pw = w.saturating_mul(scale);
+    let ph = h.saturating_mul(scale);
+    if pw <= 0 || ph <= 0 {
+        return Err("invalid popup dimensions".to_string());
+    }
+    let mut buf = vec![0u8; (pw as usize) * (ph as usize) * 4];
+    let mut cv = Canvas::new(&mut buf, pw, ph, scale, false)
+        .ok_or_else(|| "canvas allocation failed".to_string())?;
+    cv.fill(st.set.theme.bg);
+    let mut zones = Zones::new();
+    popup::draw_popup(&mut cv, fonts, &mut zones, st, w, h);
     Ok(buf)
 }
 

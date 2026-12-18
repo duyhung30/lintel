@@ -91,6 +91,12 @@ pub fn popup_size(kind: &str, st: &State) -> (i32, i32) {
         "cal" => (CAL_W, CAL_H),
         "sys" => (SYS_W, SYS_H),
         "wx" => (WX_W, WX_H),
+        // The control centre keeps one width and drops the MPRIS card when no player answers,
+        // which is what moves the footer up by 52px.
+        "cc" => (
+            crate::control_center::CC_W,
+            crate::control_center::height(st.cc.probe.media.is_some()),
+        ),
         "sound" => {
             let rows = st.vol.sinks.len().max(1) as i32;
             (SOUND_W, SOUND_TOP_H + rows * SINK_ROW_H + SOUND_PAD_B)
@@ -126,6 +132,37 @@ pub fn build_positioner(
     pos.set_anchor_rect(anchor_rect.x, anchor_rect.y, anchor_rect.w.max(1), anchor_rect.h.max(1));
 
     let (gap_x, gap_y) = popup_gap_offset(bar_pos);
+
+    // The control centre hangs off the battery cell with its *right* edge aligned to it, so the
+    // panel always clears the end of the bar instead of running off the screen.
+    if kind == "cc" {
+        match bar_pos {
+            BarPos::Top => {
+                pos.set_anchor(PosAnchor::BottomRight);
+                pos.set_gravity(Gravity::BottomLeft);
+            }
+            BarPos::Bottom => {
+                pos.set_anchor(PosAnchor::TopRight);
+                pos.set_gravity(Gravity::TopLeft);
+            }
+            BarPos::Left => {
+                pos.set_anchor(PosAnchor::TopRight);
+                pos.set_gravity(Gravity::TopLeft);
+            }
+            BarPos::Right => {
+                pos.set_anchor(PosAnchor::TopLeft);
+                pos.set_gravity(Gravity::TopRight);
+            }
+        }
+        pos.set_offset(gap_x, gap_y);
+        pos.set_constraint_adjustment(
+            ConstraintAdjustment::SlideX
+                | ConstraintAdjustment::SlideY
+                | ConstraintAdjustment::FlipX
+                | ConstraintAdjustment::FlipY,
+        );
+        return Ok(pos);
+    }
 
     // The weather panel hangs off the pill: left edges aligned, same gap as every other popup.
     if kind == "wx" {
@@ -206,6 +243,7 @@ pub fn draw_popup(
         "sys" => draw_sys_popup(cv, fonts, st, w),
         "sound" => draw_sound_popup(cv, fonts, zones, st, w),
         "wx" => draw_wx_popup(cv, fonts, st, w),
+        "cc" => crate::control_center::draw(cv, fonts, zones, st),
         _ => {}
     }
 }
@@ -860,6 +898,7 @@ mod tests {
             idle_inhibit: true,
             ws: Vec::new(),
             titles: HashMap::new(),
+            cc: Default::default(),
             popup: None,
             osd: None,
             wx: None,
@@ -940,6 +979,7 @@ mod tests {
             idle_inhibit: true,
             ws: Vec::new(),
             titles: HashMap::new(),
+            cc: Default::default(),
             popup: None,
             osd: None,
             wx,

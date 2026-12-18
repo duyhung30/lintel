@@ -197,6 +197,9 @@ pub enum WorkerMsg {
     Vol(Vol),
     /// One finished weather fetch (`None` when curl or the JSON failed).
     Weather(Option<crate::weather::WeatherSnapshot>),
+    /// One finished control-centre probe (`nmcli`, `bluetoothctl`, `powerprofilesctl`,
+    /// `playerctl`, `makoctl`); the cheap `/proc` + `/sys` half stays on the event loop.
+    Cc(crate::control_center::CcProbe),
     /// Authoritative drawer contents, sent once a full fetch finished.
     #[cfg(feature = "tray")]
     Tray(Vec<TrayItem>),
@@ -264,6 +267,8 @@ pub enum Act {
     CaffeineToggle,
     /// Left click on the sunset chip: start/stop the gamma daemon.
     SunsetToggle,
+    /// A region of the control-centre panel (`src/control_center.rs`).
+    Cc(crate::control_center::CcAct),
     #[cfg(feature = "tray")]
     TrayToggle,
     #[cfg(feature = "tray")]
@@ -318,6 +323,8 @@ pub struct State {
     pub popup: Option<PopupState>,
     pub osd: Option<OsdState>,
     pub wx: Option<crate::weather::WeatherSnapshot>,
+    /// Control-centre panel contents (uptime, battery card, wifi/bt/media snapshot).
+    pub cc: crate::control_center::CcData,
     #[cfg(feature = "tray")]
     pub tray_open: bool,
     #[cfg(feature = "tray")]
