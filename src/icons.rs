@@ -389,19 +389,68 @@ pub const ICON_TRAY_DOWN_SOLID: [u16; 8] = [
     0b00000000, 0b00000000, 0b11111111, 0b01111110, 0b00111100, 0b00011000, 0b00000000, 0b00000000,
 ];
 
-pub fn launcher_logo(name: &str) -> &'static [u8; 7] {
+/// Launcher mark: the kanji 開 (`KAI`, "open") on a `9x9` grid.
+pub const ICON_KANJI_KAI: [u16; 9] = [
+    0b011111110,
+    0b001000100,
+    0b001000100,
+    0b111111111,
+    0b001000100,
+    0b001000100,
+    0b001000100,
+    0b010000100,
+    0b100000100,
+];
+
+/// Launcher mark: the `11x11` rocket, a taller/detailed take on the `7x7` logos.
+pub const ICON_LAUNCHER_ROCKET_11X11: [u16; 11] = [
+    0b00000100000,
+    0b00001110000,
+    0b00011111000,
+    0b00011011000,
+    0b00010101000,
+    0b00011011000,
+    0b00111111100,
+    0b01101110110,
+    0b01000100010,
+    0b00010101000,
+    0b01101110110,
+];
+
+/// Which shape a launcher mark uses: the classic `7x7` `u8` logo, or wider `u16`-row art.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LauncherLogo {
+    Mark(&'static [u8; 7]),
+    Bits { w: u8, rows: &'static [u16] },
+}
+
+impl LauncherLogo {
+    /// Art size in `1x` pixels (multiply by the draw scale for the painted size).
+    pub fn size(self) -> (i32, i32) {
+        match self {
+            LauncherLogo::Mark(_) => (7, 7),
+            LauncherLogo::Bits { w, rows } => (i32::from(w), rows.len() as i32),
+        }
+    }
+}
+
+pub fn launcher_logo(name: &str) -> LauncherLogo {
     if name.eq_ignore_ascii_case("niri") {
-        &LOGO_NIRI
+        LauncherLogo::Mark(&LOGO_NIRI)
     } else if name.eq_ignore_ascii_case("cachy") || name.eq_ignore_ascii_case("cachyos") {
-        &LOGO_CACHY
+        LauncherLogo::Mark(&LOGO_CACHY)
     } else if name.eq_ignore_ascii_case("ghost") {
-        &LOGO_GHOST
+        LauncherLogo::Mark(&LOGO_GHOST)
     } else if name.eq_ignore_ascii_case("prompt") {
-        &LOGO_PROMPT
+        LauncherLogo::Mark(&LOGO_PROMPT)
     } else if name.eq_ignore_ascii_case("reticle") {
-        &LOGO_RETICLE
+        LauncherLogo::Mark(&LOGO_RETICLE)
+    } else if name.eq_ignore_ascii_case("kai") || name.eq_ignore_ascii_case("kanji") {
+        LauncherLogo::Bits { w: 9, rows: &ICON_KANJI_KAI }
+    } else if name.eq_ignore_ascii_case("rocket") {
+        LauncherLogo::Bits { w: 11, rows: &ICON_LAUNCHER_ROCKET_11X11 }
     } else {
-        &LOGO_LINTEL
+        LauncherLogo::Mark(&LOGO_LINTEL)
     }
 }
 
@@ -895,13 +944,29 @@ mod tests {
             assert!(logo.iter().all(|&row| row <= 0b1111111));
         }
 
-        assert_eq!(launcher_logo("niri"), &LOGO_NIRI);
-        assert_eq!(launcher_logo("CachyOS"), &LOGO_CACHY);
-        assert_eq!(launcher_logo("ghost"), &LOGO_GHOST);
-        assert_eq!(launcher_logo("prompt"), &LOGO_PROMPT);
-        assert_eq!(launcher_logo("reticle"), &LOGO_RETICLE);
-        assert_eq!(launcher_logo("lintel"), &LOGO_LINTEL);
-        assert_eq!(launcher_logo("unknown"), &LOGO_LINTEL);
+        assert_eq!(launcher_logo("niri"), LauncherLogo::Mark(&LOGO_NIRI));
+        assert_eq!(launcher_logo("CachyOS"), LauncherLogo::Mark(&LOGO_CACHY));
+        assert_eq!(launcher_logo("ghost"), LauncherLogo::Mark(&LOGO_GHOST));
+        assert_eq!(launcher_logo("prompt"), LauncherLogo::Mark(&LOGO_PROMPT));
+        assert_eq!(launcher_logo("reticle"), LauncherLogo::Mark(&LOGO_RETICLE));
+        assert_eq!(launcher_logo("lintel"), LauncherLogo::Mark(&LOGO_LINTEL));
+        // Unknown names fall back to the `lintel` mark; `kai` and the rocket are opt-in.
+        let rocket = LauncherLogo::Bits { w: 11, rows: &ICON_LAUNCHER_ROCKET_11X11 };
+        let kai = LauncherLogo::Bits { w: 9, rows: &ICON_KANJI_KAI };
+        assert_eq!(launcher_logo("rocket"), rocket);
+        assert_eq!(launcher_logo("kai"), kai);
+        assert_eq!(launcher_logo("Kanji"), kai);
+        assert_eq!(launcher_logo("unknown"), LauncherLogo::Mark(&LOGO_LINTEL));
+        assert_eq!(rocket.size(), (11, 11));
+        assert_eq!(kai.size(), (9, 9));
+
+        // Both `u16`-row marks stay inside their column payload and are not empty.
+        let marks: [(u8, &[u16]); 2] = [(11, &ICON_LAUNCHER_ROCKET_11X11), (9, &ICON_KANJI_KAI)];
+        for (w, rows) in marks {
+            assert!(!rows.is_empty());
+            assert!(rows.iter().any(|&r| r != 0));
+            assert!(rows.iter().all(|&r| r < (1u16 << w)));
+        }
 
         let mut buf = vec![0u32; 20 * 20];
         draw_icon_7x7(&mut buf, 20, 20, 3, 3, &LOGO_LINTEL, 2, 0xFFFF_FFFF);

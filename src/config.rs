@@ -250,7 +250,7 @@ impl Default for Settings {
             font_px: 14,
             font_path: String::new(),
             font_fallbacks: Vec::new(),
-            launcher_logo: "lintel".to_string(),
+            launcher_logo: "kai".to_string(),
             launcher_cmd: vec!["anyrun".to_string()],
             tray_apps_only: false,
             tray_ignore: Vec::new(),
@@ -669,7 +669,7 @@ mod tests {
         assert!(s.uses_builtin_pixel_font());
         assert_eq!(s.font_px, 14);
         assert!(s.font_fallbacks.is_empty());
-        assert_eq!(s.launcher_logo, "lintel");
+        assert_eq!(s.launcher_logo, "kai");
         assert_eq!(s.bar_left, vec!["launcher", "sep", "ws", "sep", "weather", "sep", "title"]);
         assert_eq!(s.bar_center, vec!["clock"]);
         assert_eq!(s.bar_right, vec!["tray", "sep", "eq", "sep", "vol", "backlight", "power"]);
