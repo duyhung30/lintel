@@ -12,6 +12,7 @@ mod osd;
 mod popup;
 mod render;
 mod shot;
+mod spawn;
 mod surface;
 mod weather;
 mod zones;

@@ -363,7 +363,7 @@ fn spawn_detached(cmd: &[String]) {
         return;
     };
     let args = &cmd[1..];
-    match std::process::Command::new(prog)
+    match crate::spawn::command(prog)
         .args(args)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
