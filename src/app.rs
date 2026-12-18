@@ -414,14 +414,9 @@ impl App {
         };
 
         let (pw, ph) = popup::popup_size(kind, &self.st);
-        let Ok(positioner) = popup::build_positioner(
-            &self.xdg_shell,
-            self.st.set.bar_pos,
-            kind,
-            anchor_rect,
-            pw,
-            ph,
-        ) else {
+        let Ok(positioner) =
+            popup::build_positioner(&self.xdg_shell, self.st.set.bar_pos, anchor_rect, pw, ph)
+        else {
             return;
         };
 
@@ -616,7 +611,6 @@ impl App {
                     if let Ok(pos) = popup::build_positioner(
                         &self.xdg_shell,
                         self.st.set.bar_pos,
-                        "cc",
                         anchor_rect,
                         pw,
                         ph,
@@ -781,7 +775,6 @@ impl App {
                     if let Ok(pos) = popup::build_positioner(
                         &self.xdg_shell,
                         self.st.set.bar_pos,
-                        "sound",
                         anchor_rect,
                         pw,
                         ph,

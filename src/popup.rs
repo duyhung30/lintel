@@ -105,8 +105,8 @@ pub fn popup_size(kind: &str, st: &State) -> (i32, i32) {
     }
 }
 
-/// Air between the bar's inner edge and every popup surface: `cal`, `sys`, `sound` and the
-/// weather panel all hang `POPUP_GAP` px away from the bar so they share one visual baseline.
+/// Air between the bar's inner edge and every popup surface: `cal`, `sys`, `sound`, `wx` and `cc`
+/// all hang `POPUP_GAP` px away from the bar so they share one visual baseline.
 pub const POPUP_GAP: i32 = 8;
 
 /// Offset that pushes a popup `POPUP_GAP` px away from the bar, per bar edge.
@@ -119,10 +119,24 @@ pub fn popup_gap_offset(bar_pos: BarPos) -> (i32, i32) {
     }
 }
 
+/// Anchor point of the parent rect and the direction the popup grows from it, per bar edge.
+///
+/// One rule for every panel: centred along the bar, `POPUP_GAP` px off it across the bar. The
+/// anchor names the point of the anchor rect, the gravity names the *direction* the popup extends
+/// from it, and an edge gravity also centres the popup on the axis that has no gravity
+/// (xdg-shell, stable `xdg_positioner.set_gravity`).
+pub(crate) fn placement(bar_pos: BarPos) -> (PosAnchor, Gravity) {
+    match bar_pos {
+        BarPos::Top => (PosAnchor::Bottom, Gravity::Bottom),
+        BarPos::Bottom => (PosAnchor::Top, Gravity::Top),
+        BarPos::Left => (PosAnchor::Right, Gravity::Right),
+        BarPos::Right => (PosAnchor::Left, Gravity::Left),
+    }
+}
+
 pub fn build_positioner(
     xdg_shell: &XdgShell,
     bar_pos: BarPos,
-    kind: &str,
     anchor_rect: Rect,
     w: i32,
     h: i32,
@@ -131,87 +145,11 @@ pub fn build_positioner(
     pos.set_size(w.max(1), h.max(1));
     pos.set_anchor_rect(anchor_rect.x, anchor_rect.y, anchor_rect.w.max(1), anchor_rect.h.max(1));
 
+    let (anchor, gravity) = placement(bar_pos);
+    pos.set_anchor(anchor);
+    pos.set_gravity(gravity);
+
     let (gap_x, gap_y) = popup_gap_offset(bar_pos);
-
-    // The control centre hangs off the battery cell with its *right* edge aligned to it, so the
-    // panel always clears the end of the bar instead of running off the screen.
-    if kind == "cc" {
-        match bar_pos {
-            BarPos::Top => {
-                pos.set_anchor(PosAnchor::BottomRight);
-                pos.set_gravity(Gravity::BottomLeft);
-            }
-            BarPos::Bottom => {
-                pos.set_anchor(PosAnchor::TopRight);
-                pos.set_gravity(Gravity::TopLeft);
-            }
-            BarPos::Left => {
-                pos.set_anchor(PosAnchor::TopRight);
-                pos.set_gravity(Gravity::TopLeft);
-            }
-            BarPos::Right => {
-                pos.set_anchor(PosAnchor::TopLeft);
-                pos.set_gravity(Gravity::TopRight);
-            }
-        }
-        pos.set_offset(gap_x, gap_y);
-        pos.set_constraint_adjustment(
-            ConstraintAdjustment::SlideX
-                | ConstraintAdjustment::SlideY
-                | ConstraintAdjustment::FlipX
-                | ConstraintAdjustment::FlipY,
-        );
-        return Ok(pos);
-    }
-
-    // The weather panel hangs off the pill: left edges aligned, same gap as every other popup.
-    if kind == "wx" {
-        match bar_pos {
-            BarPos::Top => {
-                pos.set_anchor(PosAnchor::BottomLeft);
-                pos.set_gravity(Gravity::BottomRight);
-            }
-            BarPos::Bottom => {
-                pos.set_anchor(PosAnchor::TopLeft);
-                pos.set_gravity(Gravity::TopRight);
-            }
-            BarPos::Left => {
-                pos.set_anchor(PosAnchor::TopRight);
-                pos.set_gravity(Gravity::TopLeft);
-            }
-            BarPos::Right => {
-                pos.set_anchor(PosAnchor::TopLeft);
-                pos.set_gravity(Gravity::TopRight);
-            }
-        }
-        pos.set_offset(gap_x, gap_y);
-        pos.set_constraint_adjustment(
-            ConstraintAdjustment::SlideX
-                | ConstraintAdjustment::SlideY
-                | ConstraintAdjustment::FlipX
-                | ConstraintAdjustment::FlipY,
-        );
-        return Ok(pos);
-    }
-
-    match bar_pos {
-        BarPos::Top => {
-            pos.set_anchor(PosAnchor::Bottom);
-            pos.set_gravity(Gravity::Bottom);
-        }
-        BarPos::Bottom => {
-            pos.set_anchor(PosAnchor::Top);
-            pos.set_gravity(Gravity::Top);
-        }
-        BarPos::Left => {
-            pos.set_anchor(PosAnchor::Right);
-            pos.set_gravity(Gravity::Right);
-        }
-        BarPos::Right => {
-            pos.set_anchor(PosAnchor::Left);
-            pos.set_gravity(Gravity::Left);
-        }
-    }
     pos.set_offset(gap_x, gap_y);
     pos.set_constraint_adjustment(
         ConstraintAdjustment::SlideX
@@ -834,6 +772,180 @@ mod tests {
         assert_eq!(popup_gap_offset(BarPos::Left), (8, 0));
         assert_eq!(popup_gap_offset(BarPos::Right), (-8, 0));
         assert_eq!(POPUP_GAP, 8);
+    }
+
+    const SCREEN_W: i32 = 1920;
+    const SCREEN_H: i32 = 1080;
+    const BAR_T: i32 = 34;
+
+    /// What a compositor does with an `xdg_positioner` before constraint adjustments: resolve the
+    /// anchor point, then grow the popup in the gravity direction. Lets every panel's placement be
+    /// asserted without a running Wayland session.
+    fn resolve(bar_pos: BarPos, anchor_rect: Rect, w: i32, h: i32) -> Rect {
+        let (anchor, gravity) = placement(bar_pos);
+        let (gap_x, gap_y) = popup_gap_offset(bar_pos);
+
+        let ax = match anchor {
+            PosAnchor::TopLeft | PosAnchor::BottomLeft | PosAnchor::Left => anchor_rect.x,
+            PosAnchor::TopRight | PosAnchor::BottomRight | PosAnchor::Right => {
+                anchor_rect.x + anchor_rect.w
+            }
+            // `non_exhaustive` only forces the wildcard; the protocol has no other value.
+            PosAnchor::Top | PosAnchor::Bottom | _ => anchor_rect.x + anchor_rect.w / 2,
+        } + gap_x;
+        let ay = match anchor {
+            PosAnchor::TopLeft | PosAnchor::TopRight | PosAnchor::Top => anchor_rect.y,
+            PosAnchor::BottomLeft | PosAnchor::BottomRight | PosAnchor::Bottom => {
+                anchor_rect.y + anchor_rect.h
+            }
+            PosAnchor::Left | PosAnchor::Right | _ => anchor_rect.y + anchor_rect.h / 2,
+        } + gap_y;
+
+        let x = match gravity {
+            Gravity::BottomLeft | Gravity::TopLeft | Gravity::Left => ax - w,
+            Gravity::BottomRight | Gravity::TopRight | Gravity::Right => ax,
+            // `non_exhaustive` only forces the wildcard; the protocol has no other value.
+            Gravity::Top | Gravity::Bottom | _ => ax - w / 2,
+        };
+        let y = match gravity {
+            Gravity::BottomLeft | Gravity::BottomRight | Gravity::Bottom => ay,
+            Gravity::TopLeft | Gravity::TopRight | Gravity::Top => ay - h,
+            Gravity::Left | Gravity::Right | _ => ay - h / 2,
+        };
+        Rect { x, y, w, h }
+    }
+
+    fn panel_size(kind: &str) -> (i32, i32) {
+        match kind {
+            "cc" => (crate::control_center::CC_W, crate::control_center::CC_H_MEDIA),
+            "wx" => (WX_W, WX_H),
+            "cal" => (CAL_W, CAL_H),
+            "sys" => (SYS_W, SYS_H),
+            _ => (SOUND_W, 164),
+        }
+    }
+
+    fn bar_rect(bar_pos: BarPos) -> Rect {
+        match bar_pos {
+            BarPos::Top => Rect { x: 0, y: 0, w: SCREEN_W, h: BAR_T },
+            BarPos::Bottom => Rect { x: 0, y: SCREEN_H - BAR_T, w: SCREEN_W, h: BAR_T },
+            BarPos::Left => Rect { x: 0, y: 0, w: BAR_T, h: SCREEN_H },
+            BarPos::Right => Rect { x: SCREEN_W - BAR_T, y: 0, w: BAR_T, h: SCREEN_H },
+        }
+    }
+
+    /// Module rect of a trigger sitting mid-screen, which is where most of them live.
+    fn module_rect(bar_pos: BarPos) -> Rect {
+        match bar_pos {
+            BarPos::Top => Rect { x: 946, y: 0, w: 48, h: BAR_T },
+            BarPos::Bottom => Rect { x: 946, y: SCREEN_H - BAR_T, w: 48, h: BAR_T },
+            BarPos::Left => Rect { x: 0, y: 400, w: BAR_T, h: 34 },
+            BarPos::Right => Rect { x: SCREEN_W - BAR_T, y: 400, w: BAR_T, h: 34 },
+        }
+    }
+
+    const KINDS: [&str; 5] = ["cal", "sys", "sound", "wx", "cc"];
+    const EDGES: [BarPos; 4] = [BarPos::Top, BarPos::Bottom, BarPos::Left, BarPos::Right];
+
+    #[test]
+    fn no_panel_covers_the_bar_on_any_edge() {
+        for kind in KINDS {
+            let (w, h) = panel_size(kind);
+            for bar_pos in EDGES {
+                let bar = bar_rect(bar_pos);
+                let r = resolve(bar_pos, module_rect(bar_pos), w, h);
+                let overlaps = r.x < bar.x + bar.w
+                    && bar.x < r.x + r.w
+                    && r.y < bar.y + bar.h
+                    && bar.y < r.y + r.h;
+                assert!(!overlaps, "{kind} on {bar_pos:?} covers the bar: {r:?} vs {bar:?}");
+                // ... and stays inside the screen, which is what a mid-bar trigger has room for.
+                assert!(r.x >= 0 && r.y >= 0, "{kind} on {bar_pos:?} starts off screen: {r:?}");
+                assert!(
+                    r.x + r.w <= SCREEN_W && r.y + r.h <= SCREEN_H,
+                    "{kind} on {bar_pos:?} runs off screen: {r:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn every_panel_is_centred_on_its_trigger() {
+        for kind in KINDS {
+            let (w, h) = panel_size(kind);
+            for bar_pos in EDGES {
+                let m = module_rect(bar_pos);
+                let r = resolve(bar_pos, m, w, h);
+                match bar_pos {
+                    // Horizontal bar: centred on the module along x, `POPUP_GAP` below/above it.
+                    BarPos::Top => {
+                        assert_eq!(r.x + r.w / 2, m.x + m.w / 2, "{kind} off-centre on Top: {r:?}");
+                        assert_eq!(r.y, BAR_T + POPUP_GAP, "{kind} gap on Top: {r:?}");
+                    }
+                    BarPos::Bottom => {
+                        assert_eq!(
+                            r.x + r.w / 2,
+                            m.x + m.w / 2,
+                            "{kind} off-centre on Bottom: {r:?}"
+                        );
+                        assert_eq!(r.y + r.h, SCREEN_H - BAR_T - POPUP_GAP, "{kind} gap: {r:?}");
+                    }
+                    // Vertical bar: centred on the module along y, `POPUP_GAP` beside the rail.
+                    BarPos::Left => {
+                        assert_eq!(
+                            r.y + r.h / 2,
+                            m.y + m.h / 2,
+                            "{kind} off-centre on Left: {r:?}"
+                        );
+                        assert_eq!(r.x, BAR_T + POPUP_GAP, "{kind} gap on Left: {r:?}");
+                    }
+                    BarPos::Right => {
+                        assert_eq!(
+                            r.y + r.h / 2,
+                            m.y + m.h / 2,
+                            "{kind} off-centre on Right: {r:?}"
+                        );
+                        assert_eq!(
+                            r.x + r.w,
+                            SCREEN_W - BAR_T - POPUP_GAP,
+                            "{kind} gap on Right: {r:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn control_centre_shares_the_guest_axis_with_the_small_panels() {
+        // The exact x of the weather panel and the control centre must match `cal` on the same
+        // trigger: that is the whole point of dropping the per-panel placement.
+        let cell = Rect { x: 1700, y: 0, w: 48, h: BAR_T };
+        let cal = resolve(BarPos::Top, cell, CAL_W, CAL_H);
+        let cc = resolve(
+            BarPos::Top,
+            cell,
+            crate::control_center::CC_W,
+            crate::control_center::CC_H_MEDIA,
+        );
+        let wx = resolve(BarPos::Top, cell, WX_W, WX_H);
+        assert_eq!(cal.x + cal.w / 2, cell.x + cell.w / 2);
+        assert_eq!(cc.x + cc.w / 2, cal.x + cal.w / 2);
+        assert_eq!(wx.x + wx.w / 2, cal.x + cal.w / 2);
+        assert_eq!(cc.y, cal.y);
+        assert_eq!(wx.y, cal.y);
+
+        // Same on a left rail: `cal` sits at 309, the taller panels centre on the module.
+        let rail = module_rect(BarPos::Left);
+        let cal = resolve(BarPos::Left, rail, CAL_W, CAL_H);
+        let cc = resolve(
+            BarPos::Left,
+            rail,
+            crate::control_center::CC_W,
+            crate::control_center::CC_H_MEDIA,
+        );
+        assert_eq!(cc.x, cal.x);
+        assert_eq!(cc.y + cc.h / 2, rail.y + rail.h / 2);
     }
 
     #[test]
