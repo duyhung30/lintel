@@ -40,9 +40,11 @@ impl Module for LauncherMod {
         let box_sz = box_size(logo);
         let box_r =
             Rect { x: r.x + (r.w - box_sz) / 2, y: r.y + (r.h - box_sz) / 2, w: box_sz, h: box_sz };
-        // Borderless on purpose: no frame and no panel fill, so the mark sits straight on the bar
-        // like the workspace digits instead of reading as one more chip. `box_r` is now only the
-        // click target and the centring frame for the art.
+        // Framed like every other chip on the bar: `theme.bg` fill plus a 1px `theme.border` edge,
+        // so the launcher reads as one framed element whatever mark is configured.
+        ui.cv.rect(box_r.x, box_r.y, box_r.w, box_r.h, t.bg);
+        ui.cv.outline(box_r.x, box_r.y, box_r.w, box_r.h, 1, t.border);
+
         let (art_w, art_h) = logo.size();
         let (iw, ih) = (art_w * ICON_SCALE, art_h * ICON_SCALE);
         let ix = box_r.x + (box_r.w - iw) / 2;
@@ -156,8 +158,8 @@ mod tests {
     }
 
     #[test]
-    fn draws_the_kanji_mark_centred_in_its_box() {
-        let st = state("kai");
+    fn draws_the_open_kanji_mark_centred_in_its_box() {
+        let st = state("kanji");
         let mut fonts = Fonts::new();
         let mut zones = Zones::new();
         let mut buf = vec![0u8; (22 * 34 * 4) as usize];
@@ -195,6 +197,52 @@ mod tests {
     }
 
     #[test]
+    fn frames_the_kai_mark_and_keeps_the_art_inside_the_frame() {
+        let st = state("kai");
+        let mut fonts = Fonts::new();
+        let mut zones = Zones::new();
+        let mut buf = vec![0u8; (22 * 34 * 4) as usize];
+        let mut cv = Canvas::new(&mut buf, 22, 34, 1, true).unwrap();
+        cv.fill(st.set.theme.bg);
+        let mut ui = Ui { cv: &mut cv, fonts: &mut fonts, zones: &mut zones, slot: 0, scale: 1 };
+        LauncherMod::draw(&mut ui, &st, "DP-1", Rect { x: 0, y: 0, w: 22, h: 34 }, false);
+
+        let px = |x: i32, y: i32| {
+            let i = ((y * 22 + x) * 4) as usize;
+            [buf[i + 2], buf[i + 1], buf[i]]
+        };
+        let text = [
+            (st.set.theme.text >> 16) as u8,
+            (st.set.theme.text >> 8) as u8,
+            st.set.theme.text as u8,
+        ];
+        let border = [
+            (st.set.theme.border >> 16) as u8,
+            (st.set.theme.border >> 8) as u8,
+            st.set.theme.border as u8,
+        ];
+        let bg =
+            [(st.set.theme.bg >> 16) as u8, (st.set.theme.bg >> 8) as u8, st.set.theme.bg as u8];
+        // The box is 22x22 at y = 6 and framed; the 18x18 art starts at (2, 8).
+        assert_eq!(px(0, 6), border);
+        assert_eq!(px(21, 27), border);
+        // 回 row 0 is a full bar, so the art's whole top row (4 bar pixels) is lit ...
+        for x in 0..18 {
+            assert_eq!(px(2 + x, 8), text, "art top row, column {x}");
+        }
+        // ... and row 2 (`0b101111101`) leaves a hole at art column 1. Each art pixel covers two
+        // bar pixels, so that hole is x = 4..5 on y = 12..13, between two lit frame columns.
+        assert_eq!(px(4, 12), bg);
+        assert_eq!(px(5, 13), bg);
+        assert_eq!(px(2, 12), text);
+        assert_eq!(px(6, 12), text);
+        // Every art row carries ink: the outer box lights its two edges everywhere.
+        let lit_rows =
+            (0..18).filter(|row| (0..18).any(|col| px(2 + col, 8 + row) == text)).count();
+        assert_eq!(lit_rows, 18, "the framed 回 art lights every row");
+    }
+
+    #[test]
     fn draws_the_rocket_inside_its_box_and_registers_a_launch_zone() {
         let st = state("rocket");
         let mut fonts = Fonts::new();
@@ -207,23 +255,25 @@ mod tests {
 
         // The box is centred in the 34px bar and matches the measured width.
         assert_eq!(zones.hit((13.0, 17.0)), Some(&Act::Launch));
-        // Borderless: the box corners and its interior stay bar background, only the art paints.
+        // Frame corners take the border colour, the art leaves the interior otherwise untouched.
         let px = |x: i32, y: i32| {
             let i = ((y * 26 + x) * 4) as usize;
             // Canvas stores BGRA.
             [buf[i + 2], buf[i + 1], buf[i]]
         };
-        let bg =
-            [(st.set.theme.bg >> 16) as u8, (st.set.theme.bg >> 8) as u8, st.set.theme.bg as u8];
         let border = [
             (st.set.theme.border >> 16) as u8,
             (st.set.theme.border >> 8) as u8,
             st.set.theme.border as u8,
         ];
+        let bg =
+            [(st.set.theme.bg >> 16) as u8, (st.set.theme.bg >> 8) as u8, st.set.theme.bg as u8];
         // Box origin: x = 0, y = (34 - 26) / 2 = 4.
-        assert_eq!(px(0, 4), bg);
-        assert_eq!(px(25, 29), bg);
-        assert!(!(0..34).any(|y| (0..26).any(|x| px(x, y) == border)), "no frame may be painted");
+        assert_eq!(px(0, 4), border);
+        assert_eq!(px(25, 29), border);
+        // 1px frame only: one pixel in, the box is its own background.
+        assert_eq!(px(1, 5), bg);
+        assert_eq!(px(24, 28), bg);
 
         // At least one lit pixel of the 22x22 art: it starts at (2, 6) inside the box.
         let text = [

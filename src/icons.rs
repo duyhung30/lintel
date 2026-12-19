@@ -389,6 +389,20 @@ pub const ICON_TRAY_DOWN_SOLID: [u16; 8] = [
     0b00000000, 0b00000000, 0b11111111, 0b01111110, 0b00111100, 0b00011000, 0b00000000, 0b00000000,
 ];
 
+/// Launcher mark: the kanji 回 (a box inside a box, `KAI`) on a `9x9` grid. The frame and the
+/// inner square light their outermost column, so a framed box needs `>= 2px` of padding.
+pub const ICON_KAI_9: [u16; 9] = [
+    0b111111111,
+    0b100000001,
+    0b101111101,
+    0b101000101,
+    0b101000101,
+    0b101000101,
+    0b101111101,
+    0b100000001,
+    0b111111111,
+];
+
 /// Launcher mark: the kanji 開 (`KAI`, "open") on a `9x9` grid.
 pub const ICON_KANJI_KAI: [u16; 9] = [
     0b011111110,
@@ -470,7 +484,9 @@ pub fn launcher_logo(name: &str) -> LauncherLogo {
         LauncherLogo::Mark(&LOGO_PROMPT)
     } else if name.eq_ignore_ascii_case("reticle") {
         LauncherLogo::Mark(&LOGO_RETICLE)
-    } else if name.eq_ignore_ascii_case("kai") || name.eq_ignore_ascii_case("kanji") {
+    } else if name.eq_ignore_ascii_case("kai") || name.eq_ignore_ascii_case("kai9") {
+        LauncherLogo::Bits { w: 9, rows: &ICON_KAI_9 }
+    } else if name.eq_ignore_ascii_case("kanji") || name.eq_ignore_ascii_case("open") {
         LauncherLogo::Bits { w: 9, rows: &ICON_KANJI_KAI }
     } else if name.eq_ignore_ascii_case("rocket") || name.eq_ignore_ascii_case("spaceship") {
         LauncherLogo::Bits { w: 11, rows: &ICON_LAUNCHER_ROCKET_11X11 }
@@ -1024,10 +1040,14 @@ mod tests {
         assert_eq!(launcher_logo("lintel"), LauncherLogo::Mark(&LOGO_LINTEL));
         // Unknown names fall back to the `lintel` mark; `kai` and the rocket are opt-in.
         let rocket = LauncherLogo::Bits { w: 11, rows: &ICON_LAUNCHER_ROCKET_11X11 };
-        let kai = LauncherLogo::Bits { w: 9, rows: &ICON_KANJI_KAI };
+        let kai = LauncherLogo::Bits { w: 9, rows: &ICON_KAI_9 };
+        let kanji = LauncherLogo::Bits { w: 9, rows: &ICON_KANJI_KAI };
         assert_eq!(launcher_logo("rocket"), rocket);
         assert_eq!(launcher_logo("kai"), kai);
-        assert_eq!(launcher_logo("Kanji"), kai);
+        assert_eq!(launcher_logo("KAI9"), kai);
+        assert_eq!(launcher_logo("Kanji"), kanji);
+        assert_eq!(launcher_logo("open"), kanji);
+        assert_ne!(kai, kanji, "回 and 開 are different marks");
         let chip = LauncherLogo::Bytes(&ICON_AI_CHIP);
         let ship = LauncherLogo::Bytes(&ICON_SHIP);
         assert_eq!(launcher_logo("chip"), chip);
@@ -1039,11 +1059,13 @@ mod tests {
         assert_eq!(launcher_logo("unknown"), LauncherLogo::Mark(&LOGO_LINTEL));
         assert_eq!(rocket.size(), (11, 11));
         assert_eq!(kai.size(), (9, 9));
+        assert_eq!(kanji.size(), (9, 9));
         assert_eq!(chip.size(), (8, 8));
         assert_eq!(ship.size(), (8, 8));
 
         // Both `u16`-row marks stay inside their column payload and are not empty.
-        let marks: [(u8, &[u16]); 2] = [(11, &ICON_LAUNCHER_ROCKET_11X11), (9, &ICON_KANJI_KAI)];
+        let marks: [(u8, &[u16]); 3] =
+            [(11, &ICON_LAUNCHER_ROCKET_11X11), (9, &ICON_KANJI_KAI), (9, &ICON_KAI_9)];
         for (w, rows) in marks {
             assert!(!rows.is_empty());
             assert!(rows.iter().any(|&r| r != 0));
