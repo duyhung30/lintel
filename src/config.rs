@@ -308,8 +308,8 @@ impl Default for Settings {
             launcher_cmd: vec!["anyrun".to_string()],
             tray_apps_only: false,
             tray_ignore: Vec::new(),
-            cc_wifi_tui: vec!["ghostty".to_string(), "-e".to_string(), "impala".to_string()],
-            cc_bt_tui: vec!["ghostty".to_string(), "-e".to_string(), "bluetui".to_string()],
+            cc_wifi_tui: vec!["ghostty".to_string(), "-e".to_string(), "nmtui".to_string()],
+            cc_bt_tui: vec!["ghostty".to_string(), "-e".to_string(), "bluetoothctl".to_string()],
             theme: Theme::default(),
             weather: WeatherCfg::default(),
             sunset: SunsetCfg::default(),
@@ -770,7 +770,8 @@ mod tests {
         assert_eq!(s.popup.get("bat").map(String::as_str), Some("cc"));
         assert_eq!(s.popup.get("power").map(String::as_str), Some("cc"));
         assert_eq!(s.cc_wifi_tui.first().map(String::as_str), Some("ghostty"));
-        assert_eq!(s.cc_wifi_tui.last().map(String::as_str), Some("impala"));
+        assert_eq!(s.cc_wifi_tui.last().map(String::as_str), Some("nmtui"));
+        assert_eq!(s.cc_bt_tui.last().map(String::as_str), Some("bluetoothctl"));
         assert!(s.has_module("eq"));
         assert!(s.has_sys_monitor());
         assert!(s.has_module("tray"));

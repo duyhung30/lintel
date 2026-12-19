@@ -691,6 +691,81 @@ fn on_path(name: &str) -> bool {
     })
 }
 
+/// Which manager the `WIFI` / `BT` tile hands over to on right click.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Manager {
+    Wifi,
+    Bt,
+}
+
+/// Terminals we know take `-e <program>`; the bar never guesses past this list.
+const TERMINALS: [&str; 6] = ["ghostty", "kitty", "foot", "alacritty", "wezterm", "xterm"];
+
+impl Manager {
+    /// Full-screen managers, most pixel-bar-friendly first.
+    fn tuis(self) -> &'static [&'static str] {
+        match self {
+            Self::Wifi => &["impala", "nmtui"],
+            Self::Bt => &["bluetui", "bluetoothctl"],
+        }
+    }
+
+    /// Graphical managers, used only when no terminal is installed.
+    fn guis(self) -> &'static [&'static str] {
+        match self {
+            Self::Wifi => &["nm-connection-editor"],
+            Self::Bt => &["blueman-manager"],
+        }
+    }
+}
+
+/// `true` when `argv` can run as-is: the program resolves, and so does the payload of a
+/// `<terminal> -e <program>` pair. Checking only the first element is what makes a stale
+/// `cc_wifi_tui` look like a dead button (`ghostty` opens and dies on "command not found").
+fn argv_runs<F: Fn(&str) -> bool>(argv: &[String], exists: &F) -> bool {
+    let Some(first) = argv.first() else {
+        return false;
+    };
+    if !exists(first) {
+        return false;
+    }
+    match argv.get(1) {
+        Some(flag) if flag.starts_with('-') => argv.last().is_some_and(|p| p == first || exists(p)),
+        _ => true,
+    }
+}
+
+/// argv for `<terminal> -e <program>`, the first match of each list winning.
+fn terminal_argv_with<F: Fn(&str) -> bool>(programs: &[&str], exists: &F) -> Option<Vec<String>> {
+    let term = TERMINALS.iter().copied().find(|t| exists(t))?;
+    let prog = programs.iter().copied().find(|p| exists(p))?;
+    Some(vec![term.to_string(), "-e".to_string(), prog.to_string()])
+}
+
+/// argv the tile's right click should run: the configured command while it still resolves, else a
+/// `PATH`-resolved stand-in (a TUI in the first terminal we find, then a graphical manager).
+/// `None` means nothing is installed, so the click stays inert instead of spawning a dead child.
+pub fn manager_argv(configured: &[String], want: Manager) -> Option<Vec<String>> {
+    resolve_manager(configured, want, &on_path)
+}
+
+fn resolve_manager<F: Fn(&str) -> bool>(
+    configured: &[String],
+    want: Manager,
+    exists: &F,
+) -> Option<Vec<String>> {
+    if argv_runs(configured, exists) {
+        return Some(configured.to_vec());
+    }
+    terminal_argv_with(want.tuis(), exists)
+        .or_else(|| want.guis().iter().copied().find(|g| exists(g)).map(|g| vec![g.to_string()]))
+}
+
+/// argv for the footer's system monitor (`MNT`), which used to hardcode `ghostty -e btop`.
+pub fn monitor_argv() -> Option<Vec<String>> {
+    terminal_argv_with(&["btop", "btm", "top"], &on_path)
+}
+
 // --- Interaction helpers --------------------------------------------------------------------
 
 /// Ladder hit rect of row `0` (volume) or `1` (backlight).
@@ -1593,6 +1668,59 @@ mod tests {
     fn first_bin_skips_missing_candidates() {
         assert_eq!(first_bin(&["lintel-not-a-real-binary-lock", "sh"]), Some("sh"));
         assert_eq!(first_bin(&["lintel-not-a-real-binary-lock"]), None);
+    }
+
+    fn fake_path<'a>(bins: &'a [&'a str]) -> impl Fn(&str) -> bool + 'a {
+        move |name: &str| bins.contains(&name)
+    }
+
+    #[test]
+    fn manager_argv_keeps_a_runnable_configured_command() {
+        let cfg: Vec<String> =
+            ["lintel-term", "-e", "lintel-tui"].iter().map(|s| s.to_string()).collect();
+        let exists = fake_path(&["lintel-term", "lintel-tui"]);
+        assert_eq!(resolve_manager(&cfg, Manager::Wifi, &exists), Some(cfg.clone()));
+    }
+
+    #[test]
+    fn manager_argv_replaces_a_command_whose_payload_is_gone() {
+        // The exact bug: `ghostty -e bluetui` with `bluetui` uninstalled.
+        let cfg: Vec<String> = ["ghostty", "-e", "bluetui"].iter().map(|s| s.to_string()).collect();
+        let exists = fake_path(&["ghostty", "bluetoothctl"]);
+        let want: Vec<String> =
+            ["ghostty", "-e", "bluetoothctl"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(resolve_manager(&cfg, Manager::Bt, &exists), Some(want));
+    }
+
+    #[test]
+    fn manager_argv_accepts_a_bare_program() {
+        let cfg: Vec<String> = vec!["nm-connection-editor".to_string()];
+        let exists = fake_path(&["nm-connection-editor"]);
+        assert_eq!(resolve_manager(&cfg, Manager::Wifi, &exists), Some(cfg.clone()));
+    }
+
+    #[test]
+    fn manager_argv_prefers_the_tui_over_the_gui() {
+        let exists = fake_path(&["foot", "nmtui", "nm-connection-editor"]);
+        let want: Vec<String> = ["foot", "-e", "nmtui"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(resolve_manager(&[], Manager::Wifi, &exists), Some(want));
+    }
+
+    #[test]
+    fn manager_argv_falls_back_to_a_gui_without_a_terminal() {
+        let exists = fake_path(&["blueman-manager"]);
+        assert_eq!(
+            resolve_manager(&[], Manager::Bt, &exists),
+            Some(vec!["blueman-manager".to_string()])
+        );
+    }
+
+    #[test]
+    fn manager_argv_is_none_when_nothing_is_installed() {
+        let exists = fake_path(&[]);
+        let cfg: Vec<String> = ["ghostty", "-e", "impala"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(resolve_manager(&cfg, Manager::Wifi, &exists), None);
+        assert_eq!(resolve_manager(&[], Manager::Bt, &exists), None);
     }
 
     #[test]

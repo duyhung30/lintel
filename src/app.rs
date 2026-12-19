@@ -711,7 +711,10 @@ impl App {
                 }
             }
             CcAct::MediaNext => crate::spawn::detached(&["playerctl", "next"]),
-            CcAct::Monitor => crate::spawn::detached(&["ghostty", "-e", "btop"]),
+            CcAct::Monitor => match control_center::monitor_argv() {
+                Some(argv) => crate::spawn::detached(&argv),
+                None => eprintln!("lintel: no system monitor found on PATH (btop, btm, top)"),
+            },
             CcAct::Dnd => {
                 crate::spawn::detached(&["makoctl", "mode", "-t", "dnd"]);
                 self.st.cc.probe.dnd = !self.st.cc.probe.dnd;
@@ -744,14 +747,19 @@ impl App {
     }
 
     /// Right click on the Wi-Fi/Bluetooth tile: close the panel and hand over to the TUI manager
-    /// configured in `Settings::cc_wifi_tui` / `cc_bt_tui`.
+    /// configured in `Settings::cc_wifi_tui` / `cc_bt_tui`, or to whichever manager this machine
+    /// actually has when that command no longer resolves.
     pub fn open_cc_tui(&mut self, act: CcAct) {
-        let cmd = match act {
-            CcAct::Bt => self.st.set.cc_bt_tui.clone(),
-            _ => self.st.set.cc_wifi_tui.clone(),
+        let (want, configured) = match act {
+            CcAct::Bt => (control_center::Manager::Bt, &self.st.set.cc_bt_tui),
+            _ => (control_center::Manager::Wifi, &self.st.set.cc_wifi_tui),
         };
+        let argv = control_center::manager_argv(configured, want);
         self.close_popup();
-        crate::spawn::detached(&cmd);
+        match argv {
+            Some(argv) => crate::spawn::detached(&argv),
+            None => eprintln!("lintel: no {want:?} manager found on PATH"),
+        }
     }
 
     /// Right click on the vertical clock: swap `HH`/`MM` for `dd`/`mm`/`yy`. Horizontal bars show
