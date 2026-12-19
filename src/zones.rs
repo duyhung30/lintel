@@ -44,11 +44,34 @@ impl Zones {
         }
         None
     }
+
+    /// Rect of the first zone carrying `act`, for callers that have no pointer position — the IPC
+    /// `popup` command anchors a panel to the chip that would have opened it.
+    pub fn find_rect(&self, act: &Act) -> Option<Rect> {
+        self.slots.iter().flatten().find(|(_, a)| a == act).map(|(rect, _)| *rect)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn find_rect_locates_a_zone_without_a_pointer() {
+        use crate::msg::Act;
+        let mut z = Zones::new();
+        z.begin_slot(0);
+        z.push(0, Rect { x: 1, y: 2, w: 3, h: 4 }, Act::Launch);
+        z.push(0, Rect { x: 10, y: 0, w: 20, h: 22 }, Act::PopupToggle("cc"));
+        z.begin_slot(1);
+        z.push(1, Rect { x: 5, y: 5, w: 5, h: 5 }, Act::PopupToggle("cc"));
+
+        // The first zone carrying the action wins, and slots declared later are not searched first.
+        assert_eq!(z.find_rect(&Act::PopupToggle("cc")), Some(Rect { x: 10, y: 0, w: 20, h: 22 }));
+        assert_eq!(z.find_rect(&Act::Launch), Some(Rect { x: 1, y: 2, w: 3, h: 4 }));
+        // A panel that no chip owns has no anchor.
+        assert_eq!(z.find_rect(&Act::PopupToggle("wx")), None);
+    }
 
     #[test]
     fn hit_returns_last_pushed_and_preserves_capacity() {

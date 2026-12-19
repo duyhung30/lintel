@@ -1,11 +1,13 @@
 mod app;
 mod canvas;
+mod cli;
 mod config;
 mod control_center;
 mod data;
 mod font;
 mod icons;
 mod input;
+mod ipc;
 mod layout;
 mod modules;
 mod msg;
@@ -55,6 +57,14 @@ use crate::{
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+
+    // `lintel <command>` drives the running bar over its control socket, then exits. It has to be
+    // decided before the `--shot` parser: that parser rejects any bare word, so a subcommand would
+    // otherwise be reported as an unknown argument. Bare flags fall through untouched.
+    if let Some(code) = cli::run(&args) {
+        process::exit(code);
+    }
+
     match shot::parse_shot_args(&args) {
         Ok(Some(shot_args)) => {
             if let Err(err) = shot::render_shot(&shot_args) {
@@ -203,6 +213,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         compositor_backend: None,
         compositor_token: None,
         reconnect_backoff_secs: 1,
+        ipc_socket: None,
+        ipc_slots: ipc::Slots::default(),
         exit: false,
     };
 
@@ -219,6 +231,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     app.sync_backlight_timer();
     app.connect_compositor();
     app.request_weather();
+    app.install_ipc();
 
     if app.bat_reader.is_some() {
         // Two preads on already-open sysfs descriptors cost ~2 us, so a 2s cadence keeps the
