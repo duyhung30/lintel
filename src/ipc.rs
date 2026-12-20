@@ -128,7 +128,7 @@ usage: lintel [command]
   version                    print the bar's version
   reload                     re-read ~/.config/lintel/config.json now
   status                     print bar state as single-line JSON
-  clock-date [on|off]        switch a vertical clock between HH/MM and dd/mm/yy
+  clock-date [on|off|toggle] switch a vertical clock between HH/MM and dd/mm/yy
   popup <kind>               open cal | sys | sound | wx | cc (again to close)
   popup close                close the open panel
   vol up|down|mute|<0..=150> control audio volume (alias: volume)
@@ -136,9 +136,9 @@ usage: lintel [command]
   bar show|hide|toggle       show or hide the bar (shortcuts: show, hide, toggle-bar)
   tray [open|close|toggle]   open or close the system tray drawer (aliases: on, off)
   weather [refresh]          trigger an immediate weather fetch
-  caffeine [on|off]          hold or release the idle inhibitor
-  sunset [on|off]            start or stop the gamma daemon
-  sunset-night [on|off]      toggle forced night ramp (alias: sunset night [on|off])
+  caffeine [on|off|toggle]   hold or release the idle inhibitor
+  sunset [on|off|toggle]     start, stop, or flip the gamma daemon
+  sunset-night [on|off|toggle]  flip forced night ramp (alias: sunset night [on|off|toggle])
   timer [start|pause|toggle|reset|set <1..=99>]  control the focus timer
   quit                       stop the bar
   lintel --shot ...          render a PNG offline (see docs/BAR-SPEC.md)
@@ -291,13 +291,13 @@ fn parse_range_u8(raw: &str, min: u8, max: u8, label: &str) -> Result<u8, String
     Ok(val)
 }
 
-/// `None` when the argument is absent (a flip), `Some(bool)` for an explicit `on`/`off`.
+/// `None` when the argument is absent or an explicit `toggle` (a flip), `Some(bool)` for `on`/`off`.
 fn want_bool(arg: Option<&String>) -> Result<Option<bool>, String> {
     match arg.map(String::as_str) {
-        None => Ok(None),
+        None | Some("toggle") => Ok(None),
         Some("on") | Some("true") | Some("1") | Some("yes") => Ok(Some(true)),
         Some("off") | Some("false") | Some("0") | Some("no") => Ok(Some(false)),
-        Some(other) => Err(format!("expected on|off, got `{other}`")),
+        Some(other) => Err(format!("expected on|off|toggle, got `{other}`")),
     }
 }
 
@@ -663,11 +663,16 @@ mod tests {
         assert_eq!(parse("caffeine no"), Ok(Cmd::Caffeine(Some(false))));
         assert_eq!(parse("sunset"), Ok(Cmd::Sunset(None)));
         assert_eq!(parse("sunset yes"), Ok(Cmd::Sunset(Some(true))));
+        assert_eq!(parse("sunset toggle"), Ok(Cmd::Sunset(None)));
+        assert_eq!(parse("sunset TOGGLE"), Ok(Cmd::Sunset(None)));
         assert_eq!(parse("sunset-night"), Ok(Cmd::SunsetNight(None)));
+        assert_eq!(parse("sunset-night toggle"), Ok(Cmd::SunsetNight(None)));
         assert_eq!(parse("sunset-night on"), Ok(Cmd::SunsetNight(Some(true))));
         assert_eq!(parse("sunset_night off"), Ok(Cmd::SunsetNight(Some(false))));
         assert_eq!(parse("sunset night"), Ok(Cmd::SunsetNight(None)));
+        assert_eq!(parse("sunset night toggle"), Ok(Cmd::SunsetNight(None)));
         assert_eq!(parse("sunset NIGHT on"), Ok(Cmd::SunsetNight(Some(true))));
+        assert_eq!(parse("caffeine toggle"), Ok(Cmd::Caffeine(None)));
         assert_eq!(parse("popup cc"), Ok(Cmd::Popup(Some(PopupKind::Cc))));
         assert_eq!(parse("POPUP Cal"), Ok(Cmd::Popup(Some(PopupKind::Cal))));
         assert_eq!(parse("popup close"), Ok(Cmd::Popup(None)));
