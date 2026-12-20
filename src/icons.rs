@@ -898,14 +898,14 @@ pub const ICON_SUNSET_ON: [u8; 8] = [
     0b00000000, 0b01000010, 0b00011000, 0b10111101, 0b00111100, 0b11111111, 0b00000000, 0b01111110,
 ];
 
-/// Focus timer chip, idle/paused: a symmetric hollow hourglass (`8x8`, drawn at `2x` = `16px`).
-pub const ICON_TIMER_OFF: [u8; 8] = [
-    0b11111111, 0b01000010, 0b00100100, 0b00011000, 0b00011000, 0b00100100, 0b01000010, 0b11111111,
+/// Pomodoro timer chip, idle/paused: outlined glyph (`8x8`, drawn at `2x` = `16px`).
+pub const ICON_POMO_TIMER_OFF: [u8; 8] = [
+    0b00111100, 0b00011000, 0b01111110, 0b10010001, 0b10010001, 0b10000001, 0b01000010, 0b00111100,
 ];
 
-/// Focus timer chip, running/finished: the hourglass with sand filled in the bulbs.
-pub const ICON_TIMER_ON: [u8; 8] = [
-    0b11111111, 0b01111110, 0b00111100, 0b00011000, 0b00011000, 0b00111100, 0b01111110, 0b11111111,
+/// Pomodoro timer chip, running/finished: the same glyph filled in.
+pub const ICON_POMO_TIMER_ON: [u8; 8] = [
+    0b00111100, 0b00011000, 0b01111110, 0b11101111, 0b11100011, 0b11111111, 0b01111110, 0b00111100,
 ];
 
 /// MPRIS transport buttons for the control-centre panel (`8x8`, painted at `2x` = `16px` inside
@@ -1206,19 +1206,14 @@ mod tests {
     }
 
     #[test]
-    fn timer_icons_are_8x8_symmetric_and_distinct() {
-        assert_ne!(ICON_TIMER_OFF, ICON_TIMER_ON);
-        for icon in [ICON_TIMER_OFF, ICON_TIMER_ON] {
+    fn pomodoro_timer_icons_are_8x8_and_filled_when_running() {
+        assert_ne!(ICON_POMO_TIMER_OFF, ICON_POMO_TIMER_ON);
+        for icon in [ICON_POMO_TIMER_OFF, ICON_POMO_TIMER_ON] {
             assert_eq!(icon.len(), 8);
             assert!(icon.iter().all(|&row| row != 0));
-            // Horizontal symmetry across the 8 columns.
-            for &row in &icon {
-                assert_eq!(row.reverse_bits(), row, "row {row:#010b} must be symmetric");
-            }
-            // Vertical symmetry across the 8 rows.
-            for (top, bot) in icon.iter().zip(icon.iter().rev()) {
-                assert_eq!(top, bot);
-            }
         }
+        // Running/finished must read as the filled variant of the idle outline.
+        let lit = |icon: &[u8; 8]| icon.iter().map(|row| row.count_ones()).sum::<u32>();
+        assert!(lit(&ICON_POMO_TIMER_ON) > lit(&ICON_POMO_TIMER_OFF));
     }
 }

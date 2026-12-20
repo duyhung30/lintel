@@ -80,10 +80,10 @@ fn format_v(timer: FocusTimer) -> StackStr<8> {
 fn style(st: &State, phase: TimerPhase) -> (u32, u32, u32, &'static [u8; TOGGLE_ICON_W as usize]) {
     let t = &st.set.theme;
     match phase {
-        TimerPhase::Running => (t.accent, t.accent, t.text, &icons::ICON_TIMER_ON),
-        TimerPhase::Paused => (t.border, t.dim, t.dim, &icons::ICON_TIMER_OFF),
-        TimerPhase::Finished => (t.err, t.err, t.err, &icons::ICON_TIMER_ON),
-        TimerPhase::Idle => (t.border, toggle_off_ink(st), t.dim, &icons::ICON_TIMER_OFF),
+        TimerPhase::Running => (t.accent, t.accent, t.text, &icons::ICON_POMO_TIMER_ON),
+        TimerPhase::Paused => (t.border, t.dim, t.dim, &icons::ICON_POMO_TIMER_OFF),
+        TimerPhase::Finished => (t.err, t.err, t.err, &icons::ICON_POMO_TIMER_ON),
+        TimerPhase::Idle => (t.border, toggle_off_ink(st), t.dim, &icons::ICON_POMO_TIMER_OFF),
     }
 }
 
@@ -106,7 +106,7 @@ impl Module for TimerMod {
     fn draw(ui: &mut Ui<'_, '_>, st: &State, _out_name: &str, r: Rect, vertical: bool) {
         ui.zones.push(ui.slot, r, Act::TimerToggle);
         if st.timer.phase == TimerPhase::Idle {
-            draw_toggle_chip(ui, st, r, false, &icons::ICON_TIMER_OFF, toggle_off_ink(st));
+            draw_toggle_chip(ui, st, r, false, &icons::ICON_POMO_TIMER_OFF, toggle_off_ink(st));
             return;
         }
 
