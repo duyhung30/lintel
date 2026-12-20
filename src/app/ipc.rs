@@ -7,7 +7,7 @@ use super::App;
 use crate::{
     config::{BarPos, Settings},
     ipc::{BlAction, TimerAction, VolAction},
-    msg::{Rect, VolCmd},
+    msg::{Rect, TimerPhase, VolCmd},
 };
 
 impl App {
@@ -167,6 +167,12 @@ impl crate::ipc::Host for App {
                 false
             }
         };
+        let timer_phase = match self.st.timer.phase {
+            TimerPhase::Idle => "idle",
+            TimerPhase::Running => "running",
+            TimerPhase::Paused => "paused",
+            TimerPhase::Finished => "finished",
+        };
         let payload = serde_json::json!({
             "visible": !self.bar_hidden,
             "output": output,
@@ -179,7 +185,11 @@ impl crate::ipc::Host for App {
             "sunset": self.st.toggles.sunset,
             "popup": self.st.popup.as_ref().map(|p| p.kind),
             "tray_open": tray_open,
-            "timer": serde_json::Value::Null,
+            "timer": {
+                "phase": timer_phase,
+                "remaining_s": self.st.timer.remaining_s,
+                "preset_mins": self.st.timer.preset_mins,
+            },
         });
         serde_json::to_string(&payload).map_err(|err| format!("status json: {err}"))
     }
@@ -309,8 +319,15 @@ impl crate::ipc::Host for App {
         Ok(format!("sunset-night {}", if self.st.toggles.sunset_night { "on" } else { "off" }))
     }
 
-    fn timer(&mut self, _action: TimerAction) -> Result<String, String> {
-        Err("timer not wired yet".to_string())
+    fn timer(&mut self, action: TimerAction) -> Result<String, String> {
+        match action {
+            TimerAction::Start => self.timer_start(),
+            TimerAction::Pause => self.timer_pause(),
+            TimerAction::Toggle => self.timer_toggle(),
+            TimerAction::Reset => self.timer_reset(),
+            TimerAction::Set(mins) => self.timer_set_mins(mins),
+        }
+        Ok(self.timer_summary())
     }
 
     fn quit(&mut self) -> Result<String, String> {

@@ -426,7 +426,6 @@ impl App {
         }
     }
 
-    #[allow(dead_code)]
     pub fn timer_summary(&self) -> String {
         let t = self.st.timer;
         match t.phase {
