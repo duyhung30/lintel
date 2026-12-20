@@ -37,6 +37,7 @@ impl App {
         self.st.toggles.caffeine = on;
         self.mark_module_dirty(DIRTY_CAFFEINE);
         self.mark_popup_dirty(PopupKind::Cc);
+        notify_toggle("lintel-caffeine", "Caffeine", caffeine_noti_body(on));
     }
 
     /// Re-bind an active idle inhibitor to a surviving bar surface after its host surface goes
@@ -72,8 +73,22 @@ impl App {
     pub fn toggle_sunset(&mut self) {
         if self.st.toggles.sunset {
             self.stop_sunset();
+            let cfg = &self.st.set.sunset;
+            let body =
+                sunset_noti_body(false, self.st.toggles.sunset_night, cfg.night_temp, cfg.day_temp);
+            notify_toggle("lintel-sunset", "Sunset", &body);
         } else {
             self.start_sunset();
+            if self.st.toggles.sunset {
+                let cfg = &self.st.set.sunset;
+                let body = sunset_noti_body(
+                    true,
+                    self.st.toggles.sunset_night,
+                    cfg.night_temp,
+                    cfg.day_temp,
+                );
+                notify_toggle("lintel-sunset", "Sunset", &body);
+            }
         }
     }
 
@@ -85,6 +100,16 @@ impl App {
         if self.st.toggles.sunset {
             self.stop_sunset();
             self.start_sunset();
+            if self.st.toggles.sunset {
+                let cfg = &self.st.set.sunset;
+                let body = sunset_noti_body(
+                    true,
+                    self.st.toggles.sunset_night,
+                    cfg.night_temp,
+                    cfg.day_temp,
+                );
+                notify_toggle("lintel-sunset", "Sunset", &body);
+            }
         }
         self.mark_module_dirty(DIRTY_SUNSET);
     }
@@ -187,5 +212,53 @@ impl App {
             self.mark_popup_dirty(PopupKind::Cc);
         }
         false
+    }
+}
+
+fn notify_toggle(tag: &str, summary: &str, body: &str) {
+    let sync_hint = format!("string:x-canonical-private-synchronous:{tag}");
+    crate::spawn::detached(&[
+        "notify-send",
+        "-a",
+        "lintel",
+        "-t",
+        "2000",
+        "-h",
+        &sync_hint,
+        summary,
+        body,
+    ]);
+}
+
+fn caffeine_noti_body(on: bool) -> &'static str {
+    if on {
+        "ON — idle inhibit enabled"
+    } else {
+        "OFF — idle inhibit disabled"
+    }
+}
+
+fn sunset_noti_body(on: bool, night_only: bool, night_temp: u16, day_temp: u16) -> String {
+    if !on {
+        "OFF".to_string()
+    } else if night_only {
+        format!("ON — {night_temp}K (forced night)")
+    } else {
+        format!("ON — {night_temp}K..{day_temp}K (auto)")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn formats_caffeine_and_sunset_notifications() {
+        assert_eq!(caffeine_noti_body(true), "ON — idle inhibit enabled");
+        assert_eq!(caffeine_noti_body(false), "OFF — idle inhibit disabled");
+        assert_eq!(sunset_noti_body(false, false, 3500, 6500), "OFF");
+        assert_eq!(sunset_noti_body(false, true, 3500, 6500), "OFF");
+        assert_eq!(sunset_noti_body(true, false, 3500, 6500), "ON — 3500K..6500K (auto)");
+        assert_eq!(sunset_noti_body(true, true, 3500, 6500), "ON — 3500K (forced night)");
     }
 }
