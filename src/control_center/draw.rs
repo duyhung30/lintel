@@ -666,20 +666,14 @@ fn draw_footer(cv: &mut Canvas<'_>, fonts: &mut Fonts, st: &State, zones: &mut Z
 mod tests {
     use super::super::demo;
     use super::*;
-    use crate::{config::Settings, msg::PopupKind};
+    use crate::msg::PopupKind;
 
     fn state(cc: CcData) -> State {
         let mut st = State {
-            set: Settings::default(),
-            clock: crate::msg::Clock::default(),
-            clock_date: false,
-            timer: Default::default(),
             bat: Some(Bat { pct: 84, charging: true }),
             cpu: Some(crate::msg::Cpu { pct: 7 }),
-            ram: None,
             temp: Some(crate::msg::Temp { celsius: 42 }),
             backlight: Some(crate::msg::Backlight { pct: 70 }),
-            sys_hist: Default::default(),
             vol: crate::msg::Vol {
                 value: 35,
                 muted: false,
@@ -687,18 +681,9 @@ mod tests {
                 sinks: Vec::new(),
             },
             vol_known: true,
-            toggles: Default::default(),
             idle_inhibit: true,
-            ws: Vec::new(),
-            titles: Default::default(),
-            popup: None,
-            osd: None,
-            wx: None,
             cc,
-            #[cfg(feature = "tray")]
-            tray_open: false,
-            #[cfg(feature = "tray")]
-            tray: Vec::new(),
+            ..State::default()
         };
         st.popup = Some(crate::modules::test_popup(PopupKind::Cc));
         st

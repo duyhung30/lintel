@@ -45,46 +45,17 @@ impl Module for CaffeineMod {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
-
     use super::*;
-    use crate::{
-        canvas::Canvas,
-        config::Settings,
-        modules::TOGGLE_PAD,
-        msg::{Clock, SysHistory, Toggles},
-        zones::Zones,
-    };
+    use crate::{canvas::Canvas, modules::TOGGLE_PAD, msg::Toggles, zones::Zones};
 
     /// A horizontal bar hands each module the full bar thickness; the chip must centre inside it.
     const BAR_H: i32 = 34;
 
     fn state(caffeine: bool, supported: bool) -> State {
         State {
-            set: Settings::default(),
-            clock: Clock::default(),
-            clock_date: false,
-            timer: Default::default(),
-            bat: None,
-            cpu: None,
-            ram: None,
-            temp: None,
-            backlight: None,
-            sys_hist: SysHistory::default(),
-            vol: Default::default(),
-            vol_known: false,
             toggles: Toggles { caffeine, ..Toggles::default() },
             idle_inhibit: supported,
-            ws: Vec::new(),
-            titles: HashMap::new(),
-            cc: Default::default(),
-            popup: None,
-            osd: None,
-            wx: None,
-            #[cfg(feature = "tray")]
-            tray_open: false,
-            #[cfg(feature = "tray")]
-            tray: Vec::new(),
+            ..State::default()
         }
     }
 

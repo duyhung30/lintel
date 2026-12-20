@@ -755,13 +755,8 @@ fn draw_wx_popup(cv: &mut Canvas<'_>, fonts: &mut Fonts, st: &State, w: i32) {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
-
     use super::*;
-    use crate::{
-        config::Settings,
-        msg::{AudioSink, Clock, Cpu, Ram, SysHistory, Temp, Vol},
-    };
+    use crate::msg::{AudioSink, Clock, Cpu, Ram, SysHistory, Temp, Vol};
 
     #[test]
     fn popups_hang_eight_px_off_the_bar() {
@@ -982,15 +977,10 @@ mod tests {
             sys_hist.push_temp(35);
         }
         let mut st = State {
-            set: Settings::default(),
             clock: Clock { year: 2026, month: 12, day: 16, weekday: 3, h: 23, m: 10, s: 0 },
-            clock_date: false,
-            timer: Default::default(),
-            bat: None,
             cpu: Some(Cpu { pct: 12 }),
             ram: Some(Ram { pct: 42, used_mb: 4200, total_mb: 31744 }),
             temp: Some(Temp { celsius: 35 }),
-            backlight: None,
             sys_hist,
             vol: Vol {
                 value: 45,
@@ -1006,18 +996,8 @@ mod tests {
                 ],
             },
             vol_known: true,
-            toggles: Default::default(),
             idle_inhibit: true,
-            ws: Vec::new(),
-            titles: HashMap::new(),
-            cc: Default::default(),
-            popup: None,
-            osd: None,
-            wx: None,
-            #[cfg(feature = "tray")]
-            tray_open: false,
-            #[cfg(feature = "tray")]
-            tray: Vec::new(),
+            ..State::default()
         };
 
         let (cw, ch) = popup_size(PopupKind::Cal, &st);
@@ -1076,32 +1056,7 @@ mod tests {
     }
 
     fn wx_state(wx: Option<crate::weather::WeatherSnapshot>) -> State {
-        State {
-            set: Settings::default(),
-            clock: Clock::default(),
-            clock_date: false,
-            timer: Default::default(),
-            bat: None,
-            cpu: None,
-            ram: None,
-            temp: None,
-            backlight: None,
-            sys_hist: SysHistory::default(),
-            vol: Vol::default(),
-            vol_known: false,
-            toggles: Default::default(),
-            idle_inhibit: true,
-            ws: Vec::new(),
-            titles: HashMap::new(),
-            cc: Default::default(),
-            popup: None,
-            osd: None,
-            wx,
-            #[cfg(feature = "tray")]
-            tray_open: false,
-            #[cfg(feature = "tray")]
-            tray: Vec::new(),
-        }
+        State { wx, idle_inhibit: true, ..State::default() }
     }
 
     fn has_color(cv: &Canvas<'_>, x0: i32, y0: i32, x1: i32, y1: i32, col: [u8; 4]) -> bool {

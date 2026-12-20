@@ -178,45 +178,13 @@ impl Module for TimerMod {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
-
     use super::*;
-    use crate::{
-        canvas::Canvas,
-        config::Settings,
-        msg::{Clock, SysHistory},
-        zones::Zones,
-    };
+    use crate::{canvas::Canvas, zones::Zones};
 
     const BAR_H: i32 = 34;
 
     fn state(timer: FocusTimer) -> State {
-        State {
-            set: Settings::default(),
-            clock: Clock::default(),
-            clock_date: false,
-            timer,
-            bat: None,
-            cpu: None,
-            ram: None,
-            temp: None,
-            backlight: None,
-            sys_hist: SysHistory::default(),
-            vol: Default::default(),
-            vol_known: false,
-            toggles: Default::default(),
-            idle_inhibit: true,
-            ws: Vec::new(),
-            titles: HashMap::new(),
-            cc: Default::default(),
-            popup: None,
-            osd: None,
-            wx: None,
-            #[cfg(feature = "tray")]
-            tray_open: false,
-            #[cfg(feature = "tray")]
-            tray: Vec::new(),
-        }
+        State { timer, idle_inhibit: true, ..State::default() }
     }
 
     fn render_h(st: &State) -> (Vec<u8>, i32, Zones) {

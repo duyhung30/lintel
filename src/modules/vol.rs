@@ -113,14 +113,8 @@ impl Module for VolMod {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
-
     use super::*;
-    use crate::{
-        canvas::Canvas,
-        config::Settings,
-        msg::{Clock, PopupKind, SysHistory},
-    };
+    use crate::{canvas::Canvas, msg::PopupKind};
 
     fn mk_vol(value: u8, muted: bool) -> Vol {
         Vol { value, muted, sink: String::new(), sinks: Vec::new() }
@@ -166,65 +160,18 @@ mod tests {
     }
 
     fn base_state(vol: Vol) -> State {
-        State {
-            set: Settings::default(),
-            clock: Clock::default(),
-            clock_date: false,
-            timer: Default::default(),
-            bat: None,
-            cpu: None,
-            ram: None,
-            temp: None,
-            backlight: None,
-            sys_hist: SysHistory::default(),
-            vol,
-            vol_known: true,
-            toggles: Default::default(),
-            idle_inhibit: true,
-            ws: Vec::new(),
-            titles: HashMap::new(),
-            cc: Default::default(),
-            popup: None,
-            osd: None,
-            wx: None,
-            #[cfg(feature = "tray")]
-            tray_open: false,
-            #[cfg(feature = "tray")]
-            tray: Vec::new(),
-        }
+        State { vol, vol_known: true, idle_inhibit: true, ..State::default() }
     }
 
     #[test]
     fn chip_is_inert_on_the_left_and_mutes_on_the_right() {
-        use std::collections::HashMap;
-
         use crate::{font::Fonts, msg::State, zones::Zones};
 
         let mut st = State {
-            set: Settings::default(),
-            clock: Clock::default(),
-            clock_date: false,
-            timer: Default::default(),
-            bat: None,
-            cpu: None,
-            ram: None,
-            temp: None,
-            backlight: None,
-            sys_hist: SysHistory::default(),
             vol: mk_vol(60, false),
             vol_known: true,
-            toggles: Default::default(),
             idle_inhibit: true,
-            ws: Vec::new(),
-            titles: HashMap::new(),
-            cc: Default::default(),
-            popup: None,
-            osd: None,
-            wx: None,
-            #[cfg(feature = "tray")]
-            tray_open: false,
-            #[cfg(feature = "tray")]
-            tray: Vec::new(),
+            ..State::default()
         };
         let mut fonts = Fonts::new();
         let mut zones = Zones::new();

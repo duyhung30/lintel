@@ -91,10 +91,6 @@ mod tests {
     use std::collections::HashMap;
 
     use super::*;
-    use crate::{
-        config::Settings,
-        msg::{Clock, SysHistory, Vol},
-    };
 
     #[test]
     fn hidden_in_vertical_and_truncates_long_titles() {
@@ -104,32 +100,7 @@ mod tests {
             "DP-1".to_string(),
             "A very long window title that definitely exceeds three hundred forty pixels across the top bar".to_string(),
         );
-        let st = State {
-            set: Settings::default(),
-            clock: Clock::default(),
-            clock_date: false,
-            timer: Default::default(),
-            bat: None,
-            cpu: None,
-            ram: None,
-            temp: None,
-            backlight: None,
-            sys_hist: SysHistory::default(),
-            vol: Vol::default(),
-            vol_known: false,
-            toggles: Default::default(),
-            idle_inhibit: true,
-            ws: Vec::new(),
-            titles,
-            cc: Default::default(),
-            popup: None,
-            osd: None,
-            wx: None,
-            #[cfg(feature = "tray")]
-            tray_open: false,
-            #[cfg(feature = "tray")]
-            tray: Vec::new(),
-        };
+        let st = State { titles, idle_inhibit: true, ..State::default() };
 
         assert_eq!(TitleMod::measure(&st, "DP-1", &fonts, 1, true), 0);
         assert_eq!(TitleMod::measure(&st, "eDP-1", &fonts, 1, false), 0);

@@ -230,44 +230,11 @@ impl Module for PowerMod {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
-
     use super::*;
-    use crate::{
-        canvas::Canvas,
-        config::Settings,
-        modules::Ui,
-        msg::{Clock, SysHistory},
-        zones::Zones,
-    };
+    use crate::{canvas::Canvas, modules::Ui, zones::Zones};
 
     fn state(bat: Bat) -> State {
-        State {
-            set: Settings::default(),
-            clock: Clock::default(),
-            clock_date: false,
-            timer: Default::default(),
-            bat: Some(bat),
-            cpu: None,
-            ram: None,
-            temp: None,
-            backlight: None,
-            sys_hist: SysHistory::default(),
-            vol: Default::default(),
-            vol_known: false,
-            toggles: Default::default(),
-            idle_inhibit: true,
-            ws: Vec::new(),
-            titles: HashMap::new(),
-            cc: Default::default(),
-            popup: None,
-            osd: None,
-            wx: None,
-            #[cfg(feature = "tray")]
-            tray_open: false,
-            #[cfg(feature = "tray")]
-            tray: Vec::new(),
-        }
+        State { bat: Some(bat), idle_inhibit: true, ..State::default() }
     }
 
     /// Render the cell on a canvas that is exactly the cell size, so canvas pixels map 1:1 to

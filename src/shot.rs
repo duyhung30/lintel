@@ -155,8 +155,6 @@ fn fixture_state(set: Settings) -> State {
     State {
         set,
         clock: Clock { year: 2026, month: 11, day: 13, weekday: 5, h: 0, m: 21, s: 0 },
-        clock_date: false,
-        timer: Default::default(),
         bat: Some(Bat { pct: 84, charging: false }),
         cpu: Some(Cpu { pct: 1 }),
         ram: Some(Ram { pct: 13, used_mb: 4200, total_mb: 31744 }),
@@ -215,8 +213,6 @@ fn fixture_state(set: Settings) -> State {
             },
         ],
         titles,
-        popup: None,
-        osd: None,
         wx: Some(crate::weather::WeatherSnapshot {
             temp_c: 24,
             feels_c: 25,
@@ -276,10 +272,7 @@ fn fixture_state(set: Settings) -> State {
             offline: false,
         }),
         cc: crate::control_center::demo(),
-        #[cfg(feature = "tray")]
-        tray_open: false,
-        #[cfg(feature = "tray")]
-        tray: Vec::new(),
+        ..State::default()
     }
 }
 

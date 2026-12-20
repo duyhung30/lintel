@@ -330,41 +330,14 @@ pub fn try_partial_redraw(
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
-
     use super::*;
     use crate::{
         config::Settings,
-        msg::{Bat, Clock, Cpu, Ram, SysHistory, Vol, Workspace},
+        msg::{Bat, Clock, Cpu, Ram, Workspace},
     };
 
     fn base_state(set: Settings) -> State {
-        State {
-            set,
-            clock: Clock::default(),
-            clock_date: false,
-            timer: Default::default(),
-            bat: None,
-            cpu: None,
-            ram: None,
-            temp: None,
-            backlight: None,
-            sys_hist: SysHistory::default(),
-            vol: Vol::default(),
-            vol_known: false,
-            toggles: Default::default(),
-            idle_inhibit: true,
-            ws: Vec::new(),
-            titles: HashMap::new(),
-            cc: Default::default(),
-            popup: None,
-            osd: None,
-            wx: None,
-            #[cfg(feature = "tray")]
-            tray_open: false,
-            #[cfg(feature = "tray")]
-            tray: Vec::new(),
-        }
+        State { set, idle_inhibit: true, ..State::default() }
     }
 
     fn ws(id: i64, idx: u32, name: &str) -> Workspace {
@@ -405,28 +378,10 @@ mod tests {
         let st = State {
             set,
             clock: Clock { year: 2026, month: 12, day: 16, weekday: 3, h: 22, m: 50, s: 10 },
-            clock_date: false,
-            timer: Default::default(),
             bat: Some(Bat { pct: 88, charging: false }),
             cpu: Some(Cpu { pct: 23 }),
-            ram: None,
-            temp: None,
-            backlight: None,
-            sys_hist: SysHistory::default(),
-            vol: Vol::default(),
-            vol_known: false,
-            toggles: Default::default(),
             idle_inhibit: true,
-            ws: Vec::new(),
-            titles: HashMap::new(),
-            cc: Default::default(),
-            popup: None,
-            osd: None,
-            wx: None,
-            #[cfg(feature = "tray")]
-            tray_open: false,
-            #[cfg(feature = "tray")]
-            tray: Vec::new(),
+            ..State::default()
         };
 
         // Horizontal 1280x32
@@ -465,28 +420,10 @@ mod tests {
         let mut st = State {
             set,
             clock: Clock { year: 2026, month: 12, day: 16, weekday: 3, h: 12, m: 34, s: 0 },
-            clock_date: false,
-            timer: Default::default(),
             bat: Some(Bat { pct: 80, charging: false }),
             cpu: Some(Cpu { pct: 12 }),
-            ram: None,
-            temp: None,
-            backlight: None,
-            sys_hist: SysHistory::default(),
-            vol: Vol::default(),
-            vol_known: false,
-            toggles: Default::default(),
             idle_inhibit: true,
-            ws: Vec::new(),
-            titles: HashMap::new(),
-            cc: Default::default(),
-            popup: None,
-            osd: None,
-            wx: None,
-            #[cfg(feature = "tray")]
-            tray_open: false,
-            #[cfg(feature = "tray")]
-            tray: Vec::new(),
+            ..State::default()
         };
 
         let mut buf = vec![0u8; 800 * 32 * 4];

@@ -96,30 +96,12 @@ impl Module for WsMod {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        canvas::Canvas,
-        config::Settings,
-        msg::{Clock, SysHistory, Vol},
-        zones::Zones,
-    };
+    use crate::{canvas::Canvas, zones::Zones};
 
     #[test]
     fn filters_by_output_and_registers_zones() {
         let mut fonts = Fonts::new();
         let st = State {
-            set: Settings::default(),
-            clock: Clock::default(),
-            clock_date: false,
-            timer: Default::default(),
-            bat: None,
-            cpu: None,
-            ram: None,
-            temp: None,
-            backlight: None,
-            sys_hist: SysHistory::default(),
-            vol: Vol::default(),
-            vol_known: false,
-            toggles: Default::default(),
             idle_inhibit: true,
             ws: vec![
                 Workspace {
@@ -150,15 +132,7 @@ mod tests {
                     urgent: false,
                 },
             ],
-            titles: Default::default(),
-            cc: Default::default(),
-            popup: None,
-            osd: None,
-            wx: None,
-            #[cfg(feature = "tray")]
-            tray_open: false,
-            #[cfg(feature = "tray")]
-            tray: Vec::new(),
+            ..State::default()
         };
 
         let w = WsMod::measure(&st, "DP-1", &fonts, 1, false);

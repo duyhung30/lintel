@@ -52,7 +52,7 @@ use crate::{
     font::Fonts,
     input::InputState,
     layout::DIRTY_BAT,
-    msg::{Clock, PopupKind, State, SysHistory, Vol, WorkerMsg},
+    msg::{Clock, PopupKind, State, SysHistory, WorkerMsg},
 };
 
 fn main() {
@@ -113,28 +113,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut st = State {
         set,
         clock: Clock::now(),
-        clock_date: false,
         timer: crate::msg::FocusTimer::new(default_timer_mins),
         bat,
-        cpu: None,
         ram,
         temp,
         backlight,
         sys_hist,
-        vol: Vol::default(),
-        vol_known: false,
-        toggles: Default::default(),
-        idle_inhibit: false,
-        ws: Vec::new(),
-        titles: HashMap::new(),
-        cc: Default::default(),
-        popup: None,
-        osd: None,
-        wx: None,
-        #[cfg(feature = "tray")]
-        tray_open: false,
-        #[cfg(feature = "tray")]
-        tray: Vec::new(),
+        ..State::default()
     };
     let compositor_kind = CompositorKind::detect();
 

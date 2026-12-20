@@ -158,42 +158,21 @@ impl Module for EqMod {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
-
     use super::*;
     use crate::{
         canvas::Canvas,
         config::Settings,
-        msg::{Clock, Cpu, PopupKind, Ram, SysHistory, Temp, Vol},
+        msg::{Cpu, PopupKind, Ram, Temp},
         zones::Zones,
     };
 
     fn state() -> State {
         State {
-            set: Settings::default(),
-            clock: Clock::default(),
-            clock_date: false,
-            timer: Default::default(),
-            bat: None,
             cpu: Some(Cpu { pct: 50 }),
             ram: Some(Ram { pct: 50, used_mb: 8000, total_mb: 16000 }),
             temp: Some(Temp { celsius: 50 }),
-            backlight: None,
-            sys_hist: SysHistory::default(),
-            vol: Vol::default(),
-            vol_known: false,
-            toggles: Default::default(),
             idle_inhibit: true,
-            ws: Vec::new(),
-            titles: HashMap::new(),
-            cc: Default::default(),
-            popup: None,
-            osd: None,
-            wx: None,
-            #[cfg(feature = "tray")]
-            tray_open: false,
-            #[cfg(feature = "tray")]
-            tray: Vec::new(),
+            ..State::default()
         }
     }
 

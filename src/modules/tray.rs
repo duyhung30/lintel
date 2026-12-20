@@ -383,10 +383,8 @@ fn draw_tray_item(ui: &mut Ui<'_, '_>, st: &State, item: &TrayItem, r: Rect) {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
-
     use super::*;
-    use crate::{canvas::Canvas, config::Settings, msg::Clock, msg::Vol, zones::Zones};
+    use crate::{canvas::Canvas, zones::Zones};
 
     fn mk_item(id: &str, title: &str, icon_name: &str) -> TrayItem {
         TrayItem {
@@ -404,30 +402,7 @@ mod tests {
 
     #[test]
     fn maps_system_applets_to_pixel_icons() {
-        let st = State {
-            set: Settings::default(),
-            clock: Clock::default(),
-            clock_date: false,
-            timer: Default::default(),
-            bat: None,
-            cpu: None,
-            ram: None,
-            temp: None,
-            backlight: None,
-            sys_hist: crate::msg::SysHistory::default(),
-            vol: Vol::default(),
-            vol_known: false,
-            toggles: Default::default(),
-            idle_inhibit: true,
-            ws: Vec::new(),
-            titles: HashMap::new(),
-            cc: Default::default(),
-            popup: None,
-            osd: None,
-            wx: None,
-            tray_open: true,
-            tray: Vec::new(),
-        };
+        let st = State { idle_inhibit: true, tray_open: true, ..State::default() };
 
         assert_eq!(
             pick_applet_icon(&mk_item("nm-applet", "Network", "nm-signal-75"), &st).unwrap().0.rows,
@@ -535,27 +510,7 @@ mod tests {
     fn measures_and_draws_collapsed_and_expanded_tray() {
         let mut fonts = Fonts::new();
         let mut st = State {
-            set: Settings::default(),
-            clock: Clock::default(),
-            clock_date: false,
-            timer: Default::default(),
-            bat: None,
-            cpu: None,
-            ram: None,
-            temp: None,
-            backlight: None,
-            sys_hist: crate::msg::SysHistory::default(),
-            vol: Vol::default(),
-            vol_known: false,
-            toggles: Default::default(),
             idle_inhibit: true,
-            ws: Vec::new(),
-            titles: HashMap::new(),
-            cc: Default::default(),
-            popup: None,
-            osd: None,
-            wx: None,
-            tray_open: false,
             tray: vec![
                 TrayItem {
                     id: "antigravity".into(),
@@ -575,6 +530,7 @@ mod tests {
                 mk_item("Fcitx", "Input Method", "fcitx-unikey"),
                 mk_item("blueman", "Bluetooth", "blueman-tray"),
             ],
+            ..State::default()
         };
 
         // Collapsed shows only `<` toggle
@@ -613,30 +569,7 @@ mod tests {
         assert_eq!(zones.hit((f64::from(4 + ew - 7), 17.0)), Some(&Act::TrayToggle));
     }
     fn caret_state(open: bool) -> State {
-        State {
-            set: Settings::default(),
-            clock: Clock::default(),
-            clock_date: false,
-            timer: Default::default(),
-            bat: None,
-            cpu: None,
-            ram: None,
-            temp: None,
-            backlight: None,
-            sys_hist: crate::msg::SysHistory::default(),
-            vol: Vol::default(),
-            vol_known: false,
-            toggles: Default::default(),
-            idle_inhibit: true,
-            ws: Vec::new(),
-            titles: HashMap::new(),
-            cc: Default::default(),
-            popup: None,
-            osd: None,
-            wx: None,
-            tray_open: open,
-            tray: Vec::new(),
-        }
+        State { idle_inhibit: true, tray_open: open, ..State::default() }
     }
 
     fn render_vertical(st: &State) -> (Vec<u8>, i32, i32) {

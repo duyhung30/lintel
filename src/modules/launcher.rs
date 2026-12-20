@@ -67,44 +67,12 @@ impl Module for LauncherMod {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
-
     use super::*;
-    use crate::{
-        canvas::Canvas,
-        config::Settings,
-        msg::{Clock, SysHistory},
-        zones::Zones,
-    };
+    use crate::{canvas::Canvas, config::Settings, zones::Zones};
 
     fn state(logo: &str) -> State {
         let set = Settings { launcher_logo: logo.to_string(), ..Settings::default() };
-        State {
-            set,
-            clock: Clock::default(),
-            clock_date: false,
-            timer: Default::default(),
-            bat: None,
-            cpu: None,
-            ram: None,
-            temp: None,
-            backlight: None,
-            sys_hist: SysHistory::default(),
-            vol: Default::default(),
-            vol_known: false,
-            toggles: Default::default(),
-            idle_inhibit: true,
-            ws: Vec::new(),
-            titles: HashMap::new(),
-            cc: Default::default(),
-            popup: None,
-            osd: None,
-            wx: None,
-            #[cfg(feature = "tray")]
-            tray_open: false,
-            #[cfg(feature = "tray")]
-            tray: Vec::new(),
-        }
+        State { set, idle_inhibit: true, ..State::default() }
     }
 
     #[test]

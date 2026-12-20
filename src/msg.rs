@@ -378,6 +378,7 @@ pub struct OsdState {
     pub muted: bool,
 }
 
+#[derive(Default)]
 pub struct State {
     pub set: Settings,
     pub clock: Clock,
