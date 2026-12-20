@@ -202,13 +202,32 @@ impl App {
             .and_then(|name| self.bars.iter().find(|(_, s)| s.out_name == name))
             .or_else(|| self.bars.iter().next());
 
-        let Some((out_obj_id, bar_surf)) = target_bar else {
-            return;
+        let (out_obj_id, out_id, out_name, scale) = if let Some((id, bar_surf)) = target_bar {
+            (id.clone(), bar_surf.out_id, bar_surf.out_name.clone(), bar_surf.scale)
+        } else {
+            // Bar is hidden: fall back to the focused (or first) compositor output so
+            // volume/backlight OSD still renders.
+            let outputs: Vec<_> = self.output_state.outputs().collect();
+            let chosen = focused_out_name
+                .and_then(|name| {
+                    outputs.iter().find(|o| {
+                        self.output_state.info(o).and_then(|i| i.name).as_deref() == Some(name)
+                    })
+                })
+                .or_else(|| outputs.first());
+            let Some(wl_out) = chosen else {
+                return;
+            };
+            let (out_id, out_name, scale) = match self.output_state.info(wl_out) {
+                Some(info) => (
+                    info.id,
+                    info.name.unwrap_or_else(|| format!("out-{}", info.id)),
+                    info.scale_factor.max(1),
+                ),
+                None => (wl_out.id().protocol_id(), String::from("unknown"), 1),
+            };
+            (wl_out.id(), out_id, out_name, scale)
         };
-        let out_obj_id = out_obj_id.clone();
-        let out_id = bar_surf.out_id;
-        let out_name = bar_surf.out_name.clone();
-        let scale = bar_surf.scale;
 
         self.st.osd = Some(OsdState {
             out_id: out_obj_id.clone(),

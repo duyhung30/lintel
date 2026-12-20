@@ -27,6 +27,56 @@ use wayland_protocols::wp::idle_inhibit::zv1::client::{
 use super::App;
 use crate::surface::Surf;
 
+impl App {
+    pub(super) fn create_bar_for_output(&mut self, output: &wl_output::WlOutput) {
+        let info = self.output_state.info(output);
+        let (out_id, out_name, scale) = match info {
+            Some(info) => (
+                info.id,
+                info.name.unwrap_or_else(|| format!("out-{}", info.id)),
+                info.scale_factor.max(1),
+            ),
+            None => (output.id().protocol_id(), String::from("unknown"), 1),
+        };
+        let qh = self.qh.clone();
+        let surf = Surf::create_bar(
+            &qh,
+            &self.compositor_state,
+            &self.layer_shell,
+            output,
+            out_id,
+            out_name,
+            scale,
+            &self.st.set,
+        );
+        self.bars.insert(output.id(), surf);
+    }
+
+    pub fn set_bar_visible(&mut self, visible: bool) {
+        if visible {
+            if !self.bar_hidden {
+                return;
+            }
+            self.bar_hidden = false;
+            let outputs: Vec<_> = self.output_state.outputs().collect();
+            for o in outputs {
+                self.create_bar_for_output(&o);
+            }
+            if self.st.toggles.caffeine {
+                self.repair_idle_inhibitor();
+            }
+        } else {
+            if self.bar_hidden {
+                return;
+            }
+            self.bar_hidden = true;
+            self.close_popup();
+            // Drops every LayerSurface, releasing exclusive_zone and SlotPool memfds immediately.
+            self.bars.clear();
+        }
+    }
+}
+
 impl Dispatch<ZwpIdleInhibitManagerV1, ()> for App {
     fn event(
         _: &mut Self,
@@ -117,30 +167,13 @@ impl OutputHandler for App {
     fn new_output(
         &mut self,
         _conn: &Connection,
-        qh: &QueueHandle<Self>,
+        _qh: &QueueHandle<Self>,
         output: wl_output::WlOutput,
     ) {
-        let info = self.output_state.info(&output);
-        let (out_id, out_name, scale) = match info {
-            Some(info) => (
-                info.id,
-                info.name.unwrap_or_else(|| format!("out-{}", info.id)),
-                info.scale_factor.max(1),
-            ),
-            None => (output.id().protocol_id(), String::from("unknown"), 1),
-        };
-
-        let surf = Surf::create_bar(
-            qh,
-            &self.compositor_state,
-            &self.layer_shell,
-            &output,
-            out_id,
-            out_name,
-            scale,
-            &self.st.set,
-        );
-        self.bars.insert(output.id(), surf);
+        if self.bar_hidden {
+            return;
+        }
+        self.create_bar_for_output(&output);
     }
 
     fn update_output(

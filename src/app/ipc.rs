@@ -6,7 +6,8 @@ use wayland_client::Proxy;
 use super::App;
 use crate::{
     config::{BarPos, Settings},
-    msg::Rect,
+    ipc::{BlAction, TimerAction, VolAction},
+    msg::{Rect, VolCmd},
 };
 
 impl App {
@@ -95,6 +96,9 @@ impl App {
             self.close_popup();
             return Ok(format!("{kind} closed"));
         }
+        if self.bar_hidden {
+            return Err("bar is hidden; run `lintel bar show` first".to_string());
+        }
         let pos = self.st.set.bar_pos;
         let focused_out_name = self.st.ws.iter().find(|w| w.focused).map(|w| w.output.as_str());
         let target_bar = focused_out_name
@@ -133,6 +137,53 @@ impl crate::ipc::Host for App {
         Ok(if changed { "reloaded".to_string() } else { "unchanged".to_string() })
     }
 
+    fn status(&mut self) -> Result<String, String> {
+        let focused_ws = self.st.ws.iter().find(|w| w.focused);
+        let output = focused_ws.map(|w| w.output.as_str());
+        let title = output
+            .and_then(|out| self.st.titles.get(out))
+            .map(String::as_str)
+            .filter(|t| !t.is_empty());
+        let vol = self.st.vol_known.then(|| {
+            serde_json::json!({
+                "value": self.st.vol.value,
+                "muted": self.st.vol.muted,
+            })
+        });
+        let backlight = self.st.backlight.map(|bl| bl.pct);
+        let bat = self.st.bat.map(|b| {
+            serde_json::json!({
+                "pct": b.pct,
+                "charging": b.charging,
+            })
+        });
+        let tray_open = {
+            #[cfg(feature = "tray")]
+            {
+                self.st.tray_open
+            }
+            #[cfg(not(feature = "tray"))]
+            {
+                false
+            }
+        };
+        let payload = serde_json::json!({
+            "visible": !self.bar_hidden,
+            "output": output,
+            "workspace": focused_ws.map(|w| w.idx),
+            "title": title,
+            "vol": vol,
+            "backlight": backlight,
+            "bat": bat,
+            "caffeine": self.st.toggles.caffeine,
+            "sunset": self.st.toggles.sunset,
+            "popup": self.st.popup.as_ref().map(|p| p.kind),
+            "tray_open": tray_open,
+            "timer": serde_json::Value::Null,
+        });
+        serde_json::to_string(&payload).map_err(|err| format!("status json: {err}"))
+    }
+
     fn clock_date(&mut self, want: Option<bool>) -> Result<String, String> {
         if !self.st.set.bar_pos.is_vertical() {
             return Err("clock-date needs a vertical bar".to_string());
@@ -147,6 +198,85 @@ impl crate::ipc::Host for App {
 
     fn popup(&mut self, kind: Option<&'static str>) -> Result<String, String> {
         self.ipc_popup(kind)
+    }
+
+    fn vol(&mut self, action: VolAction) -> Result<String, String> {
+        match action {
+            VolAction::Up => {
+                self.vol_ctrl.send(VolCmd::Up);
+                Ok("vol up".to_string())
+            }
+            VolAction::Down => {
+                self.vol_ctrl.send(VolCmd::Down);
+                Ok("vol down".to_string())
+            }
+            VolAction::Mute => {
+                self.vol_ctrl.send(VolCmd::MuteToggle);
+                Ok("vol mute toggled".to_string())
+            }
+            VolAction::Set(pct) => {
+                let pct = pct.min(150);
+                self.vol_ctrl.send(VolCmd::SetPct(pct));
+                Ok(format!("vol {pct}%"))
+            }
+        }
+    }
+
+    fn bl(&mut self, action: BlAction) -> Result<String, String> {
+        match action {
+            BlAction::Up => {
+                crate::data::sysfs::adjust_backlight(5);
+                self.schedule_backlight_refresh();
+                Ok("bl up".to_string())
+            }
+            BlAction::Down => {
+                crate::data::sysfs::adjust_backlight(-5);
+                self.schedule_backlight_refresh();
+                Ok("bl down".to_string())
+            }
+            BlAction::Set(pct) => {
+                let pct = pct.clamp(1, 100);
+                crate::data::sysfs::set_backlight_pct(pct);
+                self.schedule_backlight_refresh();
+                Ok(format!("bl {pct}%"))
+            }
+        }
+    }
+
+    fn bar(&mut self, want: Option<bool>) -> Result<String, String> {
+        let target = want.unwrap_or(self.bar_hidden);
+        self.set_bar_visible(target);
+        Ok(format!("bar {}", if target { "shown" } else { "hidden" }))
+    }
+
+    fn tray(&mut self, want: Option<bool>) -> Result<String, String> {
+        #[cfg(feature = "tray")]
+        {
+            let target = want.unwrap_or(!self.st.tray_open);
+            if target != self.st.tray_open {
+                self.toggle_tray();
+            }
+            Ok(format!("tray {}", if self.st.tray_open { "open" } else { "closed" }))
+        }
+        #[cfg(not(feature = "tray"))]
+        {
+            let _ = want;
+            Err("tray feature is not enabled".to_string())
+        }
+    }
+
+    fn weather_refresh(&mut self) -> Result<String, String> {
+        if !self.st.set.weather.is_configured() {
+            return Err("weather is not configured".to_string());
+        }
+        if !self.st.set.has_module("weather") {
+            return Err("weather module is not enabled".to_string());
+        }
+        if self.wx_inflight {
+            return Ok("weather refresh already in progress".to_string());
+        }
+        self.request_weather();
+        Ok("weather refreshing".to_string())
     }
 
     fn caffeine(&mut self, want: Option<bool>) -> Result<String, String> {
@@ -169,6 +299,18 @@ impl crate::ipc::Host for App {
             return Err(format!("{} did not start", self.st.set.sunset.cmd));
         }
         Ok(format!("sunset {}", if self.st.toggles.sunset { "on" } else { "off" }))
+    }
+
+    fn sunset_night(&mut self, want: Option<bool>) -> Result<String, String> {
+        let target = want.unwrap_or(!self.st.toggles.sunset_night);
+        if target != self.st.toggles.sunset_night {
+            self.cycle_sunset_mode();
+        }
+        Ok(format!("sunset-night {}", if self.st.toggles.sunset_night { "on" } else { "off" }))
+    }
+
+    fn timer(&mut self, _action: TimerAction) -> Result<String, String> {
+        Err("timer not wired yet".to_string())
     }
 
     fn quit(&mut self) -> Result<String, String> {

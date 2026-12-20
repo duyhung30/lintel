@@ -126,6 +126,27 @@ mod tests {
             classify(&argv(&["  sunset   on  "])),
             Classified::Request("sunset on".to_string())
         );
+        assert_eq!(classify(&argv(&["status"])), Classified::Request("status".to_string()));
+        assert_eq!(classify(&argv(&["VOLUME", "UP"])), Classified::Request("vol up".to_string()));
+        assert_eq!(classify(&argv(&["vol", "120"])), Classified::Request("vol 120".to_string()));
+        assert_eq!(classify(&argv(&["backlight", "50"])), Classified::Request("bl 50".to_string()));
+        assert_eq!(classify(&argv(&["hide"])), Classified::Request("bar hide".to_string()));
+        assert_eq!(classify(&argv(&["show"])), Classified::Request("bar show".to_string()));
+        assert_eq!(classify(&argv(&["toggle-bar"])), Classified::Request("bar toggle".to_string()));
+        assert_eq!(classify(&argv(&["tray", "on"])), Classified::Request("tray open".to_string()));
+        assert_eq!(
+            classify(&argv(&["weather"])),
+            Classified::Request("weather refresh".to_string())
+        );
+        assert_eq!(
+            classify(&argv(&["sunset", "night", "on"])),
+            Classified::Request("sunset-night on".to_string())
+        );
+        assert_eq!(classify(&argv(&["timer"])), Classified::Request("timer toggle".to_string()));
+        assert_eq!(
+            classify(&argv(&["timer", "set", "25"])),
+            Classified::Request("timer set 25".to_string())
+        );
     }
 
     #[test]
@@ -138,12 +159,40 @@ mod tests {
             panic!("an unknown panel must be reported");
         };
         assert!(err.contains("unknown panel"), "{err}");
+        let Classified::Unknown(err) = classify(&argv(&["vol", "200"])) else {
+            panic!("out-of-range volume must be reported");
+        };
+        assert!(err.contains("0..=150"), "{err}");
+        let Classified::Unknown(err) = classify(&argv(&["bl", "0"])) else {
+            panic!("out-of-range backlight must be reported");
+        };
+        assert!(err.contains("1..=100"), "{err}");
+        let Classified::Unknown(err) = classify(&argv(&["timer", "set", "100"])) else {
+            panic!("out-of-range timer must be reported");
+        };
+        assert!(err.contains("1..=99"), "{err}");
     }
 
     #[test]
     fn usage_lists_every_command_the_parser_accepts() {
-        let names =
-            ["ping", "version", "reload", "clock-date", "popup", "caffeine", "sunset", "quit"];
+        let names = [
+            "ping",
+            "version",
+            "reload",
+            "status",
+            "clock-date",
+            "popup",
+            "vol",
+            "bl",
+            "bar",
+            "tray",
+            "weather",
+            "caffeine",
+            "sunset",
+            "sunset-night",
+            "timer",
+            "quit",
+        ];
         for cmd in names {
             assert!(ipc::USAGE.contains(cmd), "usage is missing `{cmd}`");
         }

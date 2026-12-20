@@ -225,6 +225,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         reconnect_backoff_secs: 1,
         ipc_socket: None,
         ipc_slots: ipc::Slots::default(),
+        bar_hidden: false,
         exit: false,
     };
 

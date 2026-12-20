@@ -105,6 +105,7 @@ pub struct App {
     pub ipc_socket: Option<crate::ipc::SocketFile>,
     /// Live IPC connections, capped at `ipc::MAX_CLIENTS`.
     pub ipc_slots: crate::ipc::Slots,
+    pub bar_hidden: bool,
     pub exit: bool,
 }
 
