@@ -6,14 +6,14 @@ use wayland_client::{backend::ObjectId, Proxy};
 use super::App;
 use crate::{
     layout,
-    msg::{OsdKind, OsdState, PopupState, Rect},
+    msg::{OsdKind, OsdState, PopupKind, PopupState, Rect},
     osd::{OSD_H, OSD_W},
     popup,
     surface::{Surf, SurfaceRole},
 };
 
 impl App {
-    pub fn toggle_popup(&mut self, kind: &'static str, bar_wl_id: &ObjectId, anchor_rect: Rect) {
+    pub fn toggle_popup(&mut self, kind: PopupKind, bar_wl_id: &ObjectId, anchor_rect: Rect) {
         if self.st.popup.as_ref().is_some_and(|p| p.kind == kind) {
             self.close_popup();
         } else {
@@ -21,7 +21,7 @@ impl App {
         }
     }
 
-    pub fn open_popup(&mut self, kind: &'static str, bar_wl_id: &ObjectId, anchor_rect: Rect) {
+    pub fn open_popup(&mut self, kind: PopupKind, bar_wl_id: &ObjectId, anchor_rect: Rect) {
         let Some((out_obj_id, out_id, out_name, scale, parent_layer)) =
             self.bars.iter().find_map(|(k, surf)| {
                 if surf.wl_surface().id() == *bar_wl_id {
@@ -42,11 +42,11 @@ impl App {
         };
 
         self.close_popup();
-        if kind == "sound" {
+        if kind == PopupKind::Sound {
             self.close_osd();
         }
 
-        let anchor_rect = if kind == "sys" {
+        let anchor_rect = if kind == PopupKind::Sys {
             self.sys_anchor_union(&out_name, scale, anchor_rect)
         } else {
             anchor_rect
@@ -86,7 +86,7 @@ impl App {
                     slider_rect: None,
                 });
                 self.mark_all_dirty();
-                if kind == "cc" {
+                if kind == PopupKind::Cc {
                     self.start_cc();
                 }
             }
@@ -151,7 +151,7 @@ impl App {
 
     pub fn step_cal_month(&mut self, delta: i8) {
         if let Some(pop_st) = self.st.popup.as_mut() {
-            if pop_st.kind == "cal" {
+            if pop_st.kind == PopupKind::Cal {
                 let (ny, nm) = popup::step_month(pop_st.cal_year, pop_st.cal_month, delta);
                 pop_st.cal_year = ny;
                 pop_st.cal_month = nm;
@@ -167,7 +167,7 @@ impl App {
         let Some(anchor_rect) = self.st.popup.as_ref().map(|p| p.anchor_rect) else {
             return;
         };
-        let (pw, ph) = popup::popup_size("sound", &self.st);
+        let (pw, ph) = popup::popup_size(PopupKind::Sound, &self.st);
         if let Some(surf) = self.popup_surf.as_mut() {
             if surf.w != pw || surf.h != ph {
                 if let SurfaceRole::Popup(pop) = &surf.role {
@@ -189,7 +189,7 @@ impl App {
 
     /// Volume changes never pop an OSD over the open `sound` popup.
     pub fn show_volume_osd(&mut self) {
-        if self.st.popup.as_ref().is_some_and(|p| p.kind == "sound") {
+        if self.st.popup.as_ref().is_some_and(|p| p.kind == PopupKind::Sound) {
             return;
         }
         self.show_osd(OsdKind::Volume, self.st.vol.value, self.st.vol.muted);

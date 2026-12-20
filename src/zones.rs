@@ -55,36 +55,39 @@ impl Zones {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::msg::{Act, PopupKind};
 
     #[test]
     fn find_rect_locates_a_zone_without_a_pointer() {
-        use crate::msg::Act;
         let mut z = Zones::new();
         z.begin_slot(0);
         z.push(0, Rect { x: 1, y: 2, w: 3, h: 4 }, Act::Launch);
-        z.push(0, Rect { x: 10, y: 0, w: 20, h: 22 }, Act::PopupToggle("cc"));
+        z.push(0, Rect { x: 10, y: 0, w: 20, h: 22 }, Act::PopupToggle(PopupKind::Cc));
         z.begin_slot(1);
-        z.push(1, Rect { x: 5, y: 5, w: 5, h: 5 }, Act::PopupToggle("cc"));
+        z.push(1, Rect { x: 5, y: 5, w: 5, h: 5 }, Act::PopupToggle(PopupKind::Cc));
 
         // The first zone carrying the action wins, and slots declared later are not searched first.
-        assert_eq!(z.find_rect(&Act::PopupToggle("cc")), Some(Rect { x: 10, y: 0, w: 20, h: 22 }));
+        assert_eq!(
+            z.find_rect(&Act::PopupToggle(PopupKind::Cc)),
+            Some(Rect { x: 10, y: 0, w: 20, h: 22 })
+        );
         assert_eq!(z.find_rect(&Act::Launch), Some(Rect { x: 1, y: 2, w: 3, h: 4 }));
         // A panel that no chip owns has no anchor.
-        assert_eq!(z.find_rect(&Act::PopupToggle("wx")), None);
+        assert_eq!(z.find_rect(&Act::PopupToggle(PopupKind::Wx)), None);
     }
 
     #[test]
     fn hit_returns_last_pushed_and_preserves_capacity() {
         let mut z = Zones::new();
         z.begin_slot(0);
-        z.push(0, Rect { x: 0, y: 0, w: 100, h: 32 }, Act::PopupToggle("cal"));
+        z.push(0, Rect { x: 0, y: 0, w: 100, h: 32 }, Act::PopupToggle(PopupKind::Cal));
         z.push(0, Rect { x: 20, y: 0, w: 20, h: 32 }, Act::VolMute);
         z.begin_slot(1);
         z.push(1, Rect { x: 25, y: 0, w: 10, h: 32 }, Act::WsGo(1));
 
         assert_eq!(z.hit((27.0, 10.0)), Some(&Act::WsGo(1)));
         assert_eq!(z.hit((21.0, 10.0)), Some(&Act::VolMute));
-        assert_eq!(z.hit((5.0, 10.0)), Some(&Act::PopupToggle("cal")));
+        assert_eq!(z.hit((5.0, 10.0)), Some(&Act::PopupToggle(PopupKind::Cal)));
         assert_eq!(z.hit((150.0, 10.0)), None);
 
         let cap_before = z.slots[0].capacity();

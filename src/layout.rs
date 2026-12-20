@@ -16,25 +16,25 @@ pub const SEP_ID: &str = "sep";
 /// Entries past this cap are ignored rather than allocating on the draw path.
 pub const MAX_GROUP_MODULES: usize = 64;
 
-pub const DIRTY_CLOCK: u16 = 1 << 0;
-pub const DIRTY_BAT: u16 = 1 << 1;
-pub const DIRTY_CPU: u16 = 1 << 2;
-pub const DIRTY_VOL: u16 = 1 << 3;
-pub const DIRTY_WS: u16 = 1 << 4;
-pub const DIRTY_TITLE: u16 = 1 << 5;
+pub const DIRTY_CLOCK: u32 = 1 << 0;
+pub const DIRTY_BAT: u32 = 1 << 1;
+pub const DIRTY_CPU: u32 = 1 << 2;
+pub const DIRTY_VOL: u32 = 1 << 3;
+pub const DIRTY_WS: u32 = 1 << 4;
+pub const DIRTY_TITLE: u32 = 1 << 5;
 #[allow(dead_code)]
-pub const DIRTY_TRAY: u16 = 1 << 6;
-pub const DIRTY_RAM: u16 = 1 << 7;
-pub const DIRTY_TEMP: u16 = 1 << 8;
-pub const DIRTY_BACKLIGHT: u16 = 1 << 9;
-pub const DIRTY_WEATHER: u16 = 1 << 10;
-pub const DIRTY_EQ: u16 = 1 << 11;
-pub const DIRTY_CAFFEINE: u16 = 1 << 12;
-pub const DIRTY_SUNSET: u16 = 1 << 13;
-pub const DIRTY_TIMER: u16 = 1 << 14;
-pub const DIRTY_ALL: u16 = 0xFFFF;
+pub const DIRTY_TRAY: u32 = 1 << 6;
+pub const DIRTY_RAM: u32 = 1 << 7;
+pub const DIRTY_TEMP: u32 = 1 << 8;
+pub const DIRTY_BACKLIGHT: u32 = 1 << 9;
+pub const DIRTY_WEATHER: u32 = 1 << 10;
+pub const DIRTY_EQ: u32 = 1 << 11;
+pub const DIRTY_CAFFEINE: u32 = 1 << 12;
+pub const DIRTY_SUNSET: u32 = 1 << 13;
+pub const DIRTY_TIMER: u32 = 1 << 14;
+pub const DIRTY_ALL: u32 = u32::MAX;
 
-pub fn module_dirty_bit(id: &str) -> u16 {
+pub fn module_dirty_bit(id: &str) -> u32 {
     match id {
         "clock" => DIRTY_CLOCK,
         "bat" | "power" => DIRTY_BAT,
@@ -259,7 +259,7 @@ pub fn try_partial_redraw(
     w: i32,
     h: i32,
     vertical: bool,
-    dirty_mask: u16,
+    dirty_mask: u32,
 ) -> bool {
     damaged_out.clear();
     let scale = cv.scale;

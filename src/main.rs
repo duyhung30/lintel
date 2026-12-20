@@ -52,7 +52,7 @@ use crate::{
     font::Fonts,
     input::InputState,
     layout::DIRTY_BAT,
-    msg::{Clock, State, SysHistory, Vol, WorkerMsg},
+    msg::{Clock, PopupKind, State, SysHistory, Vol, WorkerMsg},
 };
 
 fn main() {
@@ -87,7 +87,7 @@ fn main() {
 }
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
-    let set = Settings::load();
+    let set = Settings::load().unwrap_or_default();
     let fonts = Fonts::load_from_settings(&set);
 
     let bat_reader = BatReader::open();
@@ -257,7 +257,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         app.mark_module_dirty(DIRTY_BAT);
                     }
                 }
-                if app.st.popup.as_ref().is_some_and(|p| p.kind == "cc") {
+                if app.st.popup.as_ref().is_some_and(|p| p.kind == PopupKind::Cc) {
                     app.poll_cc_local();
                 }
             }
@@ -294,8 +294,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 // SAFETY: `watch` is only mutated (not dropped or closed) via its inner fields.
                 let changed = unsafe { watch.get_mut() }.poll_config_changed("config.json");
                 if changed {
-                    let new_set = Settings::load();
-                    app.apply_config_reload(new_set);
+                    match Settings::load() {
+                        Some(new_set) => app.apply_config_reload(new_set),
+                        None => {
+                            eprintln!("lintel: config.json is invalid; keeping the running config")
+                        }
+                    }
                 }
                 Ok(PostAction::Continue)
             })?;

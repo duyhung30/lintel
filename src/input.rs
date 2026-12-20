@@ -15,7 +15,7 @@ use crate::{
     app::App,
     control_center::{self, CcAct},
     data::{dispatch_cmd, CompositorCmd},
-    msg::{Act, Rect, VolCmd},
+    msg::{Act, PopupKind, Rect, VolCmd},
     popup,
 };
 
@@ -114,14 +114,14 @@ impl App {
             if let Some(bl) = self.st.backlight.as_mut() {
                 bl.pct = pct;
             }
-            self.mark_popup_dirty("cc");
+            self.mark_popup_dirty(PopupKind::Cc);
             self.schedule_backlight_refresh();
         } else {
             self.vol_ctrl.send(VolCmd::SetPct(pct));
             if !self.st.vol.muted {
                 self.st.vol.value = pct;
             }
-            self.mark_popup_dirty("cc");
+            self.mark_popup_dirty(PopupKind::Cc);
         }
     }
 
@@ -315,12 +315,15 @@ impl PointerHandler for App {
                             }
                         }
                     } else if *button == BTN_RIGHT
-                        && matches!(hit, Some((Act::PopupToggle("sound") | Act::VolChip, _)))
+                        && matches!(
+                            hit,
+                            Some((Act::PopupToggle(PopupKind::Sound) | Act::VolChip, _))
+                        )
                     {
                         // Right click on the volume chip = mute toggle.
                         self.vol_ctrl.send(VolCmd::MuteToggle);
                     } else if *button == BTN_RIGHT
-                        && matches!(hit, Some((Act::PopupToggle("cal"), _)))
+                        && matches!(hit, Some((Act::PopupToggle(PopupKind::Cal), _)))
                     {
                         // Right click on the clock: on a vertical bar this swaps the time for the
                         // stacked `dd`/`mm`/`yy` date (a no-op on a horizontal bar, which already
@@ -333,7 +336,7 @@ impl PointerHandler for App {
                         // Right click on the timer chip = reset to the current preset.
                         self.timer_reset();
                     } else if (*button == BTN_RIGHT || *button == BTN_MIDDLE)
-                        && matches!(hit, Some((Act::PopupToggle("wx"), _)))
+                        && matches!(hit, Some((Act::PopupToggle(PopupKind::Wx), _)))
                     {
                         // Right/middle click on the weather pill = fetch now.
                         self.request_weather();
@@ -384,7 +387,7 @@ impl PointerHandler for App {
                     let scroll_up = dir < 0;
                     if let Some((act, rect)) = self.hit_for_surface(&surf_id, event.position) {
                         match act {
-                            Act::PopupToggle("sound")
+                            Act::PopupToggle(PopupKind::Sound)
                             | Act::VolChip
                             | Act::VolMute
                             | Act::VolSet(_) => {

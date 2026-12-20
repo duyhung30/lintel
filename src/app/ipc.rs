@@ -7,7 +7,7 @@ use super::App;
 use crate::{
     config::{BarPos, Settings},
     ipc::{BlAction, TimerAction, VolAction},
-    msg::{Rect, TimerPhase, VolCmd},
+    msg::{PopupKind, Rect, TimerPhase, VolCmd},
 };
 
 impl App {
@@ -83,7 +83,7 @@ impl App {
 
     /// `lintel popup <kind>`: open the panel a click would open, anchored to the chip that owns
     /// it, or to the middle of the bar's inner edge when that module is not on the bar.
-    fn ipc_popup(&mut self, kind: Option<&'static str>) -> Result<String, String> {
+    fn ipc_popup(&mut self, kind: Option<PopupKind>) -> Result<String, String> {
         let Some(kind) = kind else {
             if self.st.popup.is_some() {
                 self.close_popup();
@@ -131,7 +131,9 @@ fn synthetic_anchor(pos: BarPos, w: i32, h: i32) -> Rect {
 
 impl crate::ipc::Host for App {
     fn reload(&mut self) -> Result<String, String> {
-        let new_set = Settings::load();
+        let Some(new_set) = Settings::load() else {
+            return Err("config.json is invalid; keeping the running config".to_string());
+        };
         let changed = new_set != self.st.set;
         self.apply_config_reload(new_set);
         Ok(if changed { "reloaded".to_string() } else { "unchanged".to_string() })
@@ -183,7 +185,7 @@ impl crate::ipc::Host for App {
             "bat": bat,
             "caffeine": self.st.toggles.caffeine,
             "sunset": self.st.toggles.sunset,
-            "popup": self.st.popup.as_ref().map(|p| p.kind),
+            "popup": self.st.popup.as_ref().map(|p| p.kind.as_str()),
             "tray_open": tray_open,
             "timer": {
                 "phase": timer_phase,
@@ -206,7 +208,7 @@ impl crate::ipc::Host for App {
         Ok(if target { "clock-date on".to_string() } else { "clock-date off".to_string() })
     }
 
-    fn popup(&mut self, kind: Option<&'static str>) -> Result<String, String> {
+    fn popup(&mut self, kind: Option<PopupKind>) -> Result<String, String> {
         self.ipc_popup(kind)
     }
 

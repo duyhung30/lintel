@@ -12,7 +12,7 @@ use wayland_client::{
     QueueHandle,
 };
 
-use crate::{app::App, config::Settings, msg::Rect, zones::Zones};
+use crate::{app::App, config::Settings, layout::DIRTY_ALL, msg::Rect, zones::Zones};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SKind {
@@ -41,7 +41,7 @@ pub struct Surf {
     pub damaged_rects: Vec<Rect>,
     pub dirty: bool,
     pub full_redraw: bool,
-    pub dirty_mask: u16,
+    pub dirty_mask: u32,
     pub configured: bool,
     pub frame_pending: bool,
 }
@@ -85,7 +85,7 @@ impl Surf {
             damaged_rects: Vec::new(),
             dirty: false,
             full_redraw: true,
-            dirty_mask: 0xFFFF,
+            dirty_mask: DIRTY_ALL,
             configured: false,
             frame_pending: false,
         };
@@ -140,7 +140,7 @@ impl Surf {
             damaged_rects: Vec::new(),
             dirty: false,
             full_redraw: true,
-            dirty_mask: 0xFFFF,
+            dirty_mask: DIRTY_ALL,
             configured: false,
             frame_pending: false,
         })
@@ -202,7 +202,7 @@ impl Surf {
             damaged_rects: Vec::new(),
             dirty: false,
             full_redraw: true,
-            dirty_mask: 0xFFFF,
+            dirty_mask: DIRTY_ALL,
             configured: false,
             frame_pending: false,
         }

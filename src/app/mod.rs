@@ -36,7 +36,7 @@ use crate::{
     font::Fonts,
     input::InputState,
     layout::{DIRTY_ALL, DIRTY_CLOCK, DIRTY_TITLE, DIRTY_VOL, DIRTY_WS},
-    msg::{State, WorkerMsg},
+    msg::{PopupKind, State, WorkerMsg},
     render,
     surface::Surf,
 };
@@ -118,14 +118,14 @@ impl App {
         }
     }
 
-    pub fn mark_module_dirty(&mut self, bit: u16) {
+    pub fn mark_module_dirty(&mut self, bit: u32) {
         for surf in self.bars.values_mut() {
             surf.dirty = true;
             surf.dirty_mask |= bit;
         }
     }
 
-    pub(crate) fn mark_popup_dirty(&mut self, kind: &'static str) {
+    pub(crate) fn mark_popup_dirty(&mut self, kind: PopupKind) {
         if self.st.popup.as_ref().is_some_and(|p| p.kind == kind) {
             if let Some(pop) = self.popup_surf.as_mut() {
                 pop.dirty = true;
@@ -166,11 +166,11 @@ impl App {
                     self.st.vol = vol;
                     self.st.vol_known = true;
                     self.mark_module_dirty(DIRTY_VOL);
-                    if self.st.popup.as_ref().is_some_and(|p| p.kind == "sound") {
+                    if self.st.popup.as_ref().is_some_and(|p| p.kind == PopupKind::Sound) {
                         self.refresh_sound_popup();
-                    } else if self.st.popup.as_ref().is_some_and(|p| p.kind == "cc") {
+                    } else if self.st.popup.as_ref().is_some_and(|p| p.kind == PopupKind::Cc) {
                         // The control centre mirrors the same volume, so its ladder follows too.
-                        self.mark_popup_dirty("cc");
+                        self.mark_popup_dirty(PopupKind::Cc);
                     } else if was_known {
                         self.show_volume_osd();
                     }
@@ -188,7 +188,7 @@ impl App {
                     if had_media != self.st.cc.probe.media.is_some() {
                         self.refresh_cc_popup();
                     }
-                    self.mark_popup_dirty("cc");
+                    self.mark_popup_dirty(PopupKind::Cc);
                 }
             }
             #[cfg(feature = "tray")]
@@ -401,13 +401,13 @@ impl App {
             return;
         };
         let (ws, titles) = backend.snapshot();
-        let mut mask = 0u16;
+        let mut mask = 0u32;
         if ws != self.st.ws {
             self.st.ws = ws;
             mask |= DIRTY_WS;
             // The pill slides with the workspace count; a popup anchored to it would end up
             // pointing at the wrong pixel, so close it instead of letting it drift.
-            if self.st.popup.as_ref().is_some_and(|p| p.kind == "wx") {
+            if self.st.popup.as_ref().is_some_and(|p| p.kind == PopupKind::Wx) {
                 self.close_popup();
             }
         }

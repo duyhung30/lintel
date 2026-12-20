@@ -7,7 +7,7 @@ use crate::{
     font::Fonts,
     icons,
     modules::{pill_box, Module, StackStr, Ui, STACK_GAP},
-    msg::{Act, Rect, State},
+    msg::{Act, PopupKind, Rect, State},
     weather::WxIcon,
 };
 
@@ -68,7 +68,7 @@ impl Module for WeatherMod {
             return;
         }
         let t = &st.set.theme;
-        let open = st.popup.as_ref().is_some_and(|p| p.kind == "wx");
+        let open = st.popup.as_ref().is_some_and(|p| p.kind == PopupKind::Wx);
         // Icon keeps the pill's foreground; the temperature sits one step darker so the glyphs
         // never compete with the icon.
         let (frame, icon_col, temp_col) =
@@ -101,7 +101,7 @@ impl Module for WeatherMod {
                 st.set.pixel_font,
                 temp_col,
             );
-            ui.zones.push(ui.slot, r, Act::PopupToggle("wx"));
+            ui.zones.push(ui.slot, r, Act::PopupToggle(PopupKind::Wx));
             return;
         }
 
@@ -126,7 +126,11 @@ impl Module for WeatherMod {
             st.set.pixel_font,
             temp_col,
         );
-        ui.zones.push(ui.slot, Rect { x: r.x, y: r.y, w: PILL_W, h: r.h }, Act::PopupToggle("wx"));
+        ui.zones.push(
+            ui.slot,
+            Rect { x: r.x, y: r.y, w: PILL_W, h: r.h },
+            Act::PopupToggle(PopupKind::Wx),
+        );
     }
 }
 
@@ -186,7 +190,7 @@ mod tests {
                 Ui { cv: &mut cv, fonts: &mut fonts, zones: &mut zones, slot: 0, scale: 1 };
             WeatherMod::draw(&mut ui, &st, "eDP-1", r, false);
         }
-        assert!(matches!(zones.hit((30.0, 17.0)), Some(Act::PopupToggle("wx"))));
+        assert!(matches!(zones.hit((30.0, 17.0)), Some(Act::PopupToggle(PopupKind::Wx))));
         // Pill frame uses the theme border while the panel is closed.
         let t = &st.set.theme;
         assert_eq!(cv.pixel_at_phys(10, 6), rgba(t.border));
@@ -254,14 +258,14 @@ mod tests {
         let readout = (px + 1..px + V_PILL_W - 1)
             .any(|x| (icon_bottom + STACK_GAP..ph).any(|y| cv.pixel_at_phys(x, y) == rgba(t.dim)));
         assert!(readout, "the readout must sit below the gap");
-        assert!(matches!(zones.hit((17.0, 5.0)), Some(Act::PopupToggle("wx"))));
+        assert!(matches!(zones.hit((17.0, 5.0)), Some(Act::PopupToggle(PopupKind::Wx))));
     }
 
     #[test]
     fn vertical_pill_frame_lights_up_while_the_panel_is_open() {
         let mut fonts = Fonts::new();
         let mut st = state();
-        st.popup = Some(crate::modules::test_popup("wx"));
+        st.popup = Some(crate::modules::test_popup(PopupKind::Wx));
         let ph = WeatherMod::measure(&st, "DP-1", &fonts, 1, true);
         let mut buf = vec![0u8; (34 * ph * 4) as usize];
         let mut cv = Canvas::new(&mut buf, 34, ph, 1, true).unwrap();

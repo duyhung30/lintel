@@ -158,7 +158,7 @@ mod tests {
     use crate::{
         canvas::Canvas,
         config::Settings,
-        msg::{Act, Clock, State, SysHistory, Vol},
+        msg::{Act, Clock, PopupKind, State, SysHistory, Vol},
         zones::Zones,
     };
 
@@ -268,7 +268,7 @@ mod tests {
             (0..px).chain(px + PILL_H..rail_w).all(|x| cv.pixel_at_phys(x, y) == rgba(t.bg))
         });
         assert!(outside);
-        assert!(matches!(zones.hit((17.0, 5.0)), Some(&Act::PopupToggle("cal"))));
+        assert!(matches!(zones.hit((17.0, 5.0)), Some(&Act::PopupToggle(PopupKind::Cal))));
     }
 
     #[test]
@@ -302,16 +302,16 @@ mod tests {
             (0..px).chain(px + PILL_H..rail_w).all(|x| cv.pixel_at_phys(x, y) == rgba(t.bg))
         });
         assert!(outside, "the clock pill must be {}px wide", PILL_H);
-        assert!(matches!(zones.hit((17.0, 5.0)), Some(Act::PopupToggle("cal"))));
+        assert!(matches!(zones.hit((17.0, 5.0)), Some(Act::PopupToggle(PopupKind::Cal))));
     }
 
     #[test]
     fn frame_lights_up_only_while_the_cal_popup_is_open() {
         let mut st = state();
         assert_eq!(frame_pixel(&st), rgba(st.set.theme.border));
-        st.popup = Some(crate::modules::test_popup("cal"));
+        st.popup = Some(crate::modules::test_popup(PopupKind::Cal));
         assert_eq!(frame_pixel(&st), rgba(st.set.theme.accent));
-        st.popup = Some(crate::modules::test_popup("sys"));
+        st.popup = Some(crate::modules::test_popup(PopupKind::Sys));
         assert_eq!(frame_pixel(&st), rgba(st.set.theme.border));
     }
 }

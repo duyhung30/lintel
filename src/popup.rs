@@ -11,7 +11,7 @@ use crate::{
     font::Fonts,
     icons,
     modules::{vol::pick_vol_icon, StackStr},
-    msg::{Act, Ram, Rect, State},
+    msg::{Act, PopupKind, Ram, Rect, State},
     zones::Zones,
 };
 
@@ -86,22 +86,21 @@ fn month_name(month: u8) -> &'static str {
     }
 }
 
-pub fn popup_size(kind: &str, st: &State) -> (i32, i32) {
+pub fn popup_size(kind: PopupKind, st: &State) -> (i32, i32) {
     match kind {
-        "cal" => (CAL_W, CAL_H),
-        "sys" => (SYS_W, SYS_H),
-        "wx" => (WX_W, WX_H),
+        PopupKind::Cal => (CAL_W, CAL_H),
+        PopupKind::Sys => (SYS_W, SYS_H),
+        PopupKind::Wx => (WX_W, WX_H),
         // The control centre keeps one width and drops the MPRIS card when no player answers,
         // which is what moves the footer up by 52px.
-        "cc" => (
+        PopupKind::Cc => (
             crate::control_center::CC_W,
             crate::control_center::height(st.cc.probe.media.is_some()),
         ),
-        "sound" => {
+        PopupKind::Sound => {
             let rows = st.vol.sinks.len().max(1) as i32;
             (SOUND_W, SOUND_TOP_H + rows * SINK_ROW_H + SOUND_PAD_B)
         }
-        _ => (200, 120),
     }
 }
 
@@ -175,14 +174,13 @@ pub fn draw_popup(
     cv.fill(t.panel);
     cv.outline(0, 0, w, h, 1, t.border);
 
-    let kind = st.popup.as_ref().map(|p| p.kind).unwrap_or("cal");
+    let kind = st.popup.as_ref().map(|p| p.kind).unwrap_or(PopupKind::Cal);
     match kind {
-        "cal" => draw_cal_popup(cv, fonts, zones, st, w),
-        "sys" => draw_sys_popup(cv, fonts, st, w),
-        "sound" => draw_sound_popup(cv, fonts, zones, st, w),
-        "wx" => draw_wx_popup(cv, fonts, st, w),
-        "cc" => crate::control_center::draw(cv, fonts, zones, st),
-        _ => {}
+        PopupKind::Cal => draw_cal_popup(cv, fonts, zones, st, w),
+        PopupKind::Sys => draw_sys_popup(cv, fonts, st, w),
+        PopupKind::Sound => draw_sound_popup(cv, fonts, zones, st, w),
+        PopupKind::Wx => draw_wx_popup(cv, fonts, st, w),
+        PopupKind::Cc => crate::control_center::draw(cv, fonts, zones, st),
     }
 }
 
@@ -815,13 +813,13 @@ mod tests {
         Rect { x, y, w, h }
     }
 
-    fn panel_size(kind: &str) -> (i32, i32) {
+    fn panel_size(kind: PopupKind) -> (i32, i32) {
         match kind {
-            "cc" => (crate::control_center::CC_W, crate::control_center::CC_H_MEDIA),
-            "wx" => (WX_W, WX_H),
-            "cal" => (CAL_W, CAL_H),
-            "sys" => (SYS_W, SYS_H),
-            _ => (SOUND_W, 164),
+            PopupKind::Cc => (crate::control_center::CC_W, crate::control_center::CC_H_MEDIA),
+            PopupKind::Wx => (WX_W, WX_H),
+            PopupKind::Cal => (CAL_W, CAL_H),
+            PopupKind::Sys => (SYS_W, SYS_H),
+            PopupKind::Sound => (SOUND_W, 164),
         }
     }
 
@@ -844,7 +842,7 @@ mod tests {
         }
     }
 
-    const KINDS: [&str; 5] = ["cal", "sys", "sound", "wx", "cc"];
+    const KINDS: [PopupKind; 5] = PopupKind::ALL;
     const EDGES: [BarPos; 4] = [BarPos::Top, BarPos::Bottom, BarPos::Left, BarPos::Right];
 
     #[test]
@@ -1022,7 +1020,7 @@ mod tests {
             tray: Vec::new(),
         };
 
-        let (cw, ch) = popup_size("cal", &st);
+        let (cw, ch) = popup_size(PopupKind::Cal, &st);
         let mut buf = vec![0u8; (cw * ch * 4) as usize];
         let mut cv = Canvas::new(&mut buf, cw, ch, 1, false).unwrap();
         let mut zones = Zones::new();
@@ -1030,13 +1028,13 @@ mod tests {
         assert_eq!(zones.hit((f64::from(cw - 40), 20.0)), Some(&Act::CalPrevMonth));
         assert_eq!(zones.hit((f64::from(cw - 18), 20.0)), Some(&Act::CalNextMonth));
 
-        let (sysw, sysh) = popup_size("sys", &st);
+        let (sysw, sysh) = popup_size(PopupKind::Sys, &st);
         assert_eq!((sysw, sysh), (SYS_W, SYS_H));
         let mut sys_buf = vec![0u8; (sysw * sysh * 4) as usize];
         let mut syscv = Canvas::new(&mut sys_buf, sysw, sysh, 1, false).unwrap();
         draw_sys_popup(&mut syscv, &mut fonts, &st, sysw);
 
-        let (sw, sh) = popup_size("sound", &st);
+        let (sw, sh) = popup_size(PopupKind::Sound, &st);
         assert!(sh > SOUND_TOP_H + SINK_ROW_H);
         let mut sbuf = vec![0u8; (sw * sh * 4) as usize];
         let mut scv = Canvas::new(&mut sbuf, sw, sh, 1, false).unwrap();
@@ -1127,7 +1125,7 @@ mod tests {
         assert_eq!(weekday_label(6), "CN");
 
         let st = wx_state(Some(demo_wx()));
-        assert_eq!(popup_size("wx", &st), (WX_W, WX_H));
+        assert_eq!(popup_size(PopupKind::Wx, &st), (WX_W, WX_H));
 
         let mut buf = vec![0u8; (WX_W * WX_H * 4) as usize];
         let mut cv = Canvas::new(&mut buf, WX_W, WX_H, 1, false).unwrap();

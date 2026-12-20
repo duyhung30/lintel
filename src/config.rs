@@ -379,17 +379,22 @@ impl Settings {
         resolve_font_path(name, &self.font_path)
     }
 
-    pub fn load() -> Self {
+    /// Read `config.json`. A missing or unreadable file is `Some(default)` — that is the normal
+    /// "no config yet" case. `None` means the file exists but did not parse, so a caller that
+    /// already holds a config (the reload path) can keep it instead of resetting the bar.
+    pub fn load() -> Option<Self> {
         let Some(path) = Self::config_path() else {
-            return Self::default();
+            return Some(Self::default());
         };
         let Ok(raw) = fs::read_to_string(&path) else {
-            return Self::default();
+            return Some(Self::default());
         };
         Self::from_json_str(&raw)
     }
 
-    pub fn from_json_str(raw: &str) -> Self {
+    /// Parse one document. `None` on invalid JSON; values that cannot be used (`bar_h == 0`,
+    /// `font_px == 0`) are clamped and logged rather than rejected.
+    pub fn from_json_str(raw: &str) -> Option<Self> {
         match serde_json::from_str::<Settings>(raw) {
             Ok(mut s) => {
                 if s.bar_h == 0 {
@@ -400,11 +405,11 @@ impl Settings {
                     eprintln!("lintel: font_px must be > 0, falling back to 14");
                     s.font_px = 14;
                 }
-                s
+                Some(s)
             }
             Err(err) => {
-                eprintln!("lintel: invalid config.json ({err}), falling back to defaults");
-                Self::default()
+                eprintln!("lintel: invalid config.json ({err})");
+                None
             }
         }
     }
@@ -705,7 +710,8 @@ mod tests {
         assert_eq!(parse_hex_color("invalid"), None);
         assert_eq!(parse_hex_color("#12345"), None);
 
-        let s = Settings::from_json_str(r##"{"theme":{"bg":"bad","accent":"#11223344"}}"##);
+        let s =
+            Settings::from_json_str(r##"{"theme":{"bg":"bad","accent":"#11223344"}}"##).unwrap();
         assert_eq!(s.theme.bg, DEFAULT_BG);
         assert_eq!(s.theme.accent, 0x4411_2233);
     }
@@ -741,7 +747,7 @@ mod tests {
         cfg.lon = Some(106.0);
         assert_eq!(cfg.coords(&wx), (10.0, 106.0));
 
-        let parsed = Settings::from_json_str(r#"{"sunset":{"night_temp":3000}}"#);
+        let parsed = Settings::from_json_str(r#"{"sunset":{"night_temp":3000}}"#).unwrap();
         assert_eq!(parsed.sunset.night_temp, 3000);
         assert_eq!(parsed.sunset.day_temp, 6500);
         assert_eq!(parsed.sunset.cmd, "wlsunset");
@@ -751,7 +757,7 @@ mod tests {
     #[test]
     fn deserializes_example_config() {
         let raw = include_str!("../config.example.json");
-        let s = Settings::from_json_str(raw);
+        let s = Settings::from_json_str(raw).unwrap();
         assert_eq!(s.bar_pos, BarPos::Top);
         assert_eq!(s.bar_h, 34);
         assert_eq!(s.bar_margin, 0);
@@ -799,10 +805,18 @@ mod tests {
         assert!(s.tray_ignore.is_empty());
         assert_eq!(s.theme, Theme::default());
 
-        let ttf_by_name = Settings::from_json_str(r#"{"font":"PixelCode"}"#);
+        let ttf_by_name = Settings::from_json_str(r#"{"font":"PixelCode"}"#).unwrap();
         assert!(!ttf_by_name.uses_builtin_pixel_font());
-        let ttf_by_path = Settings::from_json_str(r#"{"font_path":"/tmp/custom.ttf"}"#);
+        let ttf_by_path = Settings::from_json_str(r#"{"font_path":"/tmp/custom.ttf"}"#).unwrap();
         assert!(!ttf_by_path.uses_builtin_pixel_font());
+    }
+
+    #[test]
+    fn invalid_json_reports_none_so_reload_can_keep_the_running_config() {
+        assert!(Settings::from_json_str("{ not json").is_none());
+        assert!(Settings::from_json_str(r#"{"bar_h":"34"}"#).is_none());
+        // An empty document is a valid config: it just takes every default.
+        assert_eq!(Settings::from_json_str("{}"), Some(Settings::default()));
     }
 
     #[test]

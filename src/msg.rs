@@ -1,5 +1,6 @@
 use std::{
     collections::HashMap,
+    fmt,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -277,11 +278,49 @@ impl Default for FocusTimer {
     }
 }
 
+/// One panel that can be open at a time. The enum (rather than the old `&'static str`) makes every
+/// dispatch table exhaustive: adding a panel fails to compile until `popup_size`, `draw_popup`, the
+/// socket grammar and `popup_action_for` all know it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PopupKind {
+    Cal,
+    Sys,
+    Sound,
+    Wx,
+    Cc,
+}
+
+impl PopupKind {
+    /// Every panel, in the order the CLI hint lists them.
+    pub const ALL: [PopupKind; 5] = [Self::Cal, Self::Sys, Self::Sound, Self::Wx, Self::Cc];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Cal => "cal",
+            Self::Sys => "sys",
+            Self::Sound => "sound",
+            Self::Wx => "wx",
+            Self::Cc => "cc",
+        }
+    }
+
+    /// Case-insensitive name lookup shared by the socket grammar and `--popup`.
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| name.eq_ignore_ascii_case(kind.as_str()))
+    }
+}
+
+impl fmt::Display for PopupKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 #[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Act {
-    Popup(&'static str),
-    PopupToggle(&'static str),
+    Popup(PopupKind),
+    PopupToggle(PopupKind),
     VolUp,
     VolDown,
     VolMute,
@@ -315,7 +354,7 @@ pub enum Act {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PopupState {
-    pub kind: &'static str,
+    pub kind: PopupKind,
     pub out_id: ObjectId,
     pub out_name: String,
     pub anchor_rect: Rect,

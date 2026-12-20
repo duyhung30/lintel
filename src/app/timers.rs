@@ -9,7 +9,7 @@ use crate::{
         DIRTY_BACKLIGHT, DIRTY_CLOCK, DIRTY_CPU, DIRTY_EQ, DIRTY_RAM, DIRTY_TEMP, DIRTY_TIMER,
         DIRTY_WEATHER,
     },
-    msg::{Clock, Cpu, FocusTimer, OsdKind, TimerPhase},
+    msg::{Clock, Cpu, FocusTimer, OsdKind, PopupKind, TimerPhase},
 };
 
 impl App {
@@ -38,7 +38,7 @@ impl App {
     }
 
     pub fn poll_sys_once(&mut self) {
-        let mut dirty_bits = 0u16;
+        let mut dirty_bits = 0u32;
         let eq_before = crate::modules::eq::rung_signature(&self.st);
         if let Some(reader) = self.cpu_reader.as_mut() {
             let next = reader.read();
@@ -77,7 +77,7 @@ impl App {
         if dirty_bits != 0 {
             self.mark_module_dirty(dirty_bits);
         }
-        if self.st.popup.as_ref().is_some_and(|p| p.kind == "sys") {
+        if self.st.popup.as_ref().is_some_and(|p| p.kind == PopupKind::Sys) {
             if let Some(surf) = self.popup_surf.as_mut() {
                 surf.dirty = true;
                 surf.full_redraw = true;
@@ -168,8 +168,8 @@ impl App {
                 let known = self.st.backlight.is_some();
                 self.st.backlight = next;
                 self.mark_module_dirty(DIRTY_BACKLIGHT);
-                self.mark_popup_dirty("cc");
-                let cc_open = self.st.popup.as_ref().is_some_and(|p| p.kind == "cc");
+                self.mark_popup_dirty(PopupKind::Cc);
+                let cc_open = self.st.popup.as_ref().is_some_and(|p| p.kind == PopupKind::Cc);
                 if known && !cc_open {
                     if let Some(bl) = next {
                         self.show_osd(OsdKind::Backlight, bl.pct, false);
@@ -271,7 +271,7 @@ impl App {
                 if self.st.wx != Some(w) {
                     self.st.wx = Some(w);
                     self.mark_module_dirty(DIRTY_WEATHER);
-                    self.mark_popup_dirty("wx");
+                    self.mark_popup_dirty(PopupKind::Wx);
                 }
                 match weather_refresh_delay(self.st.set.weather.refresh_mins) {
                     Some(dur) => self.schedule_weather(dur),
@@ -285,7 +285,7 @@ impl App {
                         self.st.wx =
                             Some(crate::weather::WeatherSnapshot { offline: true, ..prev });
                         self.mark_module_dirty(DIRTY_WEATHER);
-                        self.mark_popup_dirty("wx");
+                        self.mark_popup_dirty(PopupKind::Wx);
                     }
                     match weather_refresh_delay(self.st.set.weather.refresh_mins) {
                         Some(dur) => self.schedule_weather(dur),

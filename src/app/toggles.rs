@@ -4,7 +4,10 @@ use calloop::timer::{TimeoutAction, Timer};
 use wayland_client::Proxy;
 
 use super::App;
-use crate::layout::{DIRTY_CAFFEINE, DIRTY_SUNSET};
+use crate::{
+    layout::{DIRTY_CAFFEINE, DIRTY_SUNSET},
+    msg::PopupKind,
+};
 
 impl App {
     /// Left click on the caffeine chip: hold a `zwp_idle_inhibitor_v1` on the first bar surface,
@@ -33,7 +36,7 @@ impl App {
         }
         self.st.toggles.caffeine = on;
         self.mark_module_dirty(DIRTY_CAFFEINE);
-        self.mark_popup_dirty("cc");
+        self.mark_popup_dirty(PopupKind::Cc);
     }
 
     /// Re-bind an active idle inhibitor to a surviving bar surface after its host surface goes
@@ -61,7 +64,7 @@ impl App {
             }
             self.st.toggles.caffeine = false;
             self.mark_module_dirty(DIRTY_CAFFEINE);
-            self.mark_popup_dirty("cc");
+            self.mark_popup_dirty(PopupKind::Cc);
         }
     }
 
@@ -125,7 +128,7 @@ impl App {
                 self.st.toggles.sunset = true;
                 self.sync_sunset_reaper();
                 self.mark_module_dirty(DIRTY_SUNSET);
-                self.mark_popup_dirty("cc");
+                self.mark_popup_dirty(PopupKind::Cc);
             }
             Err(err) => eprintln!("lintel: failed to start '{bin}': {err}"),
         }
@@ -139,7 +142,7 @@ impl App {
         self.st.toggles.sunset = false;
         self.sync_sunset_reaper();
         self.mark_module_dirty(DIRTY_SUNSET);
-        self.mark_popup_dirty("cc");
+        self.mark_popup_dirty(PopupKind::Cc);
     }
 
     /// Arm a 1s reaper only while a child exists, so a daemon that exits on its own flips the chip
@@ -181,7 +184,7 @@ impl App {
         if self.st.toggles.sunset {
             self.st.toggles.sunset = false;
             self.mark_module_dirty(DIRTY_SUNSET);
-            self.mark_popup_dirty("cc");
+            self.mark_popup_dirty(PopupKind::Cc);
         }
         false
     }

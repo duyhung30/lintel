@@ -119,7 +119,7 @@ mod tests {
     use crate::{
         canvas::Canvas,
         config::Settings,
-        msg::{Clock, SysHistory},
+        msg::{Clock, PopupKind, SysHistory},
     };
 
     fn mk_vol(value: u8, muted: bool) -> Vol {
@@ -160,7 +160,7 @@ mod tests {
         assert_eq!(px(&buf, w, 0, 0), rgb(st.set.theme.bg));
 
         let mut st = base_state(mk_vol(60, false));
-        st.popup = Some(crate::modules::test_popup("sound"));
+        st.popup = Some(crate::modules::test_popup(PopupKind::Sound));
         let (buf, w) = render(&st);
         assert_eq!(px(&buf, w, 0, 6), rgb(st.set.theme.accent));
     }
@@ -248,7 +248,7 @@ mod tests {
                 Ui { cv: &mut cv, fonts: &mut fonts, zones: &mut zones, slot: 0, scale: 1 };
             VolMod::draw(&mut ui, &st, "eDP-1", r, false);
         }
-        assert_eq!(zones.hit((30.0, 17.0)), Some(&Act::PopupToggle("sound")));
+        assert_eq!(zones.hit((30.0, 17.0)), Some(&Act::PopupToggle(PopupKind::Sound)));
     }
 
     #[test]

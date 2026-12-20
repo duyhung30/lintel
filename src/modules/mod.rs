@@ -28,7 +28,7 @@ use crate::{
     config::mix,
     font::Fonts,
     icons,
-    msg::{Act, Rect, State},
+    msg::{Act, PopupKind, Rect, State},
     zones::Zones,
 };
 
@@ -164,23 +164,21 @@ pub fn toggle_off_ink(st: &State) -> u32 {
 }
 
 pub fn popup_action_for(st: &State, mod_id: &str) -> Option<Act> {
-    let kind = match st.set.popup.get(mod_id).map(String::as_str) {
-        Some("cal") => "cal",
-        Some("sys") => "sys",
-        Some("sound") => "sound",
-        Some("cc") => "cc",
+    let kind = match st.set.popup.get(mod_id) {
+        // An unknown name (a typo in `config.json`) keeps the chip inert instead of guessing.
+        Some(name) => PopupKind::parse(name)?,
         // A `popup` map in `config.json` replaces the defaults wholesale, so a config written
         // before the control centre existed would leave the battery click dead. The battery is
         // the panel's only trigger, so it keeps working without editing the file by hand.
-        None if matches!(mod_id, "bat" | "power") => "cc",
-        _ => return None,
+        None if matches!(mod_id, "bat" | "power") => PopupKind::Cc,
+        None => return None,
     };
     Some(Act::PopupToggle(kind))
 }
 
 /// Popup bookkeeping for tests: a `PopupState` of `kind` with no real Wayland object attached.
 #[cfg(test)]
-pub(crate) fn test_popup(kind: &'static str) -> crate::msg::PopupState {
+pub(crate) fn test_popup(kind: PopupKind) -> crate::msg::PopupState {
     crate::msg::PopupState {
         kind,
         out_id: wayland_client::backend::ObjectId::null(),

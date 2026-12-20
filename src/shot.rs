@@ -6,8 +6,8 @@ use crate::{
     font::Fonts,
     layout,
     msg::{
-        AudioSink, Backlight, Bat, Clock, Cpu, PopupState, Ram, Rect, State, SysHistory, Temp,
-        Toggles, Vol, Workspace,
+        AudioSink, Backlight, Bat, Clock, Cpu, PopupKind, PopupState, Ram, Rect, State, SysHistory,
+        Temp, Toggles, Vol, Workspace,
     },
     popup,
     zones::Zones,
@@ -20,14 +20,12 @@ pub struct ShotArgs {
     pub scale: i32,
     pub pos: Option<BarPos>,
     /// Render one popup on its own canvas instead of the bar (`cc`, `cal`, `sys`, `sound`, `wx`).
-    pub popup: Option<&'static str>,
+    pub popup: Option<PopupKind>,
     /// Pretend no MPRIS player is running, so `--popup cc` can preview the shorter layout.
     pub no_media: bool,
     /// Preview the vertical clock's date view (`dd` / `mm` / `yy`) instead of the time.
     pub clock_date: bool,
 }
-
-const POPUP_KINDS: [&str; 5] = ["cc", "cal", "sys", "sound", "wx"];
 
 pub fn parse_shot_args(args: &[String]) -> Result<Option<ShotArgs>, String> {
     let mut out_path: Option<PathBuf> = None;
@@ -35,7 +33,7 @@ pub fn parse_shot_args(args: &[String]) -> Result<Option<ShotArgs>, String> {
     let mut height: Option<i32> = None;
     let mut scale: i32 = 1;
     let mut pos: Option<BarPos> = None;
-    let mut popup: Option<&'static str> = None;
+    let mut popup: Option<PopupKind> = None;
     let mut no_media = false;
     let mut clock_date = false;
 
@@ -76,12 +74,7 @@ pub fn parse_shot_args(args: &[String]) -> Result<Option<ShotArgs>, String> {
             "--popup" => {
                 i += 1;
                 let v = args.get(i).ok_or("--popup requires cc|cal|sys|sound|wx")?;
-                popup = Some(
-                    *POPUP_KINDS
-                        .iter()
-                        .find(|k| **k == v.as_str())
-                        .ok_or_else(|| format!("unknown popup '{v}'"))?,
-                );
+                popup = Some(PopupKind::parse(v).ok_or_else(|| format!("unknown popup '{v}'"))?);
             }
             "--no-media" => no_media = true,
             "--clock-date" => clock_date = true,
@@ -103,7 +96,7 @@ pub fn parse_shot_args(args: &[String]) -> Result<Option<ShotArgs>, String> {
 }
 
 pub fn render_shot(args: &ShotArgs) -> Result<(i32, i32), Box<dyn std::error::Error>> {
-    let mut set = Settings::load();
+    let mut set = Settings::load().unwrap_or_default();
     if let Some(pos) = args.pos {
         set.bar_pos = pos;
     }

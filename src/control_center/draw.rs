@@ -666,7 +666,7 @@ fn draw_footer(cv: &mut Canvas<'_>, fonts: &mut Fonts, st: &State, zones: &mut Z
 mod tests {
     use super::super::demo;
     use super::*;
-    use crate::config::Settings;
+    use crate::{config::Settings, msg::PopupKind};
 
     fn state(cc: CcData) -> State {
         let mut st = State {
@@ -700,7 +700,7 @@ mod tests {
             #[cfg(feature = "tray")]
             tray: Vec::new(),
         };
-        st.popup = Some(crate::modules::test_popup("cc"));
+        st.popup = Some(crate::modules::test_popup(PopupKind::Cc));
         st
     }
 
@@ -866,11 +866,11 @@ mod tests {
         let mut st = state(demo());
         // A pre-existing `config.json` map that never heard of the panel.
         st.set.popup.retain(|k, _| k != "bat" && k != "power");
-        assert_eq!(popup_action_for(&st, "power"), Some(Act::PopupToggle("cc")));
-        assert_eq!(popup_action_for(&st, "bat"), Some(Act::PopupToggle("cc")));
+        assert_eq!(popup_action_for(&st, "power"), Some(Act::PopupToggle(PopupKind::Cc)));
+        assert_eq!(popup_action_for(&st, "bat"), Some(Act::PopupToggle(PopupKind::Cc)));
         // An explicit entry still wins, and an unknown kind stays inert.
         st.set.popup.insert("power".to_string(), "sys".to_string());
-        assert_eq!(popup_action_for(&st, "power"), Some(Act::PopupToggle("sys")));
+        assert_eq!(popup_action_for(&st, "power"), Some(Act::PopupToggle(PopupKind::Sys)));
         st.set.popup.insert("power".to_string(), "bogus".to_string());
         assert_eq!(popup_action_for(&st, "power"), None);
     }

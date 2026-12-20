@@ -20,6 +20,8 @@ use std::{
     rc::Rc,
 };
 
+use crate::msg::PopupKind;
+
 /// Overrides the socket path. Used by the test suite and by anyone running two bars side by side.
 pub const ENV_SOCKET: &str = "LINTEL_SOCKET";
 /// A request line is a handful of words; anything larger is a broken client, not a command.
@@ -27,9 +29,6 @@ pub const MAX_REQUEST: usize = 4096;
 /// Live connections a single bar will hold at once, so a client loop cannot exhaust its fds.
 pub const MAX_CLIENTS: usize = 16;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-
-/// Every panel a `popup` command may name, matching `popup::popup_size`.
-pub const POPUP_KINDS: [&str; 5] = ["cal", "sys", "sound", "wx", "cc"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VolAction {
@@ -65,7 +64,7 @@ pub enum Cmd {
     /// `None` flips whatever the clock currently shows.
     ClockDate(Option<bool>),
     /// `None` closes the open panel.
-    Popup(Option<&'static str>),
+    Popup(Option<PopupKind>),
     Vol(VolAction),
     Bl(BlAction),
     Bar(Option<bool>),
@@ -203,13 +202,9 @@ pub fn parse(line: &str) -> Result<Cmd, String> {
             match rest.first().map(String::as_str) {
                 None => Err("usage: popup <kind>|close".to_string()),
                 Some("close") => Ok(Cmd::Popup(None)),
-                Some(kind) => POPUP_KINDS
-                    .iter()
-                    .find(|k| **k == kind)
-                    .map(|k| Cmd::Popup(Some(k)))
-                    .ok_or_else(|| {
-                        format!("unknown panel `{kind}`, want {}", POPUP_KINDS.join("|"))
-                    }),
+                Some(name) => PopupKind::parse(name)
+                    .map(|kind| Cmd::Popup(Some(kind)))
+                    .ok_or_else(|| format!("unknown panel `{name}`, want cal|sys|sound|wx|cc")),
             }
         }
         "vol" | "volume" => {
@@ -312,7 +307,7 @@ pub trait Host {
     fn reload(&mut self) -> Result<String, String>;
     fn status(&mut self) -> Result<String, String>;
     fn clock_date(&mut self, want: Option<bool>) -> Result<String, String>;
-    fn popup(&mut self, kind: Option<&'static str>) -> Result<String, String>;
+    fn popup(&mut self, kind: Option<PopupKind>) -> Result<String, String>;
     fn vol(&mut self, action: VolAction) -> Result<String, String>;
     fn bl(&mut self, action: BlAction) -> Result<String, String>;
     fn bar(&mut self, want: Option<bool>) -> Result<String, String>;
@@ -617,8 +612,8 @@ mod tests {
         fn clock_date(&mut self, want: Option<bool>) -> Result<String, String> {
             self.record(format!("clock-date{:?}", want))
         }
-        fn popup(&mut self, kind: Option<&'static str>) -> Result<String, String> {
-            self.record(format!("popup {kind:?}"))
+        fn popup(&mut self, kind: Option<PopupKind>) -> Result<String, String> {
+            self.record(format!("popup {:?}", kind.map(PopupKind::as_str)))
         }
         fn vol(&mut self, action: VolAction) -> Result<String, String> {
             self.record(format!("vol {action:?}"))
@@ -673,8 +668,8 @@ mod tests {
         assert_eq!(parse("sunset_night off"), Ok(Cmd::SunsetNight(Some(false))));
         assert_eq!(parse("sunset night"), Ok(Cmd::SunsetNight(None)));
         assert_eq!(parse("sunset NIGHT on"), Ok(Cmd::SunsetNight(Some(true))));
-        assert_eq!(parse("popup cc"), Ok(Cmd::Popup(Some("cc"))));
-        assert_eq!(parse("POPUP Cal"), Ok(Cmd::Popup(Some("cal"))));
+        assert_eq!(parse("popup cc"), Ok(Cmd::Popup(Some(PopupKind::Cc))));
+        assert_eq!(parse("POPUP Cal"), Ok(Cmd::Popup(Some(PopupKind::Cal))));
         assert_eq!(parse("popup close"), Ok(Cmd::Popup(None)));
 
         assert_eq!(parse("vol up"), Ok(Cmd::Vol(VolAction::Up)));
@@ -736,7 +731,7 @@ mod tests {
             Cmd::SunsetNight(None),
             Cmd::SunsetNight(Some(true)),
             Cmd::SunsetNight(Some(false)),
-            Cmd::Popup(Some("cc")),
+            Cmd::Popup(Some(PopupKind::Cc)),
             Cmd::Popup(None),
             Cmd::Vol(VolAction::Up),
             Cmd::Vol(VolAction::Down),

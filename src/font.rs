@@ -823,7 +823,8 @@ mod tests {
 
         let ttf_set = Settings::from_json_str(
             r#"{"font_path":"/usr/share/fonts/TTF/DejaVuSansMono.ttf","pixel_font":false}"#,
-        );
+        )
+        .unwrap();
         let mut fonts = Fonts::load_from_settings(&ttf_set);
         let FontBackend::Ttf(ttf) = &mut fonts.backend else {
             panic!("expected TTF backend");

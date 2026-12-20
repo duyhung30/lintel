@@ -164,7 +164,7 @@ mod tests {
     use crate::{
         canvas::Canvas,
         config::Settings,
-        msg::{Clock, Cpu, Ram, SysHistory, Temp, Vol},
+        msg::{Clock, Cpu, PopupKind, Ram, SysHistory, Temp, Vol},
         zones::Zones,
     };
 
@@ -373,10 +373,10 @@ mod tests {
 
         let mut st = state();
         assert_eq!(draw(&st, &mut fonts, &mut zones), rgba(st.set.theme.border));
-        st.popup = Some(crate::modules::test_popup("sys"));
+        st.popup = Some(crate::modules::test_popup(PopupKind::Sys));
         assert_eq!(draw(&st, &mut fonts, &mut zones), rgba(st.set.theme.accent));
         // A different popup must not light the box up.
-        st.popup = Some(crate::modules::test_popup("cal"));
+        st.popup = Some(crate::modules::test_popup(PopupKind::Cal));
         assert_eq!(draw(&st, &mut fonts, &mut zones), rgba(st.set.theme.border));
     }
 

@@ -5,6 +5,7 @@ use calloop::timer::{TimeoutAction, Timer};
 use super::App;
 use crate::{
     control_center::{self, CcAct, CcReader},
+    msg::PopupKind,
     popup,
     surface::SurfaceRole,
 };
@@ -39,7 +40,7 @@ impl App {
     /// Arm the 1s tick while the panel is mapped, drop it the moment it closes: an idle bar keeps
     /// `Threads: 2` and never wakes up for a panel nobody is looking at.
     fn sync_cc_timer(&mut self) {
-        let open = self.st.popup.as_ref().is_some_and(|p| p.kind == "cc");
+        let open = self.st.popup.as_ref().is_some_and(|p| p.kind == PopupKind::Cc);
         if !open {
             if let Some(tok) = self.cc_token.take() {
                 self.loop_handle.remove(tok);
@@ -51,7 +52,7 @@ impl App {
         }
         let timer = Timer::from_duration(Duration::from_secs(1));
         let inserted = self.loop_handle.insert_source(timer, |_, _, app: &mut App| {
-            if !app.st.popup.as_ref().is_some_and(|p| p.kind == "cc") {
+            if !app.st.popup.as_ref().is_some_and(|p| p.kind == PopupKind::Cc) {
                 app.cc_token = None;
                 return TimeoutAction::Drop;
             }
@@ -85,7 +86,7 @@ impl App {
             changed = true;
         }
         if changed {
-            self.mark_popup_dirty("cc");
+            self.mark_popup_dirty(PopupKind::Cc);
         }
     }
 
@@ -108,7 +109,7 @@ impl App {
         let timer = Timer::from_duration(Duration::from_millis(250));
         let inserted = self.loop_handle.insert_source(timer, |_, _, app: &mut App| {
             app.cc_probe_debounce_token = None;
-            if app.st.popup.as_ref().is_some_and(|p| p.kind == "cc") {
+            if app.st.popup.as_ref().is_some_and(|p| p.kind == PopupKind::Cc) {
                 app.request_cc();
             }
             TimeoutAction::Drop
@@ -123,7 +124,7 @@ impl App {
         let Some(anchor_rect) = self.st.popup.as_ref().map(|p| p.anchor_rect) else {
             return;
         };
-        let (pw, ph) = popup::popup_size("cc", &self.st);
+        let (pw, ph) = popup::popup_size(PopupKind::Cc, &self.st);
         if let Some(surf) = self.popup_surf.as_mut() {
             if surf.w != pw || surf.h != ph {
                 if let SurfaceRole::Popup(pop) = &surf.role {
@@ -154,7 +155,7 @@ impl App {
             app.cc_confirm_token = None;
             if app.st.cc.pwr_confirm {
                 app.st.cc.pwr_confirm = false;
-                app.mark_popup_dirty("cc");
+                app.mark_popup_dirty(PopupKind::Cc);
             }
             TimeoutAction::Drop
         });
@@ -169,7 +170,7 @@ impl App {
     pub fn run_cc_action(&mut self, act: CcAct) {
         if act != CcAct::Power && self.st.cc.pwr_confirm {
             self.st.cc.pwr_confirm = false;
-            self.mark_popup_dirty("cc");
+            self.mark_popup_dirty(PopupKind::Cc);
         }
         match act {
             CcAct::Lock => {
@@ -187,7 +188,7 @@ impl App {
                     crate::spawn::detached(&["systemctl", "poweroff"]);
                 } else {
                     self.st.cc.pwr_confirm = true;
-                    self.mark_popup_dirty("cc");
+                    self.mark_popup_dirty(PopupKind::Cc);
                     self.arm_cc_confirm();
                 }
             }
@@ -220,7 +221,7 @@ impl App {
                 if self.st.cc.probe.profile_ok {
                     crate::spawn::detached(&["powerprofilesctl", "set", p.setting()]);
                     self.st.cc.probe.profile = p;
-                    self.mark_popup_dirty("cc");
+                    self.mark_popup_dirty(PopupKind::Cc);
                     self.schedule_cc_probe_soon();
                 }
             }
@@ -232,7 +233,7 @@ impl App {
                 crate::spawn::detached(&["playerctl", "play-pause"]);
                 if let Some(media) = self.st.cc.probe.media.as_mut() {
                     media.playing = !media.playing;
-                    self.mark_popup_dirty("cc");
+                    self.mark_popup_dirty(PopupKind::Cc);
                 }
                 self.schedule_cc_probe_soon();
             }
@@ -247,7 +248,7 @@ impl App {
             CcAct::Dnd => {
                 crate::spawn::detached(&["makoctl", "mode", "-t", "dnd"]);
                 self.st.cc.probe.dnd = !self.st.cc.probe.dnd;
-                self.mark_popup_dirty("cc");
+                self.mark_popup_dirty(PopupKind::Cc);
                 self.schedule_cc_probe_soon();
             }
             // Sliders are driven by the pointer grab in `input.rs`, not by a released click.
@@ -263,7 +264,7 @@ impl App {
         if !on {
             self.st.cc.probe.wifi_ssid.clear();
         }
-        self.mark_popup_dirty("cc");
+        self.mark_popup_dirty(PopupKind::Cc);
     }
 
     fn toggle_cc_bt(&mut self) {
@@ -273,7 +274,7 @@ impl App {
         if !on {
             self.st.cc.probe.bt_device.clear();
         }
-        self.mark_popup_dirty("cc");
+        self.mark_popup_dirty(PopupKind::Cc);
     }
 
     /// Right click on the Wi-Fi/Bluetooth tile: close the panel and hand over to the TUI manager
