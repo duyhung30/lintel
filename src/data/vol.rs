@@ -1,6 +1,6 @@
 use std::{
     io::{BufRead, BufReader},
-    process::{Child, Command, Stdio},
+    process::{Child, Stdio},
     sync::{
         mpsc::{self, Receiver, Sender},
         Arc, Mutex,
@@ -354,7 +354,7 @@ fn run_wpctl_worker(msg_tx: &CalloopSender<WorkerMsg>, cmd_rx: &Receiver<VolCmd>
 
     let pactl_child: Arc<Mutex<Option<Child>>> = Arc::new(Mutex::new(None));
     let (evt_tx, evt_rx) = mpsc::channel::<()>();
-    let sub_child = Command::new("pactl")
+    let sub_child = crate::spawn::command("pactl")
         .env("LC_ALL", "C")
         .args(["subscribe"])
         .stdout(Stdio::piped())
@@ -402,32 +402,32 @@ fn run_wpctl_worker(msg_tx: &CalloopSender<WorkerMsg>, cmd_rx: &Receiver<VolCmd>
         match cmd {
             VolCmd::Shutdown => break,
             VolCmd::Up => {
-                let _ = Command::new("wpctl")
+                let _ = crate::spawn::command("wpctl")
                     .env("LC_ALL", "C")
                     .args(["set-volume", "-l", "1.5", "@DEFAULT_AUDIO_SINK@", "5%+"])
                     .status();
             }
             VolCmd::Down => {
-                let _ = Command::new("wpctl")
+                let _ = crate::spawn::command("wpctl")
                     .env("LC_ALL", "C")
                     .args(["set-volume", "@DEFAULT_AUDIO_SINK@", "5%-"])
                     .status();
             }
             VolCmd::MuteToggle => {
-                let _ = Command::new("wpctl")
+                let _ = crate::spawn::command("wpctl")
                     .env("LC_ALL", "C")
                     .args(["set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"])
                     .status();
             }
             VolCmd::SetPct(pct) => {
                 let val = format!("{:.2}", f32::from(pct.min(150)) / 100.0);
-                let _ = Command::new("wpctl")
+                let _ = crate::spawn::command("wpctl")
                     .env("LC_ALL", "C")
                     .args(["set-volume", "@DEFAULT_AUDIO_SINK@", &val])
                     .status();
             }
             VolCmd::SelectSink(name) => {
-                let _ = Command::new("pactl")
+                let _ = crate::spawn::command("pactl")
                     .env("LC_ALL", "C")
                     .args(["set-default-sink", &name])
                     .status();
@@ -449,7 +449,7 @@ fn run_wpctl_worker(msg_tx: &CalloopSender<WorkerMsg>, cmd_rx: &Receiver<VolCmd>
 }
 
 fn read_wpctl_volume() -> Option<Vol> {
-    let out = Command::new("wpctl")
+    let out = crate::spawn::command("wpctl")
         .env("LC_ALL", "C")
         .args(["get-volume", "@DEFAULT_AUDIO_SINK@"])
         .output()

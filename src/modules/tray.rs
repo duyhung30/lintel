@@ -200,14 +200,44 @@ fn draw_toggle(ui: &mut Ui<'_, '_>, st: &State, r: Rect, vertical: bool, open: b
     ui.zones.push(ui.slot, r, Act::TrayToggle);
 }
 
+#[inline]
+fn eq_ci(hay: &str, needle: &str) -> bool {
+    hay.eq_ignore_ascii_case(needle)
+}
+
+#[inline]
+fn starts_with_ci(hay: &str, prefix: &str) -> bool {
+    let hb = hay.as_bytes();
+    let pb = prefix.as_bytes();
+    hb.len() >= pb.len() && hb[..pb.len()].eq_ignore_ascii_case(pb)
+}
+
+#[inline]
+fn ends_with_ci(hay: &str, suffix: &str) -> bool {
+    let hb = hay.as_bytes();
+    let sb = suffix.as_bytes();
+    hb.len() >= sb.len() && hb[hb.len() - sb.len()..].eq_ignore_ascii_case(sb)
+}
+
+#[inline]
+fn contains_ci(hay: &str, needle: &str) -> bool {
+    let hb = hay.as_bytes();
+    let nb = needle.as_bytes();
+    if nb.is_empty() {
+        return true;
+    }
+    hb.windows(nb.len()).any(|w| w.eq_ignore_ascii_case(nb))
+}
+
 pub fn pick_applet_icon(item: &TrayItem, st: &State) -> Option<(AppletBitmap, u32)> {
     let t = &st.set.theme;
-    let id = item.id.to_ascii_lowercase();
-    let title = item.title.to_ascii_lowercase();
-    let label = item.label.trim().to_ascii_lowercase();
-    let icon_name = item.icon_name.to_ascii_lowercase();
+    let id = item.id.as_str();
+    let title = item.title.as_str();
+    let label = item.label.trim();
+    let icon_name = item.icon_name.as_str();
 
-    let has = |kw: &str| id.contains(kw) || title.contains(kw) || icon_name.contains(kw);
+    let has =
+        |kw: &str| contains_ci(id, kw) || contains_ci(title, kw) || contains_ci(icon_name, kw);
 
     // NetworkManager / Wi-Fi / Ethernet
     if has("nm-")
@@ -216,20 +246,20 @@ pub fn pick_applet_icon(item: &TrayItem, st: &State) -> Option<(AppletBitmap, u3
         || has("wireless")
         || has("wired")
         || has("ethernet")
-        || icon_name.starts_with("eth")
+        || starts_with_ci(icon_name, "eth")
     {
-        if icon_name.contains("wired")
-            || icon_name.contains("ethernet")
-            || icon_name.starts_with("eth")
+        if contains_ci(icon_name, "wired")
+            || contains_ci(icon_name, "ethernet")
+            || starts_with_ci(icon_name, "eth")
         {
             return Some((AppletBitmap { w: 9, rows: &icons::ICON_ETH, native: false }, t.text));
         }
-        if icon_name.contains("no-connection")
-            || icon_name.contains("offline")
-            || icon_name.contains("disconnected")
-            || icon_name.contains("disabled")
-            || icon_name.contains("none")
-            || icon_name.contains("error")
+        if contains_ci(icon_name, "no-connection")
+            || contains_ci(icon_name, "offline")
+            || contains_ci(icon_name, "disconnected")
+            || contains_ci(icon_name, "disabled")
+            || contains_ci(icon_name, "none")
+            || contains_ci(icon_name, "error")
         {
             return Some((
                 AppletBitmap { w: 9, rows: &icons::ICON_WIFI_OFF, native: false },
@@ -241,15 +271,15 @@ pub fn pick_applet_icon(item: &TrayItem, st: &State) -> Option<(AppletBitmap, u3
 
     // Blueman / Bluetooth
     if has("blueman") || has("bluetooth") {
-        if icon_name.contains("disabled")
-            || icon_name.contains("off")
-            || icon_name.contains("offline")
+        if contains_ci(icon_name, "disabled")
+            || contains_ci(icon_name, "off")
+            || contains_ci(icon_name, "offline")
         {
             return Some((AppletBitmap { w: 9, rows: &icons::ICON_BT_OFF, native: false }, t.dim));
         }
-        if icon_name.contains("active")
-            || icon_name.contains("paired")
-            || icon_name.contains("connected")
+        if contains_ci(icon_name, "active")
+            || contains_ci(icon_name, "paired")
+            || contains_ci(icon_name, "connected")
         {
             return Some((
                 AppletBitmap { w: 9, rows: &icons::ICON_BT_CONN, native: false },
@@ -261,27 +291,29 @@ pub fn pick_applet_icon(item: &TrayItem, st: &State) -> Option<(AppletBitmap, u3
 
     // Fcitx5 / IBus / IME
     if has("fcitx") || has("ibus") || has("input method") || has("input-keyboard") || has("kbd") {
-        let is_vie = icon_name.contains("bamboo")
-            || icon_name.contains("unikey")
-            || icon_name.contains("viet")
-            || icon_name.contains("telex")
-            || icon_name.contains("vni")
-            || title.contains("bamboo")
-            || title.contains("unikey")
-            || title.contains("viet")
-            || label.contains("bamboo")
-            || label.contains("unikey")
-            || label.contains("viet")
-            || label.contains("telex")
-            || label.contains("vni")
-            || matches!(label.as_str(), "vi" | "vn" | "vie")
+        let is_vie = contains_ci(icon_name, "bamboo")
+            || contains_ci(icon_name, "unikey")
+            || contains_ci(icon_name, "viet")
+            || contains_ci(icon_name, "telex")
+            || contains_ci(icon_name, "vni")
+            || contains_ci(title, "bamboo")
+            || contains_ci(title, "unikey")
+            || contains_ci(title, "viet")
+            || contains_ci(label, "bamboo")
+            || contains_ci(label, "unikey")
+            || contains_ci(label, "viet")
+            || contains_ci(label, "telex")
+            || contains_ci(label, "vni")
+            || eq_ci(label, "vi")
+            || eq_ci(label, "vn")
+            || eq_ci(label, "vie")
             || (!icon_name.is_empty()
-                && !icon_name.contains("keyboard")
-                && !icon_name.contains("kbd")
-                && !icon_name.ends_with("-us")
-                && !icon_name.ends_with("-en")
-                && icon_name != "us"
-                && icon_name != "en");
+                && !contains_ci(icon_name, "keyboard")
+                && !contains_ci(icon_name, "kbd")
+                && !ends_with_ci(icon_name, "-us")
+                && !ends_with_ci(icon_name, "-en")
+                && !eq_ci(icon_name, "us")
+                && !eq_ci(icon_name, "en"));
         if is_vie {
             return Some((
                 AppletBitmap { w: 16, rows: &icons::ICON_IME_VI_BOX, native: true },
@@ -452,6 +484,50 @@ mod tests {
         let mut ime_label_vi = mk_item("Fcitx", "Input Method", "input-keyboard");
         ime_label_vi.label = "VI".into();
         assert_eq!(pick_applet_icon(&ime_label_vi, &st).unwrap().0.rows, &icons::ICON_IME_VI_BOX);
+    }
+
+    #[test]
+    fn matches_applet_keywords_case_insensitively() {
+        let st = caret_state(true);
+
+        assert!(eq_ci("Vi", "vi"));
+        assert!(!eq_ci("Vie", "vi"));
+        assert!(starts_with_ci("ETH0", "eth"));
+        assert!(!starts_with_ci("en", "eth"));
+        assert!(ends_with_ci("Input-US", "-us"));
+        assert!(!ends_with_ci("us", "-us"));
+        assert!(contains_ci("Nm-Signal-75", "nm-"));
+        assert!(contains_ci("foo", ""));
+
+        assert_eq!(
+            pick_applet_icon(&mk_item("NM-Applet", "NETWORK", "Eth0"), &st).unwrap().0.rows,
+            &icons::ICON_ETH
+        );
+        assert_eq!(
+            pick_applet_icon(&mk_item("BlueMan", "BlueTooth", "Blueman-ACTIVE"), &st)
+                .unwrap()
+                .0
+                .rows,
+            &icons::ICON_BT_CONN
+        );
+        assert_eq!(
+            pick_applet_icon(&mk_item("FCITX", "Input Method", "Input-US"), &st).unwrap().0.rows,
+            &icons::ICON_IME_EN_BOX
+        );
+        assert_eq!(
+            pick_applet_icon(&mk_item("FCITX", "Input Method", "EN"), &st).unwrap().0.rows,
+            &icons::ICON_IME_EN_BOX
+        );
+        assert_eq!(
+            pick_applet_icon(&mk_item("FCITX", "Input Method", "FcItX-UnIkEy"), &st)
+                .unwrap()
+                .0
+                .rows,
+            &icons::ICON_IME_VI_BOX
+        );
+        let mut ime_vn = mk_item("iBus", "INPUT METHOD", "input-keyboard");
+        ime_vn.label = " Vn ".into();
+        assert_eq!(pick_applet_icon(&ime_vn, &st).unwrap().0.rows, &icons::ICON_IME_VI_BOX);
     }
 
     #[test]

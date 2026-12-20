@@ -1,8 +1,7 @@
 use std::{
     fs::{self, File},
-    os::fd::AsRawFd,
+    os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd},
     path::Path,
-    process::{Command, Stdio},
 };
 
 use crate::msg::{Backlight, Bat, Cpu, Ram, Temp};
@@ -318,18 +317,7 @@ impl BacklightReader {
 
 pub fn adjust_backlight(delta: i8) {
     let arg = if delta >= 0 { "5%+" } else { "5%-" };
-    if let Ok(mut child) = Command::new("brightnessctl")
-        .env("LC_ALL", "C")
-        .args(["set", arg])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-    {
-        std::thread::spawn(move || {
-            let _ = child.wait();
-        });
-    }
+    crate::spawn::detached(&["brightnessctl", "set", arg]);
 }
 
 /// Absolute backlight percentage, for the control centre's drag slider: 5% steps make the
@@ -337,17 +325,98 @@ pub fn adjust_backlight(delta: i8) {
 pub fn set_backlight_pct(pct: u8) {
     let pct = pct.clamp(1, 100);
     let arg = format!("{pct}%");
-    if let Ok(mut child) = Command::new("brightnessctl")
-        .env("LC_ALL", "C")
-        .args(["set", &arg])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-    {
-        std::thread::spawn(move || {
-            let _ = child.wait();
-        });
+    crate::spawn::detached(&["brightnessctl", "set", &arg]);
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct UeventFlags {
+    pub power_supply: bool,
+    pub backlight: bool,
+}
+
+pub fn parse_uevent_buf(buf: &[u8]) -> UeventFlags {
+    let mut flags = UeventFlags::default();
+    for part in buf.split(|&b| b == 0) {
+        if part == b"SUBSYSTEM=power_supply" {
+            flags.power_supply = true;
+        } else if part == b"SUBSYSTEM=backlight" {
+            flags.backlight = true;
+        }
+        if flags.power_supply && flags.backlight {
+            break;
+        }
+    }
+    flags
+}
+
+#[allow(dead_code)]
+pub struct UeventWatch {
+    fd: OwnedFd,
+}
+
+impl AsFd for UeventWatch {
+    fn as_fd(&self) -> BorrowedFd<'_> {
+        self.fd.as_fd()
+    }
+}
+
+#[allow(dead_code)]
+impl UeventWatch {
+    pub fn new() -> Option<Self> {
+        // SAFETY: `socket` takes integer constants and returns a new fd or -1.
+        let raw_fd = unsafe {
+            libc::socket(
+                libc::AF_NETLINK,
+                libc::SOCK_DGRAM | libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC,
+                libc::NETLINK_KOBJECT_UEVENT,
+            )
+        };
+        if raw_fd < 0 {
+            return None;
+        }
+        // SAFETY: `raw_fd` was just returned as a valid owned fd by `socket`.
+        let fd = unsafe { OwnedFd::from_raw_fd(raw_fd) };
+        // SAFETY: `sockaddr_nl` is a plain C struct; zero-initializing sets `nl_pad` and `nl_pid`.
+        let mut addr: libc::sockaddr_nl = unsafe { std::mem::zeroed() };
+        addr.nl_family = libc::AF_NETLINK as _;
+        addr.nl_groups = 1;
+        // SAFETY: `fd` is a valid AF_NETLINK socket and `addr` is an initialized `sockaddr_nl`.
+        let rc = unsafe {
+            libc::bind(
+                fd.as_raw_fd(),
+                (&addr as *const libc::sockaddr_nl).cast::<libc::sockaddr>(),
+                std::mem::size_of::<libc::sockaddr_nl>() as libc::socklen_t,
+            )
+        };
+        if rc < 0 {
+            return None;
+        }
+        Some(Self { fd })
+    }
+
+    pub fn poll(&mut self) -> UeventFlags {
+        let mut buf = [0u8; 4096];
+        let mut flags = UeventFlags::default();
+        loop {
+            // SAFETY: `self.fd` is a valid non-blocking socket and `buf` is valid writable memory.
+            let n =
+                unsafe { libc::recv(self.fd.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len(), 0) };
+            if n < 0 {
+                let err = std::io::Error::last_os_error();
+                if err.kind() == std::io::ErrorKind::Interrupted {
+                    continue;
+                }
+                break;
+            }
+            if n == 0 {
+                break;
+            }
+            let len = (n as usize).min(buf.len());
+            let next = parse_uevent_buf(&buf[..len]);
+            flags.power_supply |= next.power_supply;
+            flags.backlight |= next.backlight;
+        }
+        flags
     }
 }
 
@@ -415,5 +484,22 @@ mod tests {
             let t = tr.read().expect("temp read should succeed");
             assert!(t.celsius > 0);
         }
+    }
+
+    #[test]
+    fn parses_uevent_subsystems() {
+        assert_eq!(parse_uevent_buf(b""), UeventFlags::default());
+
+        let power = b"change@/devices/LNXSYSTM:00/power_supply/BAT0\0ACTION=change\0SUBSYSTEM=power_supply\0POWER_SUPPLY_CAPACITY=80\0";
+        assert_eq!(parse_uevent_buf(power), UeventFlags { power_supply: true, backlight: false });
+
+        let bl = b"change@/devices/pci0000:00/backlight/intel_backlight\0ACTION=change\0SUBSYSTEM=backlight\0";
+        assert_eq!(parse_uevent_buf(bl), UeventFlags { power_supply: false, backlight: true });
+
+        let other = b"add@/devices/virtual/net/lo\0ACTION=add\0SUBSYSTEM=net\0";
+        assert_eq!(parse_uevent_buf(other), UeventFlags::default());
+
+        let both = b"ACTION=change\0SUBSYSTEM=power_supply\0\0ACTION=change\0SUBSYSTEM=backlight\0";
+        assert_eq!(parse_uevent_buf(both), UeventFlags { power_supply: true, backlight: true });
     }
 }

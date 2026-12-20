@@ -47,7 +47,7 @@ pub fn draw_surf(
 
     let opaque = match surf.kind {
         SKind::Bar => st.set.is_opaque(),
-        SKind::Popup => false,
+        SKind::Popup => (st.set.theme.panel >> 24) == 0xFF && (st.set.theme.bg >> 24) == 0xFF,
         SKind::Osd => true,
     };
     let format = if opaque { wl_shm::Format::Xrgb8888 } else { wl_shm::Format::Argb8888 };

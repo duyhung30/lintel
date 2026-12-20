@@ -4,8 +4,6 @@
 //! `curl` (no TLS stack or HTTP client inside `lintel`), parses the Open-Meteo
 //! JSON straight into a fixed snapshot and drops the body, so idle cost is zero.
 
-use std::process::Command;
-
 use serde_json::Value;
 
 use crate::{config::WeatherCfg, msg::WorkerMsg};
@@ -82,7 +80,7 @@ weather_code,is_day&hourly=temperature_2m,precipitation_probability,weather_code
 
 /// Blocking fetch. Returns `None` on any failure (no network, curl missing, bad JSON).
 pub fn fetch(cfg: &WeatherCfg) -> Option<WeatherSnapshot> {
-    let out = Command::new("curl")
+    let out = crate::spawn::command("curl")
         .args(["-fsS", "--max-time", "8", &url(cfg)])
         .env("LC_ALL", "C")
         .output()
