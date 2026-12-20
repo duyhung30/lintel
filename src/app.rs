@@ -75,6 +75,7 @@ pub struct App {
     pub mem_reader: Option<MemReader>,
     pub temp_reader: Option<TempReader>,
     pub backlight_reader: Option<BacklightReader>,
+    pub uevent_active: bool,
     pub vol_ctrl: VolController,
     #[cfg(feature = "tray")]
     pub tray_ctrl: crate::data::tray::TrayController,
@@ -642,14 +643,12 @@ impl App {
             return;
         };
         let uptime = reader.uptime();
-        let bat = reader.read();
         let mut changed = false;
         if uptime / 60 != self.st.cc.uptime_s / 60 {
             self.st.cc.uptime_s = uptime;
             changed = true;
         }
-        if bat != self.st.cc.bat {
-            self.st.cc.bat = bat;
+        if reader.read_into(&mut self.st.cc.bat) {
             changed = true;
         }
         if changed {
@@ -1243,8 +1242,9 @@ impl App {
                     self.mark_all_dirty();
                 }
             }
-            if self.bl_token.is_none() && self.backlight_reader.is_some() {
-                // 500 ms keeps brightness-key OSDs responsive at one pread() per tick.
+            if !self.uevent_active && self.bl_token.is_none() && self.backlight_reader.is_some() {
+                // Fallback when netlink uevents are unavailable: 500 ms keeps brightness-key OSDs
+                // responsive at one pread() per tick.
                 let timer = Timer::from_duration(Duration::from_millis(500));
                 match self.loop_handle.insert_source(timer, |_, _, app| {
                     app.poll_backlight_once();

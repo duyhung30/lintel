@@ -45,7 +45,7 @@ use crate::{
     app::App,
     config::{InotifyWatch, Settings},
     data::{
-        sysfs::{BacklightReader, BatReader, CpuReader, MemReader, TempReader},
+        sysfs::{BacklightReader, BatReader, CpuReader, MemReader, TempReader, UeventWatch},
         vol::start_volume_worker,
         CompositorKind,
     },
@@ -167,6 +167,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let tray_ctrl = crate::data::tray::TrayController::new(worker_tx.clone());
     let vol_ctrl = start_volume_worker(worker_tx);
 
+    let uevent_watch = UeventWatch::new();
+    let uevent_active = uevent_watch.is_some();
+
     let mut app = App {
         conn: conn.clone(),
         qh,
@@ -189,6 +192,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         mem_reader,
         temp_reader,
         backlight_reader,
+        uevent_active,
         vol_ctrl,
         #[cfg(feature = "tray")]
         tray_ctrl,
@@ -236,14 +240,38 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     app.request_weather();
     app.install_ipc();
 
+    if let Some(watch) = uevent_watch {
+        let source = Generic::new(watch, Interest::READ, Mode::Level);
+        loop_handle.insert_source(source, |_, watch, app| {
+            // SAFETY: `watch` is only mutated (not dropped or closed) via its inner fd.
+            let flags = unsafe { watch.get_mut() }.poll();
+            if flags.power_supply {
+                if let Some(reader) = app.bat_reader.as_ref() {
+                    let next = reader.read();
+                    if next != app.st.bat {
+                        app.st.bat = next;
+                        app.mark_module_dirty(DIRTY_BAT);
+                    }
+                }
+                if app.st.popup.as_ref().is_some_and(|p| p.kind == "cc") {
+                    app.poll_cc_local();
+                }
+            }
+            if flags.backlight {
+                app.poll_backlight_once();
+            }
+            Ok(PostAction::Continue)
+        })?;
+    }
+
     if app.bat_reader.is_some() {
-        // Two preads on already-open sysfs descriptors cost ~2 us, so a 2s cadence keeps the
-        // charger state responsive (plug/unplug shows up almost at once) for ~0.0002% CPU. The
-        // value only changes when the kernel reports a new percentage or status, and the callback
-        // marks `DIRTY_BAT` just then, so most polls do not repaint the bar at all.
-        const BAT_POLL: Duration = Duration::from_secs(2);
-        let bat_timer = Timer::from_duration(BAT_POLL);
-        loop_handle.insert_source(bat_timer, |_, _, app| {
+        // Two preads on already-open sysfs descriptors cost ~2 us. With netlink uevents active,
+        // plug/unplug and percentage changes arrive immediately, so a 30s safety-net poll is
+        // plenty; otherwise fall back to 2s polling.
+        let bat_poll =
+            if app.uevent_active { Duration::from_secs(30) } else { Duration::from_secs(2) };
+        let bat_timer = Timer::from_duration(bat_poll);
+        loop_handle.insert_source(bat_timer, move |_, _, app| {
             if let Some(reader) = app.bat_reader.as_ref() {
                 let next = reader.read();
                 if next != app.st.bat {
@@ -251,7 +279,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     app.mark_module_dirty(DIRTY_BAT);
                 }
             }
-            TimeoutAction::ToDuration(BAT_POLL)
+            TimeoutAction::ToDuration(bat_poll)
         })?;
     }
 

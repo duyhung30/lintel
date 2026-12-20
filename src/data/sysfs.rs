@@ -349,7 +349,6 @@ pub fn parse_uevent_buf(buf: &[u8]) -> UeventFlags {
     flags
 }
 
-#[allow(dead_code)]
 pub struct UeventWatch {
     fd: OwnedFd,
 }
@@ -360,7 +359,6 @@ impl AsFd for UeventWatch {
     }
 }
 
-#[allow(dead_code)]
 impl UeventWatch {
     pub fn new() -> Option<Self> {
         // SAFETY: `socket` takes integer constants and returns a new fd or -1.

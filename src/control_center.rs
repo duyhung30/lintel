@@ -516,6 +516,7 @@ impl CcReader {
     }
 
     /// Battery card contents; an absent or unreadable pack yields the all-`None` default.
+    #[cfg(test)]
     pub fn read(&self) -> CcBatt {
         let mut out = CcBatt::default();
         self.read_into(&mut out);
