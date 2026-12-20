@@ -376,6 +376,60 @@ pub struct CcReader {
     bat: Option<BatFiles>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct BattSample {
+    pct: u8,
+    status: ChargeStatus,
+    watts_tenths: u32,
+    has_watts: bool,
+    remain_min: u16,
+    has_remain: bool,
+    health_pct: u8,
+    has_health: bool,
+}
+
+fn apply_batt(dst: &mut CcBatt, name: &str, sample: BattSample) -> bool {
+    let mut changed = false;
+    if dst.name != name {
+        dst.name.clear();
+        dst.name.push_str(name);
+        changed = true;
+    }
+    if dst.pct != sample.pct {
+        dst.pct = sample.pct;
+        changed = true;
+    }
+    if dst.status != sample.status {
+        dst.status = sample.status;
+        changed = true;
+    }
+    if dst.watts_tenths != sample.watts_tenths {
+        dst.watts_tenths = sample.watts_tenths;
+        changed = true;
+    }
+    if dst.has_watts != sample.has_watts {
+        dst.has_watts = sample.has_watts;
+        changed = true;
+    }
+    if dst.remain_min != sample.remain_min {
+        dst.remain_min = sample.remain_min;
+        changed = true;
+    }
+    if dst.has_remain != sample.has_remain {
+        dst.has_remain = sample.has_remain;
+        changed = true;
+    }
+    if dst.health_pct != sample.health_pct {
+        dst.health_pct = sample.health_pct;
+        changed = true;
+    }
+    if dst.has_health != sample.has_health {
+        dst.has_health = sample.has_health;
+        changed = true;
+    }
+    changed
+}
+
 impl CcReader {
     pub fn open() -> Option<Self> {
         let uptime = File::open("/proc/uptime").ok()?;
@@ -390,13 +444,14 @@ impl CcReader {
         parse_first_i64(&buf[..n]).unwrap_or(0).clamp(0, i64::from(u32::MAX)) as u32
     }
 
-    /// Battery card contents; an absent or unreadable pack yields the all-`None` default.
-    pub fn read(&self) -> CcBatt {
+    /// Updates `dst` in place without cloning the battery name when unchanged.
+    /// Returns `true` iff any field of `dst` changed.
+    pub fn read_into(&self, dst: &mut CcBatt) -> bool {
         let Some(files) = self.bat.as_ref() else {
-            return CcBatt::default();
+            return apply_batt(dst, "", BattSample::default());
         };
         let Some(pct) = read_i64(&files.cap).map(|v| v.clamp(0, 100) as u8) else {
-            return CcBatt::default();
+            return apply_batt(dst, "", BattSample::default());
         };
         let mut status = ChargeStatus::Unknown;
         let mut raw = [0u8; 32];
@@ -405,7 +460,7 @@ impl CcReader {
             status = ChargeStatus::parse(&raw[..n]);
         }
 
-        let mut out = CcBatt { name: files.name.clone(), pct, status, ..CcBatt::default() };
+        let mut sample = BattSample { pct, status, ..BattSample::default() };
 
         // Energy/charge pairs, whichever this firmware publishes.
         let (now, full, design) = match (
@@ -437,25 +492,33 @@ impl CcReader {
             }
         };
         if let Some(flow_uw) = flow_uw {
-            out.watts_tenths = (flow_uw.unsigned_abs() / 100_000).min(u64::from(u32::MAX)) as u32;
-            out.has_watts = true;
+            sample.watts_tenths =
+                (flow_uw.unsigned_abs() / 100_000).min(u64::from(u32::MAX)) as u32;
+            sample.has_watts = true;
             // Minutes left: `energy * 60 / power` for the `uWh`/`uW` pair and `charge * 60 /
             // current` for the `uAh`/`uA` pair — the units cancel inside each pair.
             let moved = if status.is_charging() { (full - now).max(0) } else { now.max(0) };
             let per_hour = if energy_pairs { flow_uw.abs() } else { current_ua.abs() };
             if per_hour > 0 {
-                out.remain_min =
+                sample.remain_min =
                     (moved.saturating_mul(60) / per_hour).clamp(0, i64::from(u16::MAX)) as u16;
-                out.has_remain = true;
+                sample.has_remain = true;
             }
         }
 
         if let Some(design) = design {
             if design > 0 && full > 0 {
-                out.health_pct = (full * 100 / design).clamp(0, 100) as u8;
-                out.has_health = true;
+                sample.health_pct = (full * 100 / design).clamp(0, 100) as u8;
+                sample.has_health = true;
             }
         }
+        apply_batt(dst, &files.name, sample)
+    }
+
+    /// Battery card contents; an absent or unreadable pack yields the all-`None` default.
+    pub fn read(&self) -> CcBatt {
+        let mut out = CcBatt::default();
+        self.read_into(&mut out);
         out
     }
 }
@@ -556,42 +619,58 @@ fn parse_first_i64(bytes: &[u8]) -> Option<i64> {
 
 /// Blocking probe of everything that needs a subprocess. Never called on the main thread.
 pub fn probe() -> CcProbe {
-    let mut out = CcProbe::default();
+    let (wifi, bt, profile, media, dnd) = std::thread::scope(|s| {
+        let wifi = s.spawn(|| {
+            run(&[
+                "nmcli",
+                "--wait",
+                "2",
+                "-t",
+                "-f",
+                "DEVICE,TYPE,STATE,CONNECTION",
+                "device",
+                "status",
+            ])
+            .map(|body| parse_nmcli(&body))
+            .unwrap_or_default()
+        });
+        let bt = s.spawn(|| {
+            let on = run(&["bluetoothctl", "--timeout", "2", "show"])
+                .is_some_and(|body| parse_bt_powered(&body));
+            let device = if on {
+                run(&["bluetoothctl", "--timeout", "2", "devices", "Connected"])
+                    .map(|body| parse_bt_connected(&body))
+                    .unwrap_or_default()
+            } else {
+                String::new()
+            };
+            (on, device)
+        });
+        let profile =
+            s.spawn(|| run(&["powerprofilesctl", "get"]).as_deref().and_then(PowerProfile::parse));
+        let media = s.spawn(|| {
+            run(&["playerctl", "metadata", "--format", "{{status}}|{{title}}|{{artist}}"])
+                .as_deref()
+                .and_then(parse_playerctl)
+        });
+        let dnd = s.spawn(|| run(&["makoctl", "mode"]).as_deref().is_some_and(parse_dnd));
 
-    if let Some(body) = run(&[
-        "nmcli",
-        "--wait",
-        "2",
-        "-t",
-        "-f",
-        "DEVICE,TYPE,STATE,CONNECTION",
-        "device",
-        "status",
-    ]) {
-        let (on, ssid) = parse_nmcli(&body);
-        out.wifi_on = on;
-        out.wifi_ssid = ssid;
-    }
-    if let Some(body) = run(&["bluetoothctl", "--timeout", "2", "show"]) {
-        out.bt_on = parse_bt_powered(&body);
-    }
-    if out.bt_on {
-        if let Some(body) = run(&["bluetoothctl", "--timeout", "2", "devices", "Connected"]) {
-            out.bt_device = parse_bt_connected(&body);
-        }
-    }
-    match run(&["powerprofilesctl", "get"]).as_deref().and_then(PowerProfile::parse) {
-        Some(p) => {
-            out.profile = p;
-            out.profile_ok = true;
-        }
-        None => out.profile = PowerProfile::Balanced,
-    }
-    out.media = run(&["playerctl", "metadata", "--format", "{{status}}|{{title}}|{{artist}}"])
-        .as_deref()
-        .and_then(parse_playerctl);
-    out.dnd = run(&["makoctl", "mode"]).as_deref().is_some_and(parse_dnd);
-    out
+        (
+            wifi.join().unwrap_or_default(),
+            bt.join().unwrap_or_default(),
+            profile.join().unwrap_or(None),
+            media.join().unwrap_or(None),
+            dnd.join().unwrap_or(false),
+        )
+    });
+
+    let (wifi_on, wifi_ssid) = wifi;
+    let (bt_on, bt_device) = bt;
+    let (profile, profile_ok) = match profile {
+        Some(p) => (p, true),
+        None => (PowerProfile::Balanced, false),
+    };
+    CcProbe { wifi_on, wifi_ssid, bt_on, bt_device, profile, profile_ok, media, dnd }
 }
 
 /// One-shot worker: blocks on the subprocesses above, reports exactly one snapshot and exits.
@@ -861,14 +940,27 @@ fn uptime_label(uptime_s: u32) -> StackStr<12> {
     s
 }
 
-/// `SPK` / `BT` / `HDMI` badge for the current default sink.
+fn contains_ci(haystack: &str, needle: &[u8]) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    haystack.as_bytes().windows(needle.len()).any(|w| w.eq_ignore_ascii_case(needle))
+}
+
+fn starts_with_ci(haystack: &str, needle: &[u8]) -> bool {
+    haystack.as_bytes().get(..needle.len()).is_some_and(|p| p.eq_ignore_ascii_case(needle))
+}
+
+/// `SPK` / `BT` / `HDMI` / `USB` badge for the current default sink.
 pub fn sink_label(name: &str) -> &'static str {
-    let lower = name.to_ascii_lowercase();
-    if lower.contains("bluez") || lower.contains("bluetooth") || lower.starts_with("blue") {
+    if contains_ci(name, b"bluez")
+        || contains_ci(name, b"bluetooth")
+        || starts_with_ci(name, b"blue")
+    {
         "BT"
-    } else if lower.contains("hdmi") {
+    } else if contains_ci(name, b"hdmi") {
         "HDMI"
-    } else if lower.contains("usb") {
+    } else if contains_ci(name, b"usb") {
         "USB"
     } else {
         "SPK"
@@ -1647,8 +1739,128 @@ mod tests {
     fn sink_badges_match_the_default_output() {
         assert_eq!(sink_label("alsa_output.pci-0000_00_1f.3.analog-stereo"), "SPK");
         assert_eq!(sink_label("bluez_output.90_0F_0C.1"), "BT");
+        assert_eq!(sink_label("BlueZ_Output.90_0F_0C.1"), "BT");
+        assert_eq!(sink_label("ALSA.Bluetooth_Headset"), "BT");
+        assert_eq!(sink_label("BLUE_sink"), "BT");
         assert_eq!(sink_label("alsa_output.pci-0000_01_00.1.hdmi-stereo"), "HDMI");
+        assert_eq!(sink_label("alsa_output.pci-0000_01_00.1.HDMI-Stereo"), "HDMI");
         assert_eq!(sink_label("alsa_output.usb-Generic_USB_Audio-00"), "USB");
+        assert_eq!(sink_label("alsa_output.UsB-DAC-00"), "USB");
+        assert_eq!(sink_label(""), "SPK");
+    }
+
+    #[test]
+    fn apply_batt_reports_changes_in_place() {
+        let mut dst = CcBatt::default();
+        let full = BattSample {
+            pct: 84,
+            status: ChargeStatus::Charging,
+            watts_tenths: 420,
+            has_watts: true,
+            remain_min: 35,
+            has_remain: true,
+            health_pct: 91,
+            has_health: true,
+        };
+
+        assert!(apply_batt(&mut dst, "BAT0", full));
+        assert_eq!(dst.name, "BAT0");
+        assert_eq!(dst.pct, 84);
+        assert_eq!(dst.status, ChargeStatus::Charging);
+        assert_eq!(dst.watts_tenths, 420);
+        assert!(dst.has_watts);
+        assert_eq!(dst.remain_min, 35);
+        assert!(dst.has_remain);
+        assert_eq!(dst.health_pct, 91);
+        assert!(dst.has_health);
+
+        // Identical sample: no change reported and existing name buffer kept.
+        let name_ptr = dst.name.as_ptr();
+        assert!(!apply_batt(&mut dst, "BAT0", full));
+        assert_eq!(dst.name.as_ptr(), name_ptr);
+
+        // Individual field changes each trigger `true`.
+        assert!(apply_batt(&mut dst, "BAT1", full));
+        assert!(apply_batt(&mut dst, "BAT1", BattSample { pct: 85, ..full }));
+        assert!(apply_batt(
+            &mut dst,
+            "BAT1",
+            BattSample { pct: 85, status: ChargeStatus::Discharging, ..full }
+        ));
+        assert!(apply_batt(
+            &mut dst,
+            "BAT1",
+            BattSample { pct: 85, status: ChargeStatus::Discharging, watts_tenths: 410, ..full }
+        ));
+        assert!(apply_batt(
+            &mut dst,
+            "BAT1",
+            BattSample {
+                pct: 85,
+                status: ChargeStatus::Discharging,
+                watts_tenths: 410,
+                has_watts: false,
+                ..full
+            }
+        ));
+        assert!(apply_batt(
+            &mut dst,
+            "BAT1",
+            BattSample {
+                pct: 85,
+                status: ChargeStatus::Discharging,
+                watts_tenths: 410,
+                has_watts: false,
+                remain_min: 30,
+                ..full
+            }
+        ));
+        assert!(apply_batt(
+            &mut dst,
+            "BAT1",
+            BattSample {
+                pct: 85,
+                status: ChargeStatus::Discharging,
+                watts_tenths: 410,
+                has_watts: false,
+                remain_min: 30,
+                has_remain: false,
+                ..full
+            }
+        ));
+        assert!(apply_batt(
+            &mut dst,
+            "BAT1",
+            BattSample {
+                pct: 85,
+                status: ChargeStatus::Discharging,
+                watts_tenths: 410,
+                has_watts: false,
+                remain_min: 30,
+                has_remain: false,
+                health_pct: 90,
+                ..full
+            }
+        ));
+        assert!(apply_batt(
+            &mut dst,
+            "BAT1",
+            BattSample {
+                pct: 85,
+                status: ChargeStatus::Discharging,
+                watts_tenths: 410,
+                has_watts: false,
+                remain_min: 30,
+                has_remain: false,
+                health_pct: 90,
+                has_health: false,
+            }
+        ));
+
+        // Resetting to default reports change once, then stays quiet.
+        assert!(apply_batt(&mut dst, "", BattSample::default()));
+        assert_eq!(dst, CcBatt::default());
+        assert!(!apply_batt(&mut dst, "", BattSample::default()));
     }
 
     #[test]
@@ -1658,9 +1870,12 @@ mod tests {
         let reader = CcReader::open().expect("reader should open");
         assert!(reader.uptime() > 0);
         let bat = reader.read();
+        let mut reused = CcBatt::default();
+        let _ = reader.read_into(&mut reused);
         if !bat.name.is_empty() {
             assert!(bat.pct <= 100);
-            assert!(bat.has_health || !bat.has_health);
+            assert!(reused.pct <= 100);
+            assert_eq!(reused.name, bat.name);
         }
     }
 
