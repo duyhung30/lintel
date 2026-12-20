@@ -18,7 +18,7 @@ Any change violating these rules is a bug:
 6. **Per-surface hit zones**: `zones` belongs to `Surf` (never global `State`) so multi-output clicks stay isolated.
 7. **`measure` == `draw` width**: `Module::measure` and `Module::draw` MUST compute identical spans for the same `(State, out_name, scale, vertical)` so partial redraw (`try_partial_redraw`) and reflow detection work reliably.
 8. **Configure & `exclusive_zone`**: Set `exclusive_zone` before the first `commit()`. Never draw inside `configure`.
-9. **No shell strings**: Never spawn `sh -c`; always `Command::new(bin).args(...)`. Any subprocess fallback must set `LC_ALL=C` and avoid idle polling.
+9. **No shell strings & spawn hygiene**: Never spawn `sh -c`; always use `spawn::command(bin).args(...)` or `spawn::detached(&[...])` (never raw `Command::new` directly — `src/main.rs` blocks `SIGTERM`/`SIGINT` before workers start, so children must clear the inherited mask before `exec`). Any subprocess fallback must set `LC_ALL=C` and avoid idle polling.
 10. **Strict resource & feature discipline**:
     - Glyph cache capped at `<= 1 MB` and `<= 512` glyphs (`src/font.rs`).
     - Popups drop `Surf` and `SlotPool` (`memfd` unmap) immediately on close.
@@ -36,61 +36,100 @@ rustfmt.toml             edition = "2021", max_width = 100, use_small_heuristics
 docs/BAR-SPEC.md         Architecture & protocol contract
 
 src/
-├── main.rs              CLI (--shot), initial readers, Wayland globals, Signals, EventLoop
-├── app.rs               App state, Wayland/layer/xdg/output handlers, timers, IPC dispatch
-├── render.rs            draw_surf(): SlotPool buffer management, partial vs full damage, frame cb
+├── main.rs              CLI (ipc / --shot), initial readers, UeventWatch, Wayland globals, Signals, EventLoop
+├── app/                 App state & calloop handlers (split from former app.rs)
+│   ├── mod.rs           App struct, Drop/shutdown(), dirty marking, draw_dirty(), worker_msg, reload, compositor
+│   ├── toggles.rs       caffeine idle inhibitor (+ multi-output repair), sunset daemon lifecycle & reaper
+│   ├── timers.rs        clock, sys (2s), backlight (500ms fallback + 80ms refresh), weather (refresh_mins), focus timer (1s only while running)
+│   ├── popups.rs        xdg_popup lifecycle, cal month step, sound/sys refresh, OSD show/close
+│   ├── control_center.rs cc timers (1s local, 5s probe, 250ms debounce, 3s PWR), actions, TUI launcher
+│   ├── ipc.rs           Control socket listener/client accept, focused-output ipc_popup, ipc::Host impl
+│   └── wayland.rs       Idle-inhibit, compositor, output, layer, xdg_popup, shm & registry handlers
+├── render.rs            draw_surf(): SlotPool buffer management, partial vs full damage, frame cb, opaque popups
 ├── canvas.rs            Canvas { px: &mut [u8] } software renderer (fill, rect, outline, blit)
 ├── font.rs              Built-in 3x5 pixel ASCII font + optional ab_glyph TTF LRU arena
-├── icons.rs             1-bit pixel bitmaps (12x12 Icon1Bit, 7x7 logos, 9x9/12x6/13x7 u16 rows)
+├── icons.rs             1-bit pixel bitmaps (12x12 Icon1Bit, 7x7 logos, 9x9 WMO weather/12x7 battery/13x7 IME u16 rows)
 ├── layout.rs            Two-pass bar layout, group clamping, DIRTY_* bits, try_partial_redraw()
 ├── zones.rs             Per-surface slot-indexed click/hover hit rects (Vec<(usize, Rect, Act)>)
-├── popup.rs             xdg_popup sizing, xdg_positioner, cal / sys (20-sample sparklines) / sound
-├── osd.rs               Floating volume OSD layer surface (auto-hide via osd_timeout_ms)
+├── popup.rs             xdg_popup sizing, xdg_positioner, cal / sys (20-sample sparklines) / sound / wx
+├── control_center/      `cc` panel (296x425 / 373 w/o MPRIS), split from former control_center.rs
+│   ├── mod.rs           Public re-exports, PowerProfile/CcAct/ChargeStatus/CcBatt/CcMedia/CcProbe/CcData/demo()
+│   ├── telemetry.rs     Pre-opened /proc/uptime + sysfs battery CcReader (read_into in-place diffing)
+│   ├── probe.rs         Concurrent std::thread::scope probe worker (5 threads), parsers & PATH resolvers
+│   └── draw.rs          Geometry constants, compile-time layout assertions, zero-alloc sink_label, draw_*
+├── weather.rs           Open-Meteo fetch (one short-lived `curl` worker thread) + fixed-size snapshot,
+│                        WMO weather_code -> WxIcon / condition label
+├── osd.rs               Edge-rail OSD (50x216 = 1.2x of a 42x180 grid, right edge): volume + backlight, 20-rung ladder, auto-hide via osd_timeout_ms
 ├── surface.rs           Surf wrapper (Bar / Popup / Osd), opaque_region, geometry helpers
 ├── input.rs             Pointer motion/press/release/wheel, cursor shape, popup slider drag, Esc
-├── msg.rs               State, Msg/WorkerMsg, Act, Clock, Bat/Cpu/Ram/Temp/Backlight/Vol/TrayItem
-├── config.rs            Settings JSON loader, hex colors, font finder, raw libc InotifyWatch
+├── ipc.rs               Control socket: line protocol, `$XDG_RUNTIME_DIR` path, client transport
+├── cli.rs               `lintel <command>`: argv -> canonical request line -> reply -> exit code
+├── msg.rs               State, WorkerMsg/VolCmd, Act, Clock, FocusTimer/TimerPhase, Bat/Cpu/Ram/Temp/Backlight/Vol/Toggles/TrayItem
+├── config.rs            Settings JSON loader (bad reload keeps the running config), hex colors, font finder, raw libc InotifyWatch
 ├── shot.rs              Offline PNG renderer (--shot) + fixture_state() + unit test helper
+├── spawn.rs             Command wrapper & detached() helper clearing inherited SIGTERM/SIGINT mask before exec
 ├── data/
 │   ├── mod.rs           CompositorKind::detect() ($NIRI_SOCKET / $HYPRLAND_INSTANCE_SIGNATURE)
 │   ├── niri.rs          Non-blocking UnixStream EventStream + Workspace/Window state
 │   ├── hyprland.rs      .socket.sock init + non-blocking .socket2.sock stream
-│   ├── sysfs.rs         Pre-opened FDs + pread() into stack buffers (Bat, Cpu, Mem, Temp, Backlight)
+│   ├── sysfs.rs         Pre-opened FDs + pread() (Bat, Cpu, Mem, Temp, Backlight) + netlink UeventWatch
 │   ├── vol.rs           libpulse-binding event client (or pactl subscribe + wpctl fallback)
 │   └── tray.rs          #[cfg(feature = "tray")] Lazy zbus SNI host/watcher + 16x16 ARGB downscale
 └── modules/
     ├── mod.rs           Module trait, StackStr<N>, segmented meter helpers, module dispatch table
-    ├── launcher.rs      "launcher" — 7x7 logo button, spawns launcher_cmd on click
+    ├── launcher.rs      "launcher" — logo button (7x7 `[u8;7]` mark or 9x9/11x11 `[u16;N]` art), spawns launcher_cmd on click
     ├── sep.rs           "sep" — vertical 1px separator rule (or horizontal rule on vertical bar)
     ├── ws.rs            "ws" — per-output workspace squares + scroll/click navigation
     ├── title.rs         "title" — focused window app name (cleaned app_id / class)
     ├── clock.rs         "clock" — HH:MM · DD.MM.YY (optional seconds), opens "cal" popup
     ├── tray.rs          "tray" — #[cfg(feature = "tray")] collapsible `<` / `>` SNI drawer
     ├── cpu.rs           "cpu" — 5-block CPU meter, opens "sys" popup
+    ├── eq.rs            "eq" — EQ 3-bar (46x22) CPU/RAM/TEMP meter, opens "sys" popup
     ├── ram.rs           "ram" — 5-block RAM meter, opens "sys" popup
     ├── temp.rs          "temp" — 4x11 vertical temp gauge + °C, opens "sys" popup
+    ├── weather.rs       "weather" — 54x22 framed pill: 9x9@2x WMO icon + "NN°", opens "wx" panel
+    ├── caffeine.rs      "caffeine" — 22x22 on/off chip holding a zwp_idle_inhibitor_v1 on the bar surface
+    ├── sunset.rs        "sunset" — 22x22 on/off chip owning a wlsunset child (left = toggle, right = auto/forced night)
+    ├── timer.rs         "timer" — focus/Pomodoro chip: 22x22 Pomodoro glyph when idle, framed MM:SS pill while running; left = start/pause, right = reset, wheel = preset
     ├── vol.rs           "vol" — 9x9@2x speaker icon + XX%, opens "sound" popup / wheel / mute
     ├── backlight.rs     "backlight" — 3-tier 9x9@2x sun icon + XX%, scroll/click brightness step
-    └── bat.rs           "bat" & "power" — 6-state 12x6@2x battery icon + XX%
+    └── bat.rs           "bat" & "power" — 48x22 inline-fill battery, split-colour XX% label
 ```
 
 ### Runtime Flow
 
-1. `main.rs` parses `--shot` first; otherwise loads `Settings`, opens sysfs/proc readers only for enabled modules (`set.has_module(...)`), initializes `Signals`, connects Wayland, creates `TrayController` (inactive — **no thread and no D-Bus connection yet**) and `VolController`, starts `EventLoop`.
-2. Each `event_loop.dispatch(...)` drains Wayland, compositor IPC, timers (`clock` minute/second-aligned, `sys` 2s, `bat` 30s), `inotify`, and `worker_rx`.
-3. `app.draw_dirty()` calls `render::draw_surf()` for each bar/popup/OSD surface that is dirty, configured, and not waiting on a `wl_surface.frame` callback.
+1. `main.rs` parses `lintel <command>` / `--shot` first; otherwise loads `Settings`, opens sysfs/proc readers only for enabled modules (`set.has_module(...)`, including `eq` opening `cpu`/`mem`/`temp`), initializes `Signals`, connects Wayland, creates `TrayController` (inactive — **no thread and no D-Bus connection yet**), `VolController`, and non-blocking `UeventWatch::new()` (`NETLINK_KOBJECT_UEVENT`), starts `EventLoop`.
+2. Each `event_loop.dispatch(...)` drains Wayland, compositor IPC, `UeventWatch` (`power_supply` → `Bat` + `cc` local; `backlight` → immediate read), timers (`clock` minute/second-aligned, `sys` 2s, `bat` 30s safety-net when netlink active / 2s fallback without netlink, `backlight` 500ms fallback only without netlink + 80ms post-action refresh, `weather` `refresh_mins` where `0` disables periodic polling, `cc` 1s local / 5s probe / 250ms action debounce / 3s `PWR` confirm while open, focus timer 1s only while `Running`), `inotify`, `worker_rx`, and the IPC control socket.
+3. `app.draw_dirty()` calls `render::draw_surf()` for each bar/popup/OSD surface that is dirty, configured, and not waiting on a `wl_surface.frame` callback. On exit, `App::shutdown()` (and `Drop`) cleanly stops `sunset_child` via `SIGTERM` with a bounded 100 ms wait.
 
 ---
 
 ## 3. Visual & Pixel-Grid Conventions (Yami Monochrome)
 
-- **Bar geometry**: `bar_h: 34`, `0px` corners (unless `bar_float: true`), 1px `#2A2A2A` divider along the inner bar edge, `#0E0E0E` bg, `#111111` panels, `#F0F0F0` text/accent.
+- **Bar geometry**: `bar_h: 34`, `0px` corners (unless `bar_float: true`), 1px `#3A3634` divider along the inner bar edge, `#0E0E0E` bg, `#191717` panels, `#C4BFBB` text, `#877F7C` dim labels, `#CFC9C4` accent (focused chip, popup highlight, clock time).
 - **Unified `2×2` pixel block grid**:
   - Built-in font (`"font": "pixel3x5"`, `"font_px": 14`): `scale = 2` → `10px` tall glyphs (`src/font.rs`). Note `"pixel3x5"` glyphs are case-insensitive ASCII (rendered uppercase).
-  - Launcher logos (`src/icons.rs`): `7×7` (`[u8; 7]`) at `scale = 2` → `14×14px` via `draw_icon_7x7_canvas`.
-  - Status & applet icons (`vol`, `backlight`, `nm-applet`, `blueman`): `9×9` (`[u16; 9]`) at `scale = 2` → `18×18px` via `draw_icon_9x9_canvas`.
-  - `fcitx5` IME icons (`ICON_IME_ENG_PLAIN`, `ICON_IME_VIE_PILL`, `ICON_IME_VIE_PLAIN`): `13×7` (`[u16; 7]`) at `scale = 2` → `26×14px` via `draw_bits_canvas`.
-  - Battery icons (`ICON_BAT_CRIT`, `ICON_BAT_1`..`4`, `ICON_BAT_CHG`): `12×6` (`[u16; 6]`) at `scale = 2` → `24×12px` via `draw_bits_canvas`.
+  - Launcher logos (`src/icons.rs`) come in five shapes, all painted at `scale = 2` through
+    `LauncherLogo`: `7×7` `[u8; 7]` marks (`lintel`, `niri`, …) → `14×14px` via
+    `draw_icon_7x7_canvas`, the two `8×8` `[u8; 8]` marks — `ICON_AI_CHIP` (`"chip"`, alias `"ai"`)
+    and `ICON_SHIP` (flying saucer, `"ship"`, aliases `"saucer"`/`"ufo"`) → `16×16px` via
+    `widen_u8_rows` + `draw_bits_canvas`, the `9×9` `u16` marks — `ICON_KAI_9` (回, `"kai"`, alias
+    `"kai9"`, the default) and `ICON_KANJI_KAI` (開, `"kanji"`, alias `"open"`) → `18×18px`, and the
+    `11×11` `ICON_LAUNCHER_ROCKET_11X11` (`"rocket"`, alias `"spaceship"`) → `22×22px`.
+    `launcher.rs` pins the click box to `BOX = 22px` (only the `22px` rocket grows to `26px`) and
+    frames it like every other chip — `theme.bg` fill + 1px `theme.border` — leaving `4px` of air
+    around `7×7` art, `3px` around the `8×8` art and `2px` around `9×9`.
+  - Status icons (`vol`, `backlight`): `9×9` (`[u16; 9]`) at `scale = 2` → `18×18px` via `draw_icon_9x9_canvas`.
+  - Focus timer (`timer`): `8×8` Pomodoro pair — `ICON_POMO_TIMER_OFF` outlined (idle/paused),
+    `ICON_POMO_TIMER_ON` filled (running/finished) — at `scale = 2` → `16×16px`. Idle reuses the
+    shared `22×22` `draw_toggle_chip`; running/paused/finished expand to a framed pill (`PILL_PAD_X` +
+    `18px` icon + `PILL_GAP` + `MM:SS` at `pill_box` height), and the vertical bar stacks the icon
+    over a `MM` (or `Ns` under a minute) readout via `STACK_GAP`.
+  - Battery (`bat`/`power`): fixed `48×22` cell — `46×22` body with a 1px frame plus a `2×8` nub — and a `12×6@2x` bitmap is no longer used; the `44×20` inner track fills in whole pixels, so the cell never changes width.
+  - Tray applet icons (`nm-applet`, `blueman`, `fcitx5`): `9×9` / `13×7` bitmaps drawn at `3/2` of their `1x` geometry via `draw_bits_scaled` → `14×14px` / `20×11px` (`applet_px` in `src/modules/tray.rs`). `3/2` is the sweet spot: `2×` was bulky, `1×` too small next to the `16px` caret.
+  - `fcitx5` IME badges (`ICON_IME_EN_BOX` = `EN`, `ICON_IME_VI_BOX` = `VI`): `16×13` (`[u16; 13]`) outlined boxes (1px frame, 5×7 letters) drawn natively `1:1` via `draw_bits_canvas` (`AppletBitmap::native`), so the frame stays crisp instead of being resampled.
+  - Battery icons (`ICON_BAT_CRIT`, `ICON_BAT_1`..`4`, `ICON_BAT_CHG`): `12×7` (`[u16; 7]`) at `scale = 2` → `24×14px` via `draw_bits_canvas`; the charging bolt overlays cells and breaks both frame edges instead of sticking out.
+  - Weather icons (`ICON_WX_CLEAR`, `ICON_WX_CLOUD`, `ICON_WX_RAIN`, `ICON_WX_STORM`, `ICON_WX_NIGHT`): `9×9` (`[u16; 9]`) drawn at `2×` on the pill and hourly columns, `3×` (`27×27px`) in the panel hero tile.
 - **Bitmap bit order**: Rows in `u16` icons (`w` columns wide, `1..=16`) are packed MSB-first: column `c` (`0..w`) tests `(row & (1u16 << (w - 1 - c))) != 0`.
 
 ---
@@ -106,12 +145,15 @@ src/
    - Ensure `measure()` returns the exact pixel width (horizontal) or height (vertical) that `draw()` occupies. Return `0` when backing data (`Option<T>`) is unavailable so the module collapses cleanly without stray `GAP_MOD` spacing.
 2. Register the module in:
    - `src/modules/mod.rs` (`pub mod <name>;` + arms in `measure_module` and `draw_module`).
-   - `src/layout.rs` (add `pub const DIRTY_<NAME>: u16 = 1 << N;` and map it in `module_dirty_bit`).
+   - `src/layout.rs` (add `pub const DIRTY_<NAME>: u32 = 1 << N;` and map it in `module_dirty_bit`).
+     Bits `0..=14` are taken and `DIRTY_ALL = u32::MAX`; an id with no bit (`launcher`, `sep`) is
+     never partially redrawn.
 3. If the module needs new state/data:
    - Add types to `src/msg.rs` (`#[derive(PartialEq, Eq)]` so unchanged reads skip dirty marking).
-   - Wire reader/IPC updates in `src/main.rs` and `src/app.rs` (`handle_worker_msg` / timer callbacks).
+   - Wire reader/IPC updates in `src/main.rs` and `src/app/` (`mod.rs::handle_worker_msg`, `timers.rs`, `toggles.rs`).
    - Add synthetic demo data in `src/shot.rs::fixture_state` so `--shot` previews the module.
-   - Update `State` initializers in unit tests (`src/layout.rs`, `src/popup.rs`, `src/osd.rs`, `src/modules/tray.rs`).
+   - `State` derives `Default`: build fixtures as `State { <only the non-default fields>, ..State::default() }`,
+     so a new field needs no fixture edit unless a test actually sets it.
 4. If enabled by default, add to `Settings::default()` (`src/config.rs`), `config.example.json`, and `config::tests::deserializes_example_config`.
 
 ### Adding or Editing Pixel Icons (`src/icons.rs`)
@@ -123,14 +165,168 @@ src/
 ### Working on the Lazy System Tray (`#[cfg(feature = "tray")]`)
 
 - `TrayController::new` must NOT spawn threads or connect to D-Bus. Connection and watcher/listener threads only start on `TrayToggle` → open (`ctrl.open(...)`), and stop + join cleanly on `TrayToggle` → close (`ctrl.close()`).
-- Custom crisp applets (`pick_applet_icon` in `src/modules/tray.rs`) take precedence over raster `IconPixmap` so `nm-applet`, `blueman-tray`, and `fcitx5` match the pixel bar aesthetic; general background apps (e.g., Antigravity) render their downscaled `16×16` `IconPixmap` or a single-letter box fallback.
-- Because IME badges are `13×7` (`26×14px` at `2×`) while other items are `18×18px`, always use `tray_item_size(item, st)` in both `TrayMod::measure` and `TrayMod::draw`.
+- Custom crisp applets (`pick_applet_icon` in `src/modules/tray.rs`) take precedence over raster `IconPixmap` so `nm-applet`, `blueman-tray`, and `fcitx5` match the pixel bar aesthetic; keyword matching uses zero-alloc ASCII case-insensitive byte helpers (`eq_ci`, `starts_with_ci`, `ends_with_ci`, `contains_ci`). General background apps (e.g., Antigravity) render their downscaled `16×16` `IconPixmap` or a single-letter box fallback.
+- Applet slots are `APPLET_SZ = 12` wide (`16px` for the native `16×13` IME boxes) and also carry the hit zone; the `9×9` art is drawn at `3/2`. Anything wider/taller than the `u16` row pitch must be pre-drawn at final size and flagged `native: true`. Always use `tray_item_size(item, st)` in both `TrayMod::measure` and `TrayMod::draw`.
+- The drawer caret stays `2×` (`8×8` at `CHEV_SCALE = 2` → `16×16` in a `TOGGLE_W = CHEV_SZ` slot), so the toggle remains the most clickable target in the drawer.
+- Icons are centred on their **ink band** (`ink_box`), not on the bitmap box: the `9×9` art carries empty padding rows (wifi's glyph starts on row 1), so box-centring made applets sit 1px off each other. `draw_tray_item` gets a cell rect that spans the bar on the centring axis and centres `(left, top, w, h)` of the lit pixels.
+
+### Working on the OSD (`src/osd.rs`)
+
+- Geometry is authored on a 42x180 grid and multiplied by `ZOOM_NUM / ZOOM_DEN` (`sc()` / `scu()` helpers) so `OSD_W = 50`, `OSD_H = 216` logical px at the current 1.2x zoom; anchored `Anchor::RIGHT` with margin `right = 16`, `Layer::Overlay`, `exclusive_zone = -1`, namespace `"lintel-osd"`. Bump `ZOOM_NUM`/`ZOOM_DEN` (e.g. 2/1) to resize the whole rail without touching layout numbers.
+- The whole buffer is opaque (`Xrgb8888`) because the outer halo fills every pixel; `wl_surface.set_input_region` is set to an **empty** region so clicks/scrolls pass through.
+- Layout slots are expressed on the 42x180 design grid and always wrapped in `sc()`: value readout `y = 12..22`, divider `(8, 28, 26, 1)`, ladder rung `i` at `y = 135 - i*5` (3px tall, `rw = 18` every 5th rung else `14`), 9x9 icon at `(12, 150)` at scale 2 -> 27x27 px after zoom. Never hardcode post-zoom pixels.
+- Colors come only from theme tokens: halo `bg`, panel `panel`, frame/divider/unlit rungs `border`, lit rungs `text`, cap + value + icon `accent`, mute swaps the `accent` roles to `err`, boosted volume (`> 100%`) to `warn`.
+- The four L-shaped corner notches are always `border` on every surface (OSD and `wx` panel): one shared dark grey that never brightens with mute/boost state and never outshines the frame.
+- `osd::osd_icon` must stay in sync with the bar: `vol::pick_vol_icon_pct` and `backlight::pick_bl_icon` (same thresholds as the modules), so the OSD icon always matches the bar icon.
+
+### Working on the Weather Pill & Panel (`src/weather.rs`, `src/modules/weather.rs`, `popup.rs`)
+
+- Data: Open-Meteo JSON fetched by a **one-shot** worker thread that shells out to `curl -fsS --max-time 8` (`LC_ALL=C`). No HTTP/TLS crate is added, nothing runs on the main thread, and the raw body is dropped right after `parse()` fills a `Copy` `WeatherSnapshot`. If a field is missing the parser substitutes a neutral default instead of failing.
+- Polling: `App::request_weather` + `schedule_weather` arm a `calloop::timer::Timer` every `weather.refresh_mins` (`weather_refresh_delay(0)` returns `None`, disabling automatic periodic and backoff polling while keeping startup and manual refreshes working); a right/middle click on the pill forces an immediate refetch (`wx_inflight` / `wx_token` guard against stacking workers). Without any cached snapshot (and `refresh_mins > 0`) a failure backs off `30s → 120s → 300s` and the pill shows `--°`; with a cache the last numbers stay and `offline = true` turns the header into `OFFLINE` (`theme.err`).
+- Pill: `54×22` box (`theme.panel` + `theme.border` frame, both switching to `accent` while the panel is open) at the bar's vertical centre, `9×9` icon at `x + 5`, `"NN°"` at `x + 27`. `measure()` returns `0` when `weather.lat`/`lon` are `0.0` so the module collapses cleanly.
+- Panel: `wx` in `popup_size` → `280×266`; draw with `draw_wx_popup` (theme tokens only). Keep the hourly `+3h` columns at `x = 12 + i*51`, the "now" box tall enough to enclose the `y = 155` temperature row (48px), and the shared daily min/max bar guarded by `span.max(1)` with a minimum 8px lit span.
+- `build_positioner` uses one rule for every popup including `wx` and `cc`: centred on the trigger along the bar and `POPUP_GAP = 8` px off the bar's inner edge (`SlideX|SlideY|FlipX|FlipY`). Changing the workspace count moves the pill, so `App` closes an open `wx` popup on workspace updates.
+
+### Working on the Clickable Toggles (`caffeine`, `sunset`)
+
+- Both chips share `modules::TOGGLE_BOX` (`22px` = 1px frame + `TOGGLE_PAD` + `8x8` art at `2x` +
+  `TOGGLE_PAD` + 1px frame) and
+  `modules::draw_toggle_chip`: `theme.panel` fill, frame `theme.accent` while live / `theme.border`
+  while idle, art in `theme.text` (or `theme.warn` for sunset's forced night) / `toggle_off_ink`.
+- Keep `TOGGLE_PAD >= 2`: the toggle glyphs light their outermost row/column (the mug's handle at
+  column 8, the sunset horizon on row 4), so a tighter box makes the icon look like it spills over
+  the frame.
+- Icons come in pairs, `[u8; 8]` rows (the same `u8` packing as the timer and MPRIS art;
+  `draw_toggle_chip` widens them to `u16` on the stack before `draw_bits_canvas`):
+  `ICON_CAF_OFF`/`ICON_CAF_ON` (mug, steam + filled cup when on) and
+  `ICON_SUNSET_OFF`/`ICON_SUNSET_ON` (sun, rays + reflection appear when on). Pick by state in
+  `draw`, never by a shared "on" glyph, so the monochrome bar still shows the toggle at a glance.
+- `caffeine` holds a `zwp_idle_inhibitor_v1` created on the first bar surface (`globals.bind` of
+  `ZwpIdleInhibitManagerV1` in `main.rs`, `1..=1`). `App` tracks `idle_inhibitor_surf: Option<ObjectId>`
+  so `repair_idle_inhibitor()` re-binds the inhibitor onto a surviving bar surface on
+  `output_destroyed` / `closed` (or clears `caffeine` and marks `cc` dirty if none remain). While it
+  exists niri stops sending idle, so `hypridle`/`swayidle` never reach lock/DPMS/suspend. **Never**
+  replace this with `systemd-inhibit`: it does not stop a compositor-driven idler.
+  `State.idle_inhibit` carries the compositor capability so `measure` returns `0` (chip collapses)
+  when the global is missing.
+- `sunset` spawns `Settings::sunset.cmd` (`wlsunset -t night -T day -l lat -L lon`); `lat/lon`
+  default to `weather.lat/lon` via `SunsetCfg::coords`. Left click toggles, right click flips
+  `Toggles::sunset_night`, and `SunsetCfg::temps` gives `-t night -T night + 1` for forced night:
+  `wlsunset` refuses a high bound that is not strictly above the low one, and an equal pair makes
+  the daemon exit instantly (the reaper then flips the chip off, which looks like a dead button).
+- Stop with `SIGTERM`, never `SIGKILL`, so the daemon can drop its gamma ramps. Reaping runs on a
+  1s calloop timer that is only armed while `sunset_child` exists (`sync_sunset_reaper`), and
+  `App::shutdown()` (also called from `Drop`) sends `SIGTERM` with a bounded 100 ms `try_wait` loop
+  on bar exit so we keep `Threads: 2` and never leave a zombie or orphan daemon.
+- Toggling `caffeine` or `sunset` (and switching `sunset` mode while active) emits a synchronous
+  desktop notification via `spawn::detached` (`notify-send -a lintel -t 2000 -h
+  string:x-canonical-private-synchronous:lintel-caffeine|lintel-sunset`); `App::shutdown()` stays
+  silent.
+- **Spawn children through `spawn::command` or `spawn::detached`**, never
+  `std::process::Command::new` directly (including `brightnessctl`, `pactl`, `wpctl`, `curl`,
+  `sunset`, `launcher_cmd`, and control-centre tools): `main.rs` blocks `SIGTERM`/`SIGINT` before
+  any worker starts (invariant 3) and that mask is inherited across `exec`, which would make every
+  child we spawn impossible to terminate politely.
+
+### Working on the Focus Timer (`src/modules/timer.rs`, `src/app/timers.rs`)
+
+- `FocusTimer` (`src/msg.rs`) is `{ phase, remaining_s, preset_mins }`, all `Copy`/`Eq`. The chip
+  changes size with `phase`: `22x22` (`TOGGLE_BOX`) while `Idle`, a framed `MM:SS` pill otherwise,
+  so `measure` and `draw` must branch together or the bar reflows on every start/pause.
+- The 1s `calloop` timer is armed **only** while `Running` (`sync_focus_timer`) and removed on
+  pause, reset, set, finish and `App::shutdown()`: the idle bar keeps waking once a minute for the
+  clock, never once a second. Never replace this with an always-on 1s tick.
+- Interactions: left click `timer_toggle` (start / pause / clear finished), right click
+  `timer_reset`, wheel `timer_step_preset` over `PRESETS_MINS = [5, 10, 15, 25, 45, 50]`; the
+  control socket adds `timer set <1..=99>`.
+- `timer.dnd` runs `makoctl mode -a dnd` on start and `-r dnd` on every stop path (pause, reset,
+  set, finish) **and** on exit while running; `timer.notify` fires one
+  `notify-send lintel "Focus session complete"` on completion. All children go through
+  `spawn::detached`.
+- `timer_summary()` is the reply to `lintel timer …` (`timer idle 25m`, `timer running 24:59`, …);
+  the `status` JSON instead carries `{ phase, remaining_s, preset_mins }`. Keep both grammars
+  stable for scripts.
+
+### Working on the Control Centre (`src/control_center/`)
+
+- Split into `mod.rs` (re-exports & data model), `telemetry.rs` (`CcReader` `/proc/uptime` + `sysfs`
+  battery with in-place `read_into`), `probe.rs` (concurrent `std::thread::scope` worker & PATH
+  resolvers), and `draw.rs` (layout constants, compile-time assertions, zero-alloc `sink_label`, and
+  `draw_*` helpers).
+- Everything is authored on a `296x425` grid (`CC_H_PLAIN = 373` without an MPRIS player); every hit
+  zone is pushed with slot `0`, and `--shot --popup cc` renders the panel offline.
+- Timers keep the panel alive and `App::stop_cc()` / `close_popup()` tear down all of them:
+  - a `1s` tick reads `/proc/uptime` (only marking dirty when `uptime / 60` changes) and the battery
+    files in-place via `CcReader::read_into(&mut self.st.cc.bat)` (never cloning `name` when
+    unchanged); `power_supply` netlink uevents also call `poll_cc_local()` while `cc` is open;
+  - every fifth tick (`5s` cadence) fires one short-lived `lintel-cc` worker thread whose `probe()`
+    runs `nmcli`, `bluetoothctl`, `powerprofilesctl`, `playerctl`, and `makoctl` concurrently via
+    `std::thread::scope` (5 scoped threads joined before `lintel-cc` exits);
+  - mutating actions (`Wifi`, `Bt`, `Profile`, `Dnd`, `MediaPrev`, `MediaPlayPause`, `MediaNext`)
+    arm a `250ms` one-shot debounce (`schedule_cc_probe_soon`) to reconcile optimistic UI quickly;
+  - a `3s` timer guards the two-step `PWR` button. An idle bar keeps `Threads: 2`.
+- State sync: `toggle_caffeine`, `start_sunset`, `stop_sunset`, `reap_sunset`, and
+  `poll_backlight_once` mark `"cc"` dirty; backlight OSD is suppressed while `"cc"` is open
+  (mirroring `vol` while `"sound"` is open).
+- `DND` only silences anything when the notification daemon defines the mode being toggled: `mako`
+  needs `[mode=dnd]` + `invisible=1` in `~/.config/mako/config` (verified by pixel-diffing `grim`
+  shots with the mode off and on). `makoctl mode -t dnd` flips it and `makoctl mode` prints one
+  active mode per line, which `parse_dnd` matches.
+- Right click on the `WIFI`/`BT` tile and the `MNT` footer button resolve their argv through
+  `control_center::manager_argv` / `monitor_argv`. The configured `cc_wifi_tui` / `cc_bt_tui` is
+  used only while **every** element that has to exist is on `PATH` — a `<terminal> -e <program>`
+  pair is checked as a pair, so a stale `ghostty -e bluetui` stops being a dead button. Otherwise
+  the first installed terminal + TUI wins, then a graphical manager, then the click stays inert
+  (one `eprintln`, no child). Keep `config.example.json` on tools people actually ship
+  (`nmtui`, `bluetoothctl`), never on a personal TUI.
+
+### Touching the Battery (`src/modules/bat.rs`)
+
+- The cell is fixed at `48×22` (`46` body + `2` nub) so load changes cannot jitter the layout; `measure` returns `BAT_TOTAL_W` for both orientations and `0` without a battery.
+- `fill_width(pct)` rounds `pct * 44 / 100` to the nearest pixel and `bat_palette` derives every colour from `theme.text` / `theme.border` / `theme.err` through `config::mix`. The charging state is the one exception: it uses the fixed signal green `CHARGE_GREEN = #7FA563` (the frame is `mix(CHARGE_GREEN, theme.panel, 55)`), so `theme.ok` stays free to tint the sys popup.
+- The label inverts per pixel: `font::draw_split` flips the ink colour exactly at the fill edge (`SplitAxis::X`; vertical bars rotate the cell and use `SplitAxis::Y`, so the "over the fill" colour is the lower half). Keep `measure` and the glyph metrics in sync when changing `TEXT_SCALE`.
+- The label is always `"{pct}%"` — no `+` while charging, which is a palette cue only; a vertical bar drops the `%` because the 22px cell cannot fit `100%`.
+- Redraws are already gated on `Bat` equality in `main.rs` (both netlink `power_supply` uevents via `UeventWatch` and the 30s safety-net timer — 2s fallback without netlink — only mark `DIRTY_BAT` when `pct` or `charging` changed).
+
+### Working on the Control Socket (`src/ipc.rs`, `src/cli.rs`)
+
+- One line in, one line out over `$XDG_RUNTIME_DIR/lintel-$WAYLAND_DISPLAY.sock` (`LINTEL_SOCKET`
+  overrides it; no runtime dir falls back to `/tmp/lintel-<uid>-…sock`, bound `0600`). A stale
+  socket file from a crashed bar is replaced, a *live* one is refused: stealing it would leave two
+  bars fighting over one path. `ipc::SocketFile` unlinks the path on drop.
+- The bar never blocks on a client: the listener is non-blocking and level-triggered, each
+  connection is its own `Generic<Client>` source that answers in place and returns
+  `PostAction::Remove`, and `ipc::Slots` caps live connections at `MAX_CLIENTS`. Replies are one
+  small line, so no thread and no queue are needed — the bar stays at `Threads: 2`.
+- `calloop` hands the callback `&mut NoIoDrop<Client>`, which forbids mutating the fd. `Client`
+  therefore keeps only its *buffer* behind a `RefCell` and reads/writes through `&UnixStream`.
+- Commands are `ping`/`version`/`reload`/`status`/`clock-date [on|off|toggle]`/`popup <kind>|close`/
+  `vol up|down|mute|<0..=150>`/`bl up|down|<1..=100>`/`bar show|hide|toggle`/
+  `tray [open|close|toggle]`/`weather [refresh]`/`caffeine [on|off|toggle]`/
+  `sunset [on|off|toggle]`/`sunset-night [on|off|toggle]`/
+  `timer start|pause|toggle|reset|set <1..=99>`/`quit`. `ipc::parse` is the
+  only grammar and `Cmd::to_line` is the only spelling, so the CLI cannot drift from the server:
+  `cli::classify` parses argv with the same function and sends the canonical line.
+- CLI order in `main.rs` matters: `lintel <command>` is dispatched **before** `shot::parse_shot_args`,
+  because that parser rejects any bare word. Bare flags still fall through to `--shot`.
+- Anything Wayland-specific lives in `impl ipc::Host for App` (`src/app/ipc.rs`); everything else is pure
+  and unit-tested with a fake host. `popup` targets the focused workspace's output (falling back to
+  the first bar surface), anchors to the chip that owns the panel (`Zones::find_rect`), and uses
+  `synthetic_anchor()` on the bar's inner edge when that module is not configured. A failed bind
+  logs once and the bar runs on without IPC — never fatal.
 
 ### Adding or Modifying Popups (`src/popup.rs`)
 
+- Panel kinds are `msg::PopupKind`. A new panel goes into the enum plus `ALL`, `as_str` and
+  `parse`; `popup_size`, `draw_popup`, the socket grammar and `--popup` all match on the enum, so
+  the compiler lists every site that must know about it.
 - Register popup mapping in `modules::popup_action_for` (`src/modules/mod.rs`).
+- Click bindings live in `src/input.rs`: left click fires `execute_action`, extra buttons are handled inline. The bar's volume chip (`Act::VolChip`, used when `popup.vol` is unmapped) is inert on the left and mutes on the right; the mute button *inside* the `sound` popup stays a left click (`Act::VolMute`).
 - Define pure dimensions in `popup::popup_size(kind, &State)`.
-- Draw via `draw_popup`, push zones with slot `0` onto `zones`, and handle interactive actions in `src/input.rs` / `src/app.rs`.
+- Draw via `draw_popup`, push zones with slot `0` onto `zones`, and handle interactive actions in `src/input.rs` / `src/app/popups.rs`.
+- Opaque popups: `SKind::Popup` uses `wl_shm::Format::Xrgb8888` + `opaque_region` whenever `(theme.panel >> 24) == 0xFF && (theme.bg >> 24) == 0xFF` (`src/render.rs`), avoiding compositor alpha blending on solid 0px-corner panels.
+- Vertical/horizontal air between popup and bar comes only from `popup::popup_gap_offset(bar_pos)` (`POPUP_GAP = 8`), so every popup — including `wx` and `cc` — clears the bar by the same 8px; never hardcode `set_offset` per kind.
+- Chip-style modules (`clock`, `eq`, weather pill) light their 1px frame to `theme.accent` while their own popup is open: use `modules::popup_open_for(st, ID)` and keep `theme.border` otherwise, so the click always has visible feedback.
 
 ---
 
@@ -191,7 +387,7 @@ rm -f /tmp/lintel-live.log
 
 Expected healthy output (default `tray_open = false`):
 - `Namespace: "lintel"`, `Keyboard interactivity: none`
-- `Pss` ~ `3.5–5.5 MB` (well within `<= 8 MB` budget)
+- `Pss` ~ `3.5–5.5 MB` (verified `~3.6–4.0 MB` idle at `c088c39`, `172`/`160` tests passing, well within `<= 8 MB` budget)
 - `Threads: 2`
 - `EXIT=0` with empty error log.
 
@@ -199,7 +395,7 @@ Expected healthy output (default `tray_open = false`):
 
 ## 6. Known Pitfalls & Repo Hygiene
 
-1. **User local config overrides**: `Settings::load()` reads `~/.config/lintel/config.json` (or `$XDG_CONFIG_HOME/lintel/config.json`). Even `--shot` reads it! Always use a clean temporary `HOME` when verifying default behavior, and check the user's real `~/.config/lintel/config.json` when debugging what they actually see on screen.
+1. **User local config overrides**: `Settings::config_path()` prefers `$XDG_CONFIG_HOME/lintel/config.json` and only then `~/.config/lintel/config.json`. Even `--shot` reads it, and **`XDG_CONFIG_HOME` wins over `HOME`**, so clearing `HOME` alone still loads the session config. Verify defaults with `env -u XDG_CONFIG_HOME HOME=/tmp/lintel-empty-home …`, and check the user's real config when debugging what they actually see on screen.
 2. **Never chain `cmd && ./target/release/lintel & PID=$!`**: In Bash, `&` backgrounds the entire `&&` pipeline or makes `$!` unreliable when chained. Always put `./target/release/lintel ... &` on its own line before `PID=$!`.
 3. **Avoid substring collisions in tray icon matching**: `title` can contain words like `"Input Method"`, which falsely matched `"eth"` (`mETHod`) before it was fixed. Keep matches specific (`"ethernet"`, `icon_name.starts_with("eth")`, `"wired"`).
 4. **Git workflow**:

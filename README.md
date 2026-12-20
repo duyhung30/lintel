@@ -1,27 +1,142 @@
 # lintel
 
-A lightweight, 100% event-driven Wayland status bar in Rust for **niri** and **Hyprland** (no UI toolkit, no GPU).
+A lightweight, 100% event-driven Wayland status bar in Rust for **niri** and **Hyprland**.
+No UI toolkit, no GPU: every surface is a `zwlr_layer_surface_v1` painted by a small software
+canvas, and every value comes from a non-blocking socket, a pre-opened `pread()`, or a background
+worker — never from a blocking call on the event-loop thread.
 
-See [docs/BAR-SPEC.md](docs/BAR-SPEC.md) for the full architecture, protocols, invariants, performance budgets, and implementation plan.
+See [docs/BAR-SPEC.md](docs/BAR-SPEC.md) for the architecture, protocols, invariants and
+performance budgets.
+
+## Features
+
+- **Modules**: `launcher`, `ws`, `title`, `clock` (`cal` popup), `tray`, `cpu` / `ram` / `temp` /
+  `eq` (`sys` popup), `weather` (`wx` panel), `vol` (`sound` popup), `backlight`, `bat` / `power`
+  (control centre), `caffeine`, `sunset`, `timer`, `sep`.
+- **Panels** are real `xdg_popup` surfaces: calendar, system sparklines, audio sink list, weather
+  panel, and a control centre with volume/backlight ladders, power profile, battery and MPRIS.
+- **Multi-output** bars with per-surface hit zones, horizontal or vertical, HiDPI.
+- **Hot reload**: saving `~/.config/lintel/config.json` applies without a restart; a file that does
+  not parse is logged and ignored, so a half-written edit never resets the bar.
+- **CLI / IPC**: every action is also a command (`lintel popup cc`, `lintel vol 50`,
+  `lintel timer start`, …).
+- Idle cost: ~4 MB PSS and 2 threads with the tray closed; no subprocess polling.
+
+## Requirements
+
+- A Wayland compositor implementing `wlr-layer-shell`, `xdg-shell` and `wl_shm`: **niri** or
+  **Hyprland**.
+- A stable Rust toolchain to build.
+
+Optional runtime tools, needed only by the features you enable:
+
+| Feature | Needs |
+| --- | --- |
+| Volume (default build) | libpulse at build time (works on PipeWire and PulseAudio) |
+| Volume (`--no-default-features`) | `pactl`, `wpctl` |
+| Backlight changes | `brightnessctl` for writes (reads come from sysfs) |
+| Weather | `curl` |
+| Control centre | `nmcli`, `bluetoothctl`, `powerprofilesctl`, `playerctl` — each optional, the panel degrades without it |
+| Do Not Disturb | `makoctl` plus a `[mode=dnd]` block in mako's config |
+| Sunset | `wlsunset` |
+| Timer & toggle notifications (caffeine, sunset) | `notify-send` |
+| Launcher / Wi-Fi / BT manager | whatever `launcher_cmd` and `cc_wifi_tui` / `cc_bt_tui` point at |
 
 ## Build
 
 ```bash
-# Default build (with PipeWire/PulseAudio volume support)
-cargo build --release
-
-# Without libpulse (uses pactl/wpctl fallback)
-cargo build --release --no-default-features
-
-# With System Tray (StatusNotifierWatcher + dbusmenu)
-cargo build --release --features tray
+cargo build --release                        # default: pulse + ttf + tray
+cargo build --release --no-default-features  # drops libpulse, TTF fonts and the tray
 ```
 
-## Configuration
+Features: `pulse` (libpulse-binding), `ttf` (`ab_glyph`), `tray` (zbus SNI host). All three are
+default.
 
-Copy `config.example.json` to `~/.config/lintel/config.json`:
+## Run
+
+```bash
+./target/release/lintel
+```
+
+Autostart it from the compositor config:
+
+```kdl
+// niri: config.kdl
+spawn-at-startup "lintel"
+```
+
+```ini
+# Hyprland: hyprland.conf
+exec-once = lintel
+```
+
+The control socket lives at `$XDG_RUNTIME_DIR/lintel-$WAYLAND_DISPLAY.sock`; set `LINTEL_SOCKET`
+to override it.
+
+## Configuration
 
 ```bash
 mkdir -p ~/.config/lintel
 cp config.example.json ~/.config/lintel/config.json
+```
+
+- Layout: `bar_pos` (`top`/`bottom`/`left`/`right`), `bar_h`, `bar_margin`, `bar_float`, `opaque`,
+  `show_seconds`, `osd_timeout_ms`.
+- `bar_left`, `bar_center`, `bar_right`: module ids in draw order. `sep` only draws between two
+  visible neighbours, so a collapsed module never leaves a dangling rule.
+- Fonts: `font` (`"pixel3x5"` for the built-in bitmap font, or a TTF name), `font_px`, `font_path`,
+  `font_fallbacks`, `pixel_font`.
+- `theme`: hex colours `bg`, `panel`, `border`, `text`, `dim`, `accent`, `ok`, `warn`, `err`.
+- `popup`: module id → panel, one of `cal`, `sys`, `sound`, `wx`, `cc`.
+- Module settings: `weather` (`lat`, `lon`, `city`, `refresh_mins`, `0` disables polling),
+  `sunset` (`cmd`, `day_temp`, `night_temp`), `timer` (`default_mins`, `dnd`, `notify`).
+- Tray and launchers: `tray_apps_only`, `tray_ignore`, `launcher_cmd`, `launcher_logo`,
+  `cc_wifi_tui`, `cc_bt_tui`.
+
+## CLI / IPC
+
+`lintel <command>` talks to the running bar over the control socket. `lintel help` prints the
+list below:
+
+```text
+ping                       print `pong` when the bar answers
+version                    print the bar's version
+reload                     re-read ~/.config/lintel/config.json now
+status                     print bar state as single-line JSON
+clock-date [on|off|toggle] switch a vertical clock between HH/MM and dd/mm/yy
+popup <kind>               open cal | sys | sound | wx | cc (again to close)
+popup close                close the open panel
+vol up|down|mute|<0..=150> control audio volume
+bl up|down|<1..=100>       control screen backlight
+bar show|hide|toggle       show or hide the bar
+tray [open|close|toggle]   open or close the system tray drawer
+weather [refresh]          trigger an immediate weather fetch
+caffeine [on|off|toggle]   hold or release the idle inhibitor
+sunset [on|off|toggle]     start, stop, or flip the gamma daemon
+sunset-night [on|off|toggle]  flip forced night ramp
+timer [start|pause|toggle|reset|set <1..=99>]  control the focus timer
+quit                       stop the bar
+```
+
+## Offline preview
+
+Render a PNG without a compositor (it reads the same config file):
+
+```bash
+./target/release/lintel --shot /tmp/bar.png                     # 1920px wide, current config
+env -u XDG_CONFIG_HOME HOME=/tmp/empty ./target/release/lintel --shot /tmp/bar.png  # defaults
+./target/release/lintel --shot /tmp/cc.png --popup cc --no-media
+```
+
+Flags: `--width`, `--height`, `--scale <n>`, `--pos top|bottom|left|right`, `--popup <kind>`,
+`--no-media`, `--clock-date`.
+
+## Checks
+
+```bash
+cargo fmt --check
+cargo test
+cargo test --no-default-features
+cargo clippy --all-targets -- -D warnings
+cargo clippy --all-targets --no-default-features -- -D warnings
 ```
