@@ -92,9 +92,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     let bat_reader = BatReader::open();
     let bat = bat_reader.as_ref().and_then(BatReader::read);
-    let cpu_reader = if set.has_module("cpu") { CpuReader::open() } else { None };
-    let mem_reader = if set.has_module("ram") { MemReader::open() } else { None };
-    let temp_reader = if set.has_module("temp") { TempReader::open() } else { None };
+    let need_eq = set.has_module("eq");
+    let cpu_reader = if set.has_module("cpu") || need_eq { CpuReader::open() } else { None };
+    let mem_reader = if set.has_module("ram") || need_eq { MemReader::open() } else { None };
+    let temp_reader = if set.has_module("temp") || need_eq { TempReader::open() } else { None };
     let backlight_reader = if set.has_module("backlight") { BacklightReader::open() } else { None };
 
     let ram = mem_reader.as_ref().and_then(MemReader::read);
@@ -193,6 +194,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         tray_ctrl,
         idle_inhibit_mgr,
         idle_inhibitor: None,
+        idle_inhibitor_surf: None,
         sunset_child: None,
         sunset_token: None,
         clock_token: None,
@@ -207,6 +209,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         cc_reader: None,
         cc_token: None,
         cc_confirm_token: None,
+        cc_probe_debounce_token: None,
         cc_inflight: false,
         cc_tick: 0,
         compositor_kind,
@@ -273,6 +276,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         event_loop.dispatch(None, &mut app)?;
         app.draw_dirty();
     }
+
+    app.shutdown();
 
     Ok(())
 }

@@ -90,10 +90,12 @@ pub struct App {
     /// Pre-opened `/proc/uptime` and battery descriptors for the control centre; only read while
     /// the panel is open.
     pub cc_reader: Option<CcReader>,
-    /// `1s` control-centre tick (uptime + battery card, and a probe every third tick).
+    /// `1s` control-centre tick (uptime + battery card, and a probe every fifth tick).
     pub cc_token: Option<RegistrationToken>,
     /// `3s` window that disarms the two-step `PWR` button.
     pub cc_confirm_token: Option<RegistrationToken>,
+    /// `250ms` one-shot debounce for reconciling after control-centre actions.
+    pub cc_probe_debounce_token: Option<RegistrationToken>,
     pub cc_inflight: bool,
     pub cc_tick: u8,
     pub compositor_kind: Option<CompositorKind>,
@@ -104,6 +106,8 @@ pub struct App {
     pub idle_inhibit_mgr: Option<ZwpIdleInhibitManagerV1>,
     /// The inhibitor currently held, exactly as long as the caffeine chip is lit.
     pub idle_inhibitor: Option<ZwpIdleInhibitorV1>,
+    /// The bar `wl_surface` object ID that `idle_inhibitor` is currently bound to.
+    pub idle_inhibitor_surf: Option<ObjectId>,
     /// The gamma daemon started by the sunset chip; `None` when it is not running.
     pub sunset_child: Option<std::process::Child>,
     pub sunset_token: Option<RegistrationToken>,
@@ -145,12 +149,47 @@ impl App {
             let Some(surf) = self.bars.values().next().map(|b| b.wl_surface().clone()) else {
                 return;
             };
+            let surf_id = surf.id();
             self.idle_inhibitor = Some(mgr.create_inhibitor(&surf, &self.qh, ()));
-        } else if let Some(inhibitor) = self.idle_inhibitor.take() {
-            inhibitor.destroy();
+            self.idle_inhibitor_surf = Some(surf_id);
+        } else {
+            if let Some(inhibitor) = self.idle_inhibitor.take() {
+                inhibitor.destroy();
+            }
+            self.idle_inhibitor_surf = None;
         }
         self.st.toggles.caffeine = on;
         self.mark_module_dirty(DIRTY_CAFFEINE);
+        self.mark_popup_dirty("cc");
+    }
+
+    /// Re-bind an active idle inhibitor to a surviving bar surface after its host surface goes
+    /// away, or turn caffeine off if no bar surface remains.
+    fn repair_idle_inhibitor(&mut self) {
+        let Some(bound_surf) = self.idle_inhibitor_surf.as_ref() else {
+            return;
+        };
+        if self.bars.values().any(|s| s.wl_surface().id() == *bound_surf) {
+            return;
+        }
+        if let Some(old) = self.idle_inhibitor.take() {
+            old.destroy();
+        }
+        self.idle_inhibitor_surf = None;
+        if self.st.toggles.caffeine {
+            if let (Some(mgr), Some(surf)) = (
+                self.idle_inhibit_mgr.as_ref(),
+                self.bars.values().next().map(|b| b.wl_surface().clone()),
+            ) {
+                let surf_id = surf.id();
+                self.idle_inhibitor = Some(mgr.create_inhibitor(&surf, &self.qh, ()));
+                self.idle_inhibitor_surf = Some(surf_id);
+                return;
+            }
+            self.st.toggles.caffeine = false;
+            self.mark_module_dirty(DIRTY_CAFFEINE);
+            self.mark_popup_dirty("cc");
+        }
     }
 
     /// Left click on the sunset chip: start or stop the gamma daemon.
@@ -213,6 +252,7 @@ impl App {
                 self.st.toggles.sunset = true;
                 self.sync_sunset_reaper();
                 self.mark_module_dirty(DIRTY_SUNSET);
+                self.mark_popup_dirty("cc");
             }
             Err(err) => eprintln!("lintel: failed to start '{bin}': {err}"),
         }
@@ -226,6 +266,25 @@ impl App {
         self.st.toggles.sunset = false;
         self.sync_sunset_reaper();
         self.mark_module_dirty(DIRTY_SUNSET);
+        self.mark_popup_dirty("cc");
+    }
+
+    /// Cleanly stop any managed background child on bar exit with a bounded wait so we neither
+    /// stall shutdown nor leave an orphan gamma daemon behind.
+    pub fn shutdown(&mut self) {
+        if let Some(tok) = self.sunset_token.take() {
+            self.loop_handle.remove(tok);
+        }
+        if let Some(mut child) = self.sunset_child.take() {
+            if matches!(child.try_wait(), Ok(None)) {
+                // SIGTERM, not SIGKILL, so the daemon can drop its gamma ramps on the way out.
+                unsafe { libc::kill(child.id() as i32, libc::SIGTERM) };
+                let deadline = std::time::Instant::now() + Duration::from_millis(100);
+                while matches!(child.try_wait(), Ok(None)) && std::time::Instant::now() < deadline {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+        }
     }
 
     /// Arm a 1s reaper only while a child exists, so a daemon that exits on its own flips the chip
@@ -267,6 +326,7 @@ impl App {
         if self.st.toggles.sunset {
             self.st.toggles.sunset = false;
             self.mark_module_dirty(DIRTY_SUNSET);
+            self.mark_popup_dirty("cc");
         }
         false
     }
@@ -535,6 +595,9 @@ impl App {
         if let Some(tok) = self.cc_confirm_token.take() {
             self.loop_handle.remove(tok);
         }
+        if let Some(tok) = self.cc_probe_debounce_token.take() {
+            self.loop_handle.remove(tok);
+        }
         self.cc_tick = 0;
         self.st.cc.pwr_confirm = false;
     }
@@ -560,9 +623,9 @@ impl App {
             }
             app.cc_tick = app.cc_tick.wrapping_add(1);
             app.poll_cc_local();
-            // Uptime and the battery are two `pread`s; the subprocess probe runs every third
-            // second instead, so the panel never forks more than twice a second.
-            if app.cc_tick.is_multiple_of(3) {
+            // Uptime and the battery are two `pread`s; the subprocess probe runs every fifth
+            // second instead to keep background forks calm.
+            if app.cc_tick.is_multiple_of(5) {
                 app.request_cc();
             }
             TimeoutAction::ToDuration(Duration::from_secs(1))
@@ -581,7 +644,7 @@ impl App {
         let uptime = reader.uptime();
         let bat = reader.read();
         let mut changed = false;
-        if uptime != self.st.cc.uptime_s {
+        if uptime / 60 != self.st.cc.uptime_s / 60 {
             self.st.cc.uptime_s = uptime;
             changed = true;
         }
@@ -602,6 +665,26 @@ impl App {
         }
         self.cc_inflight = true;
         control_center::spawn_probe(self.worker_tx.clone());
+    }
+
+    /// Coalesce rapid control-centre actions into one probe 250 ms later so optimistic UI
+    /// reconciles quickly without waiting for the periodic tick.
+    fn schedule_cc_probe_soon(&mut self) {
+        if let Some(tok) = self.cc_probe_debounce_token.take() {
+            self.loop_handle.remove(tok);
+        }
+        let timer = Timer::from_duration(Duration::from_millis(250));
+        let inserted = self.loop_handle.insert_source(timer, |_, _, app: &mut App| {
+            app.cc_probe_debounce_token = None;
+            if app.st.popup.as_ref().is_some_and(|p| p.kind == "cc") {
+                app.request_cc();
+            }
+            TimeoutAction::Drop
+        });
+        match inserted {
+            Ok(tok) => self.cc_probe_debounce_token = Some(tok),
+            Err(err) => eprintln!("lintel: failed to schedule cc probe debounce: {err}"),
+        }
     }
 
     fn refresh_cc_popup(&mut self) {
@@ -676,8 +759,14 @@ impl App {
                     self.arm_cc_confirm();
                 }
             }
-            CcAct::Wifi => self.toggle_cc_wifi(),
-            CcAct::Bt => self.toggle_cc_bt(),
+            CcAct::Wifi => {
+                self.toggle_cc_wifi();
+                self.schedule_cc_probe_soon();
+            }
+            CcAct::Bt => {
+                self.toggle_cc_bt();
+                self.schedule_cc_probe_soon();
+            }
             CcAct::Caf => self.toggle_caffeine(),
             CcAct::Sun => self.toggle_sunset(),
             CcAct::Mute => self.vol_ctrl.send(crate::msg::VolCmd::MuteToggle),
@@ -700,17 +789,25 @@ impl App {
                     crate::spawn::detached(&["powerprofilesctl", "set", p.setting()]);
                     self.st.cc.probe.profile = p;
                     self.mark_popup_dirty("cc");
+                    self.schedule_cc_probe_soon();
                 }
             }
-            CcAct::MediaPrev => crate::spawn::detached(&["playerctl", "previous"]),
+            CcAct::MediaPrev => {
+                crate::spawn::detached(&["playerctl", "previous"]);
+                self.schedule_cc_probe_soon();
+            }
             CcAct::MediaPlayPause => {
                 crate::spawn::detached(&["playerctl", "play-pause"]);
                 if let Some(media) = self.st.cc.probe.media.as_mut() {
                     media.playing = !media.playing;
                     self.mark_popup_dirty("cc");
                 }
+                self.schedule_cc_probe_soon();
             }
-            CcAct::MediaNext => crate::spawn::detached(&["playerctl", "next"]),
+            CcAct::MediaNext => {
+                crate::spawn::detached(&["playerctl", "next"]);
+                self.schedule_cc_probe_soon();
+            }
             CcAct::Monitor => match control_center::monitor_argv() {
                 Some(argv) => crate::spawn::detached(&argv),
                 None => eprintln!("lintel: no system monitor found on PATH (btop, btm, top)"),
@@ -719,6 +816,7 @@ impl App {
                 crate::spawn::detached(&["makoctl", "mode", "-t", "dnd"]);
                 self.st.cc.probe.dnd = !self.st.cc.probe.dnd;
                 self.mark_popup_dirty("cc");
+                self.schedule_cc_probe_soon();
             }
             // Sliders are driven by the pointer grab in `input.rs`, not by a released click.
             CcAct::DragVol | CcAct::DragBl => {}
@@ -824,15 +922,20 @@ impl App {
         crate::weather::spawn(self.worker_tx.clone(), self.st.set.weather.clone());
     }
 
-    pub fn schedule_weather(&mut self, dur: Duration) {
+    fn cancel_weather_timer(&mut self) {
         if let Some(tok) = self.wx_token.take() {
             self.loop_handle.remove(tok);
         }
+    }
+
+    pub fn schedule_weather(&mut self, dur: Duration) {
+        self.cancel_weather_timer();
         if !self.st.set.weather.is_configured() || !self.st.set.has_module("weather") {
             return;
         }
         let timer = Timer::from_duration(dur);
         if let Ok(tok) = self.loop_handle.insert_source(timer, |_, _, app| {
+            app.wx_token = None;
             app.request_weather();
             TimeoutAction::Drop
         }) {
@@ -850,8 +953,10 @@ impl App {
                     self.mark_module_dirty(DIRTY_WEATHER);
                     self.mark_popup_dirty("wx");
                 }
-                let mins = self.st.set.weather.refresh_mins.max(1);
-                self.schedule_weather(Duration::from_secs(mins * 60));
+                match weather_refresh_delay(self.st.set.weather.refresh_mins) {
+                    Some(dur) => self.schedule_weather(dur),
+                    None => self.cancel_weather_timer(),
+                }
             }
             None => {
                 if let Some(prev) = self.st.wx {
@@ -862,9 +967,11 @@ impl App {
                         self.mark_module_dirty(DIRTY_WEATHER);
                         self.mark_popup_dirty("wx");
                     }
-                    let mins = self.st.set.weather.refresh_mins.max(1);
-                    self.schedule_weather(Duration::from_secs(mins * 60));
-                } else {
+                    match weather_refresh_delay(self.st.set.weather.refresh_mins) {
+                        Some(dur) => self.schedule_weather(dur),
+                        None => self.cancel_weather_timer(),
+                    }
+                } else if weather_refresh_delay(self.st.set.weather.refresh_mins).is_some() {
                     // Nothing cached yet: retry quickly, then back off.
                     self.wx_fails = self.wx_fails.saturating_add(1);
                     let secs = match self.wx_fails {
@@ -873,6 +980,8 @@ impl App {
                         _ => 300,
                     };
                     self.schedule_weather(Duration::from_secs(secs));
+                } else {
+                    self.cancel_weather_timer();
                 }
             }
         }
@@ -1112,7 +1221,9 @@ impl App {
                 let known = self.st.backlight.is_some();
                 self.st.backlight = next;
                 self.mark_module_dirty(DIRTY_BACKLIGHT);
-                if known {
+                self.mark_popup_dirty("cc");
+                let cc_open = self.st.popup.as_ref().is_some_and(|p| p.kind == "cc");
+                if known && !cc_open {
                     if let Some(bl) = next {
                         self.show_osd(OsdKind::Backlight, bl.pct, false);
                     }
@@ -1186,7 +1297,8 @@ impl App {
         let sec_changed = new_set.show_seconds != self.st.set.show_seconds;
         let sys_changed = new_set.has_module("cpu") != self.st.set.has_module("cpu")
             || new_set.has_module("ram") != self.st.set.has_module("ram")
-            || new_set.has_module("temp") != self.st.set.has_module("temp");
+            || new_set.has_module("temp") != self.st.set.has_module("temp")
+            || new_set.has_module("eq") != self.st.set.has_module("eq");
         let bl_changed = new_set.has_module("backlight") != self.st.set.has_module("backlight");
         let wx_changed = new_set.weather != self.st.set.weather
             || new_set.has_module("weather") != self.st.set.has_module("weather");
@@ -1216,6 +1328,7 @@ impl App {
             self.sync_backlight_timer();
         }
         if wx_changed {
+            self.cancel_weather_timer();
             self.request_weather();
         }
         #[cfg(feature = "tray")]
@@ -1324,7 +1437,11 @@ impl App {
             return Ok(format!("{kind} closed"));
         }
         let pos = self.st.set.bar_pos;
-        let Some((bar_wl_id, anchor)) = self.bars.values().next().map(|surf| {
+        let focused_out_name = self.st.ws.iter().find(|w| w.focused).map(|w| w.output.as_str());
+        let target_bar = focused_out_name
+            .and_then(|name| self.bars.values().find(|s| s.out_name == name))
+            .or_else(|| self.bars.values().next());
+        let Some((bar_wl_id, anchor)) = target_bar.map(|surf| {
             let anchor = surf
                 .zones
                 .find_rect(&crate::msg::Act::PopupToggle(kind))
@@ -1439,6 +1556,18 @@ impl App {
         }
         self.bars.values_mut().find(|s| s.wl_surface().id() == target)
     }
+}
+
+impl Drop for App {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+/// Periodic weather refresh interval; `0` disables automatic polling while keeping startup and
+/// manual refreshes working.
+fn weather_refresh_delay(mins: u64) -> Option<Duration> {
+    (mins > 0).then(|| Duration::from_secs(mins.saturating_mul(60)))
 }
 
 /// Where an IPC-opened panel attaches when its chip is not on the bar: the middle of the inner
@@ -1658,6 +1787,7 @@ impl OutputHandler for App {
         if self.st.osd.as_ref().is_some_and(|o| o.out_id == oid) {
             self.close_osd();
         }
+        self.repair_idle_inhibitor();
     }
 }
 
@@ -1669,6 +1799,7 @@ impl LayerShellHandler for App {
             return;
         }
         self.bars.retain(|_, surf| surf.wl_surface().id() != target);
+        self.repair_idle_inhibitor();
     }
 
     fn configure(
@@ -1810,5 +1941,13 @@ mod tests {
         // Degenerate geometry (a surface that has not been configured yet) must not go negative.
         assert_eq!(synthetic_anchor(BarPos::Top, 0, 1), Rect { x: 0, y: 0, w: 2, h: 2 });
         assert_eq!(synthetic_anchor(BarPos::Left, 1, 0), Rect { x: 0, y: 0, w: 2, h: 2 });
+    }
+
+    #[test]
+    fn weather_refresh_delay_disables_timer_when_zero() {
+        assert_eq!(weather_refresh_delay(0), None);
+        assert_eq!(weather_refresh_delay(1), Some(Duration::from_secs(60)));
+        assert_eq!(weather_refresh_delay(15), Some(Duration::from_secs(900)));
+        assert_eq!(weather_refresh_delay(u64::MAX), Some(Duration::from_secs(u64::MAX)));
     }
 }
