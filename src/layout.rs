@@ -31,6 +31,7 @@ pub const DIRTY_WEATHER: u16 = 1 << 10;
 pub const DIRTY_EQ: u16 = 1 << 11;
 pub const DIRTY_CAFFEINE: u16 = 1 << 12;
 pub const DIRTY_SUNSET: u16 = 1 << 13;
+pub const DIRTY_TIMER: u16 = 1 << 14;
 pub const DIRTY_ALL: u16 = 0xFFFF;
 
 pub fn module_dirty_bit(id: &str) -> u16 {
@@ -49,6 +50,7 @@ pub fn module_dirty_bit(id: &str) -> u16 {
         "eq" => DIRTY_EQ,
         "caffeine" => DIRTY_CAFFEINE,
         "sunset" => DIRTY_SUNSET,
+        "timer" => DIRTY_TIMER,
         _ => 0,
     }
 }
@@ -341,6 +343,7 @@ mod tests {
             set,
             clock: Clock::default(),
             clock_date: false,
+            timer: Default::default(),
             bat: None,
             cpu: None,
             ram: None,
@@ -403,6 +406,7 @@ mod tests {
             set,
             clock: Clock { year: 2026, month: 12, day: 16, weekday: 3, h: 22, m: 50, s: 10 },
             clock_date: false,
+            timer: Default::default(),
             bat: Some(Bat { pct: 88, charging: false }),
             cpu: Some(Cpu { pct: 23 }),
             ram: None,
@@ -462,6 +466,7 @@ mod tests {
             set,
             clock: Clock { year: 2026, month: 12, day: 16, weekday: 3, h: 12, m: 34, s: 0 },
             clock_date: false,
+            timer: Default::default(),
             bat: Some(Bat { pct: 80, charging: false }),
             cpu: Some(Cpu { pct: 12 }),
             ram: None,

@@ -68,6 +68,7 @@ pub struct App {
     #[cfg(feature = "tray")]
     pub tray_ctrl: crate::data::tray::TrayController,
     pub clock_token: Option<RegistrationToken>,
+    pub timer_token: Option<RegistrationToken>,
     pub sys_token: Option<RegistrationToken>,
     pub bl_token: Option<RegistrationToken>,
     pub bl_refresh_token: Option<RegistrationToken>,
@@ -135,6 +136,12 @@ impl App {
     /// Cleanly stop any managed background child on bar exit with a bounded wait so we neither
     /// stall shutdown nor leave an orphan gamma daemon behind.
     pub fn shutdown(&mut self) {
+        if let Some(tok) = self.timer_token.take() {
+            self.loop_handle.remove(tok);
+        }
+        if self.st.timer.phase == crate::msg::TimerPhase::Running && self.st.set.timer.dnd {
+            crate::spawn::detached(&["makoctl", "mode", "-r", "dnd"]);
+        }
         if let Some(tok) = self.sunset_token.take() {
             self.loop_handle.remove(tok);
         }

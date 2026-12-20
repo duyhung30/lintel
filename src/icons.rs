@@ -898,6 +898,16 @@ pub const ICON_SUNSET_ON: [u8; 8] = [
     0b00000000, 0b01000010, 0b00011000, 0b10111101, 0b00111100, 0b11111111, 0b00000000, 0b01111110,
 ];
 
+/// Focus timer chip, idle/paused: a symmetric hollow hourglass (`8x8`, drawn at `2x` = `16px`).
+pub const ICON_TIMER_OFF: [u8; 8] = [
+    0b11111111, 0b01000010, 0b00100100, 0b00011000, 0b00011000, 0b00100100, 0b01000010, 0b11111111,
+];
+
+/// Focus timer chip, running/finished: the hourglass with sand filled in the bulbs.
+pub const ICON_TIMER_ON: [u8; 8] = [
+    0b11111111, 0b01111110, 0b00111100, 0b00011000, 0b00011000, 0b00111100, 0b01111110, 0b11111111,
+];
+
 /// MPRIS transport buttons for the control-centre panel (`8x8`, painted at `2x` = `16px` inside
 /// the `22x22` buttons). Same `u8` row packing as the toggle chips, widened on the stack by the
 /// caller, so they share the `draw_bits_canvas` path with every other piece of art.
@@ -1192,6 +1202,23 @@ mod tests {
             assert_eq!(icon.len(), 9);
             assert!(icon.iter().any(|&row| row != 0));
             assert!(icon.iter().all(|&row| row < (1u16 << 9)), "row wider than 9 columns");
+        }
+    }
+
+    #[test]
+    fn timer_icons_are_8x8_symmetric_and_distinct() {
+        assert_ne!(ICON_TIMER_OFF, ICON_TIMER_ON);
+        for icon in [ICON_TIMER_OFF, ICON_TIMER_ON] {
+            assert_eq!(icon.len(), 8);
+            assert!(icon.iter().all(|&row| row != 0));
+            // Horizontal symmetry across the 8 columns.
+            for &row in &icon {
+                assert_eq!(row.reverse_bits(), row, "row {row:#010b} must be symmetric");
+            }
+            // Vertical symmetry across the 8 rows.
+            for (top, bot) in icon.iter().zip(icon.iter().rev()) {
+                assert_eq!(top, bot);
+            }
         }
     }
 }

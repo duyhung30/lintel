@@ -9,6 +9,7 @@ pub mod ram;
 pub mod sep;
 pub mod sunset;
 pub mod temp;
+pub mod timer;
 pub mod title;
 #[cfg(feature = "tray")]
 pub mod tray;
@@ -301,6 +302,7 @@ pub fn measure_module(
             caffeine::CaffeineMod::measure(st, out_name, f, scale, vertical)
         }
         sunset::SunsetMod::ID => sunset::SunsetMod::measure(st, out_name, f, scale, vertical),
+        timer::TimerMod::ID => timer::TimerMod::measure(st, out_name, f, scale, vertical),
         ram::RamMod::ID => ram::RamMod::measure(st, out_name, f, scale, vertical),
         temp::TempMod::ID => temp::TempMod::measure(st, out_name, f, scale, vertical),
         backlight::BacklightMod::ID => {
@@ -339,6 +341,7 @@ pub fn draw_module(
         eq::EqMod::ID => eq::EqMod::draw(ui, st, out_name, r, vertical),
         caffeine::CaffeineMod::ID => caffeine::CaffeineMod::draw(ui, st, out_name, r, vertical),
         sunset::SunsetMod::ID => sunset::SunsetMod::draw(ui, st, out_name, r, vertical),
+        timer::TimerMod::ID => timer::TimerMod::draw(ui, st, out_name, r, vertical),
         ram::RamMod::ID => ram::RamMod::draw(ui, st, out_name, r, vertical),
         temp::TempMod::ID => temp::TempMod::draw(ui, st, out_name, r, vertical),
         backlight::BacklightMod::ID => backlight::BacklightMod::draw(ui, st, out_name, r, vertical),

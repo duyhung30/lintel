@@ -23,6 +23,7 @@
     "sep",
     "caffeine",
     "sunset",
+    "timer",
     "sep",
     "eq",
     "sep",
@@ -40,6 +41,11 @@
     "cmd": "wlsunset",
     "day_temp": 6500,
     "night_temp": 3500
+  },
+  "timer": {
+    "default_mins": 25,
+    "dnd": false,
+    "notify": true
   },
   "theme": {
     "bg": "#0e0e0e",

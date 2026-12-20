@@ -158,6 +158,9 @@ impl App {
             }
             Act::CaffeineToggle => self.toggle_caffeine(),
             Act::SunsetToggle => self.toggle_sunset(),
+            Act::TimerToggle => self.timer_toggle(),
+            Act::TimerReset => self.timer_reset(),
+            Act::TimerStep(delta) => self.timer_step_preset(delta),
             Act::BacklightStep(delta) => {
                 if delta != 0 {
                     crate::data::sysfs::adjust_backlight(delta);
@@ -326,6 +329,9 @@ impl PointerHandler for App {
                     } else if *button == BTN_RIGHT && matches!(hit, Some((Act::SunsetToggle, _))) {
                         // Right click on the sunset chip = swap auto/forced-night.
                         self.cycle_sunset_mode();
+                    } else if *button == BTN_RIGHT && matches!(hit, Some((Act::TimerToggle, _))) {
+                        // Right click on the timer chip = reset to the current preset.
+                        self.timer_reset();
                     } else if (*button == BTN_RIGHT || *button == BTN_MIDDLE)
                         && matches!(hit, Some((Act::PopupToggle("wx"), _)))
                     {
@@ -415,6 +421,9 @@ impl PointerHandler for App {
                                     &surf_id,
                                     rect,
                                 );
+                            }
+                            Act::TimerToggle => {
+                                self.timer_step_preset(if scroll_up { 1 } else { -1 });
                             }
                             _ => {}
                         }

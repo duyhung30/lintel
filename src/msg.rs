@@ -244,6 +244,39 @@ pub struct Toggles {
     pub sunset_night: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TimerPhase {
+    #[default]
+    Idle,
+    Running,
+    Paused,
+    Finished,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FocusTimer {
+    pub phase: TimerPhase,
+    pub remaining_s: u16,
+    pub preset_mins: u8,
+}
+
+impl FocusTimer {
+    pub fn new(mins: u8) -> Self {
+        let preset_mins = mins.clamp(1, 99);
+        Self { phase: TimerPhase::Idle, remaining_s: u16::from(preset_mins) * 60, preset_mins }
+    }
+
+    pub fn preset_secs(&self) -> u16 {
+        u16::from(self.preset_mins.clamp(1, 99)) * 60
+    }
+}
+
+impl Default for FocusTimer {
+    fn default() -> Self {
+        Self::new(25)
+    }
+}
+
 #[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Act {
@@ -267,6 +300,9 @@ pub enum Act {
     CaffeineToggle,
     /// Left click on the sunset chip: start/stop the gamma daemon.
     SunsetToggle,
+    TimerToggle,
+    TimerReset,
+    TimerStep(i8),
     /// A region of the control-centre panel (`src/control_center.rs`).
     Cc(crate::control_center::CcAct),
     #[cfg(feature = "tray")]
@@ -310,6 +346,7 @@ pub struct State {
     /// field per line (`dd` / `mm` / `yy`). Horizontal bars always show both, so this is inert
     /// there.
     pub clock_date: bool,
+    pub timer: FocusTimer,
     pub bat: Option<Bat>,
     pub cpu: Option<Cpu>,
     pub ram: Option<Ram>,

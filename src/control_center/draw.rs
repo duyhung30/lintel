@@ -673,6 +673,7 @@ mod tests {
             set: Settings::default(),
             clock: crate::msg::Clock::default(),
             clock_date: false,
+            timer: Default::default(),
             bat: Some(Bat { pct: 84, charging: true }),
             cpu: Some(crate::msg::Cpu { pct: 7 }),
             ram: None,

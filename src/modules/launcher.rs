@@ -83,6 +83,7 @@ mod tests {
             set,
             clock: Clock::default(),
             clock_date: false,
+            timer: Default::default(),
             bat: None,
             cpu: None,
             ram: None,

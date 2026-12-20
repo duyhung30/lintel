@@ -246,6 +246,7 @@ mod tests {
             set: Settings::default(),
             clock: Clock::default(),
             clock_date: false,
+            timer: Default::default(),
             bat: Some(bat),
             cpu: None,
             ram: None,

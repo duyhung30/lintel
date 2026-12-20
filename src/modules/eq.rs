@@ -173,6 +173,7 @@ mod tests {
             set: Settings::default(),
             clock: Clock::default(),
             clock_date: false,
+            timer: Default::default(),
             bat: None,
             cpu: Some(Cpu { pct: 50 }),
             ram: Some(Ram { pct: 50, used_mb: 8000, total_mb: 16000 }),

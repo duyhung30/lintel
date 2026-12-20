@@ -6,9 +6,10 @@ use super::App;
 use crate::{
     data::sysfs::{BacklightReader, CpuReader, MemReader, TempReader},
     layout::{
-        DIRTY_BACKLIGHT, DIRTY_CLOCK, DIRTY_CPU, DIRTY_EQ, DIRTY_RAM, DIRTY_TEMP, DIRTY_WEATHER,
+        DIRTY_BACKLIGHT, DIRTY_CLOCK, DIRTY_CPU, DIRTY_EQ, DIRTY_RAM, DIRTY_TEMP, DIRTY_TIMER,
+        DIRTY_WEATHER,
     },
-    msg::{Clock, Cpu, OsdKind},
+    msg::{Clock, Cpu, FocusTimer, OsdKind, TimerPhase},
 };
 
 impl App {
@@ -305,6 +306,155 @@ impl App {
             }
         }
     }
+
+    pub fn timer_toggle(&mut self) {
+        match self.st.timer.phase {
+            TimerPhase::Idle | TimerPhase::Paused => self.timer_start(),
+            TimerPhase::Running => self.timer_pause(),
+            TimerPhase::Finished => self.timer_reset(),
+        }
+    }
+
+    pub fn timer_start(&mut self) {
+        if self.st.timer.phase == TimerPhase::Running {
+            return;
+        }
+        if matches!(self.st.timer.phase, TimerPhase::Idle | TimerPhase::Finished)
+            || self.st.timer.remaining_s == 0
+        {
+            self.st.timer.remaining_s = self.st.timer.preset_secs();
+        }
+        self.st.timer.phase = TimerPhase::Running;
+        self.mark_module_dirty(DIRTY_TIMER);
+        if self.st.set.timer.dnd {
+            crate::spawn::detached(&["makoctl", "mode", "-a", "dnd"]);
+        }
+        self.sync_focus_timer();
+    }
+
+    pub fn timer_pause(&mut self) {
+        if self.st.timer.phase != TimerPhase::Running {
+            return;
+        }
+        self.st.timer.phase = TimerPhase::Paused;
+        self.mark_module_dirty(DIRTY_TIMER);
+        if self.st.set.timer.dnd {
+            crate::spawn::detached(&["makoctl", "mode", "-r", "dnd"]);
+        }
+        self.sync_focus_timer();
+    }
+
+    pub fn timer_reset(&mut self) {
+        let was_running = self.st.timer.phase == TimerPhase::Running;
+        let next = FocusTimer::new(self.st.timer.preset_mins);
+        if next != self.st.timer {
+            self.st.timer = next;
+            self.mark_module_dirty(DIRTY_TIMER);
+        }
+        if was_running && self.st.set.timer.dnd {
+            crate::spawn::detached(&["makoctl", "mode", "-r", "dnd"]);
+        }
+        self.sync_focus_timer();
+    }
+
+    pub fn timer_set_mins(&mut self, mins: u8) {
+        let mins = mins.clamp(1, 99);
+        let was_running = self.st.timer.phase == TimerPhase::Running;
+        let next = FocusTimer {
+            phase: TimerPhase::Paused,
+            remaining_s: u16::from(mins) * 60,
+            preset_mins: mins,
+        };
+        if next != self.st.timer {
+            self.st.timer = next;
+            self.mark_module_dirty(DIRTY_TIMER);
+        }
+        if was_running && self.st.set.timer.dnd {
+            crate::spawn::detached(&["makoctl", "mode", "-r", "dnd"]);
+        }
+        self.sync_focus_timer();
+    }
+
+    pub fn timer_step_preset(&mut self, delta: i8) {
+        if delta == 0 {
+            return;
+        }
+        let next = crate::modules::timer::step_preset_mins(self.st.timer.preset_mins, delta);
+        self.timer_set_mins(next);
+    }
+
+    /// Zero idle wakeups: arm the 1s timer only while `Running`, and remove it immediately on
+    /// pause, reset, or completion.
+    pub fn sync_focus_timer(&mut self) {
+        if self.st.timer.phase == TimerPhase::Running {
+            if self.timer_token.is_none() {
+                let timer = Timer::from_duration(Duration::from_secs(1));
+                match self.loop_handle.insert_source(timer, |_, _, app| {
+                    if app.tick_focus_timer() {
+                        TimeoutAction::ToDuration(Duration::from_secs(1))
+                    } else {
+                        app.timer_token = None;
+                        TimeoutAction::Drop
+                    }
+                }) {
+                    Ok(tok) => self.timer_token = Some(tok),
+                    Err(err) => eprintln!("lintel: failed to insert focus timer: {err}"),
+                }
+            }
+        } else if let Some(tok) = self.timer_token.take() {
+            self.loop_handle.remove(tok);
+        }
+    }
+
+    pub fn tick_focus_timer(&mut self) -> bool {
+        let was_running = self.st.timer.phase == TimerPhase::Running;
+        if !was_running {
+            return false;
+        }
+        let finished = advance_focus_timer(&mut self.st.timer);
+        self.mark_module_dirty(DIRTY_TIMER);
+        if finished {
+            if self.st.set.timer.dnd {
+                crate::spawn::detached(&["makoctl", "mode", "-r", "dnd"]);
+            }
+            if self.st.set.timer.notify {
+                crate::spawn::detached(&["notify-send", "lintel", "Focus session complete"]);
+            }
+            false
+        } else {
+            true
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn timer_summary(&self) -> String {
+        let t = self.st.timer;
+        match t.phase {
+            TimerPhase::Idle => format!("timer idle {}m", t.preset_mins),
+            TimerPhase::Running => {
+                format!("timer running {:02}:{:02}", t.remaining_s / 60, t.remaining_s % 60)
+            }
+            TimerPhase::Paused => {
+                format!("timer paused {:02}:{:02}", t.remaining_s / 60, t.remaining_s % 60)
+            }
+            TimerPhase::Finished => "timer finished".to_string(),
+        }
+    }
+}
+
+/// Advance a running timer by one second. Returns `true` when it reaches `Finished`.
+fn advance_focus_timer(timer: &mut FocusTimer) -> bool {
+    if timer.phase != TimerPhase::Running {
+        return false;
+    }
+    if timer.remaining_s <= 1 {
+        timer.remaining_s = 0;
+        timer.phase = TimerPhase::Finished;
+        true
+    } else {
+        timer.remaining_s -= 1;
+        false
+    }
 }
 
 /// Periodic weather refresh interval; `0` disables automatic polling while keeping startup and
@@ -323,5 +473,37 @@ mod tests {
         assert_eq!(weather_refresh_delay(1), Some(Duration::from_secs(60)));
         assert_eq!(weather_refresh_delay(15), Some(Duration::from_secs(900)));
         assert_eq!(weather_refresh_delay(u64::MAX), Some(Duration::from_secs(u64::MAX)));
+    }
+
+    #[test]
+    fn advance_focus_timer_counts_down_to_finished() {
+        let mut t = FocusTimer { phase: TimerPhase::Running, remaining_s: 2, preset_mins: 1 };
+        assert!(!advance_focus_timer(&mut t));
+        assert_eq!(t.phase, TimerPhase::Running);
+        assert_eq!(t.remaining_s, 1);
+
+        assert!(advance_focus_timer(&mut t));
+        assert_eq!(t.phase, TimerPhase::Finished);
+        assert_eq!(t.remaining_s, 0);
+
+        // Once finished, further ticks are no-ops.
+        assert!(!advance_focus_timer(&mut t));
+        assert_eq!(t.phase, TimerPhase::Finished);
+        assert_eq!(t.remaining_s, 0);
+
+        // Idle/paused timers never advance.
+        let mut paused = FocusTimer { phase: TimerPhase::Paused, remaining_s: 10, preset_mins: 1 };
+        assert!(!advance_focus_timer(&mut paused));
+        assert_eq!(paused.remaining_s, 10);
+    }
+
+    #[test]
+    fn preset_step_helper_matches_module_table() {
+        use crate::modules::timer::{step_preset_mins, PRESETS_MINS};
+        assert_eq!(PRESETS_MINS, [5, 10, 15, 25, 45, 50]);
+        assert_eq!(step_preset_mins(25, 1), 45);
+        assert_eq!(step_preset_mins(25, -1), 15);
+        assert_eq!(step_preset_mins(5, -1), 5);
+        assert_eq!(step_preset_mins(50, 1), 50);
     }
 }

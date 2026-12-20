@@ -163,6 +163,7 @@ fn fixture_state(set: Settings) -> State {
         set,
         clock: Clock { year: 2026, month: 11, day: 13, weekday: 5, h: 0, m: 21, s: 0 },
         clock_date: false,
+        timer: Default::default(),
         bat: Some(Bat { pct: 84, charging: false }),
         cpu: Some(Cpu { pct: 1 }),
         ram: Some(Ram { pct: 13, used_mb: 4200, total_mb: 31744 }),

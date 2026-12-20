@@ -225,6 +225,20 @@ impl SunsetCfg {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct TimerCfg {
+    pub default_mins: u8,
+    pub dnd: bool,
+    pub notify: bool,
+}
+
+impl Default for TimerCfg {
+    fn default() -> Self {
+        Self { default_mins: 25, dnd: false, notify: true }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -255,6 +269,7 @@ pub struct Settings {
     pub popup: HashMap<String, String>,
     pub weather: WeatherCfg,
     pub sunset: SunsetCfg,
+    pub timer: TimerCfg,
 }
 
 impl Default for Settings {
@@ -293,6 +308,7 @@ impl Default for Settings {
                 "sep".to_string(),
                 "caffeine".to_string(),
                 "sunset".to_string(),
+                "timer".to_string(),
                 "sep".to_string(),
                 "eq".to_string(),
                 "sep".to_string(),
@@ -313,6 +329,7 @@ impl Default for Settings {
             theme: Theme::default(),
             weather: WeatherCfg::default(),
             sunset: SunsetCfg::default(),
+            timer: TimerCfg::default(),
             popup,
         }
     }
@@ -755,6 +772,7 @@ mod tests {
                 "sep",
                 "caffeine",
                 "sunset",
+                "timer",
                 "sep",
                 "eq",
                 "sep",
@@ -764,8 +782,10 @@ mod tests {
             ]
         );
         assert_eq!(s.sunset, SunsetCfg::default());
+        assert_eq!(s.timer, TimerCfg::default());
         assert!(s.has_module("caffeine"));
         assert!(s.has_module("sunset"));
+        assert!(s.has_module("timer"));
         assert_eq!(s.popup.get("vol").map(String::as_str), Some("sound"));
         assert_eq!(s.popup.get("bat").map(String::as_str), Some("cc"));
         assert_eq!(s.popup.get("power").map(String::as_str), Some("cc"));

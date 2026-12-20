@@ -167,6 +167,7 @@ mod tests {
             set: Settings::default(),
             clock: Clock { year: 2026, month: 12, day: 17, weekday: 3, h: 21, m: 15, s: 0 },
             clock_date: false,
+            timer: Default::default(),
             bat: None,
             cpu: None,
             ram: None,

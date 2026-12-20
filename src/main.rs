@@ -109,10 +109,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         sys_hist.push_temp(t.celsius);
     }
 
+    let default_timer_mins = set.timer.default_mins;
     let mut st = State {
         set,
         clock: Clock::now(),
         clock_date: false,
+        timer: crate::msg::FocusTimer::new(default_timer_mins),
         bat,
         cpu: None,
         ram,
@@ -202,6 +204,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         sunset_child: None,
         sunset_token: None,
         clock_token: None,
+        timer_token: None,
         sys_token: None,
         bl_token: None,
         bl_refresh_token: None,
