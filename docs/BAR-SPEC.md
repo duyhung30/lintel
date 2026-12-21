@@ -93,7 +93,8 @@ src/
 ├── font.rs            Built-in 3x5 pixel ASCII font + optional ab_glyph TTF flat-arena LRU (<= 1 MB)
 ├── layout.rs          horizontal & vertical two-pass measure & draw, separator pruning, DIRTY_* bits
 ├── zones.rs           Zones: per-surface slot-indexed Vec<(usize, Rect, Act)>, hit(x, y), find_rect
-├── popup.rs           xdg_popup sizing, uniform xdg_positioner, cal / sys / sound / wx popup UI
+├── popup/             xdg_popup sizing, uniform xdg_positioner, aligned_anchor;
+│                      mod.rs (dispatch/placement), cal.rs, sys.rs, sound.rs, wx.rs, tray_menu.rs
 ├── control_center/    `cc` panel (296x425 / 373 w/o MPRIS), split from former control_center.rs
 │   ├── mod.rs         re-exports, PowerProfile/CcAct/ChargeStatus/CcBatt/CcMedia/CcProbe/CcData/demo()
 │   ├── telemetry.rs   CcReader (/proc/uptime + sysfs battery, read_into in-place diffing)
@@ -114,7 +115,8 @@ src/
 │   ├── hyprland.rs    .socket.sock init/commands + non-blocking .socket2.sock stream
 │   ├── sysfs.rs       pre-opened FDs + pread() (Bat, Cpu, Mem, Temp, Backlight) + netlink UeventWatch
 │   ├── vol.rs         libpulse-binding subscribe + sink/volume control (fallback: pactl + wpctl)
-│   └── tray.rs        (cfg feature = "tray") lazy StatusNotifierWatcher + dbusmenu + 16x16 ARGB
+│   └── tray/          (cfg feature = "tray") SNI tray: mod.rs (controller, Properties.GetAll,
+│                      ARGB downscale), watcher.rs (eager watcher + tray_lazy), dbusmenu.rs
 └── modules/
     ├── mod.rs         Module trait, StackStr<N>, pill/toggle helpers, popup_action_for, dispatch table
     ├── launcher.rs    logo button (7x7/8x8/9x9/11x11 marks), spawns launcher_cmd

@@ -1,7 +1,7 @@
 # Tiến độ dự án `lintel` & Đối chiếu `BAR-SPEC.md`
 
 - **Cập nhật lần cuối**: 2026-12-21
-- **Commit mới nhất đã kiểm chứng**: `2242b47` (nhánh `main`), tài liệu đồng bộ `8eef441`
+- **Commit mới nhất đã kiểm chứng**: `f3ef04b` (nhánh `main`), sau đợt tách file `4197ee7` / `f3ef04b`
 - **Tài liệu thiết kế đối chiếu**: [BAR-SPEC.md](BAR-SPEC.md), [AGENTS.md](../AGENTS.md)
 
 ---
@@ -84,9 +84,18 @@ Toàn bộ **8 bước nền tảng** trong [BAR-SPEC.md](BAR-SPEC.md), đợt *
 | `2242b47` | Watcher SNI eager mặc định (`start_tray_watcher()` sau `Signals::new`): chỉ theo dõi danh sách đăng ký khi drawer đóng, không `Properties.GetAll`/decode pixmap/`WorkerMsg`; `tray_lazy: true` khôi phục vòng đời open/close cũ. Fetch mọi applet đồng thời (`std::thread::scope`, `METHOD_TIMEOUT = 500 ms`), stream `WorkerMsg::TrayItem` rồi chốt bằng `WorkerMsg::Tray`; một `Properties.GetAll` mỗi item (`org.kde` rồi `org.ayatana`) với fallback `Get` từng property và lọc `should_include_sni` trước khi downscale. `NewIcon`/`NewStatus`/`NewTitle` → `TrayCmd::RefreshOne` cho đúng slot (coalesce bằng `try_recv`). Chuột phải mở panel `com.canonical.dbusmenu` (`GetLayout`, submenu drill-down, checkmark, separator, bỏ mnemonic), trái `Activate`, giữa `SecondaryActivate`, bánh xe `Scroll`; giữ press-serial của chuột phải để `xdg_popup::grab` không bị từ chối. Giải mã `IconPixmap` theo thứ tự byte native (ARGB32), applet art `2×` (`APPLET_SZ = 16`, `9×9` → `18×18`), popup applet qua `aligned_anchor` giữ `POPUP_GAP = 8 px` |
 | `8eef441` | Đồng bộ [AGENTS.md](../AGENTS.md), [README.md](../README.md), [docs/BAR-SPEC.md](BAR-SPEC.md), [config.example.json](../config.example.json): watcher eager + `tray_lazy`, `TrayMenu`/`TrayMenuEntry`, invariant `APPLET_SZ = 16`/`2×`, vòng lặp `calloop` và bảng nguồn `Tray` |
 
+### Giai đoạn 8 — Tách file lớn (`4197ee7` → `f3ef04b`)
+
+| Commit | Nội dung chính |
+| --- | --- |
+| `4197ee7` | `src/data/tray.rs` (~1.700 dòng) → `src/data/tray/{mod,watcher,dbusmenu}.rs`: `mod.rs` giữ `TrayController`/`TrayFilter` và lớp fetch + parse property, `watcher.rs` giữ registry/refresh dispatch, `dbusmenu.rs` giữ `GetLayout` + dựng `TrayMenuEntry`. Public path không đổi (`resolve_registered_item` re-export), 12 test giữ nguyên. |
+| `f3ef04b` | `src/popup.rs` (~1.500 dòng) → `src/popup/{mod,cal,sys,sound,wx,tray_menu}.rs`: `mod.rs` giữ `popup_size`/`draw_popup` dispatch cùng `build_positioner`/`aligned_anchor`/`fit_label`, mỗi panel một file. Public path không đổi, 12 test giữ nguyên. |
+
+Kiểm chứng sau khi merge: `cargo test` **186** / `--no-default-features` **160**, clippy `-D warnings` cả hai feature set, `cargo build --release`; `--shot` bar + `cal/sys/sound/wx/cc` cho ra PNG **byte-identical** so với trước khi tách; bar live `Pss 4912 kB` / `Threads 7`, `SIGTERM` exit 0.
+
 ---
 
-## 3. Trạng thái kiểm thử & số liệu thực tế (tại `2242b47`, tài liệu `8eef441`)
+## 3. Trạng thái kiểm thử & số liệu thực tế (tại `f3ef04b`)
 
 ### Đã kiểm chứng tự động & live trên `niri`
 

@@ -51,7 +51,9 @@ src/
 ├── icons.rs             1-bit pixel bitmaps (12x12 Icon1Bit, 7x7 logos, 9x9 WMO weather/12x7 battery/13x7 IME u16 rows)
 ├── layout.rs            Two-pass bar layout, group clamping, DIRTY_* bits, try_partial_redraw()
 ├── zones.rs             Per-surface slot-indexed click/hover hit rects (Vec<(usize, Rect, Act)>)
-├── popup.rs             xdg_popup sizing, xdg_positioner, cal / sys (20-sample sparklines) / sound / wx
+├── popup/               xdg_popup sizing, xdg_positioner, aligned_anchor; one file per panel —
+│                        mod.rs (dispatch + placement), cal.rs, sys.rs (20-sample sparklines),
+│                        sound.rs, wx.rs, tray_menu.rs (#[cfg(feature = "tray")])
 ├── control_center/      `cc` panel (296x425 / 373 w/o MPRIS), split from former control_center.rs
 │   ├── mod.rs           Public re-exports, PowerProfile/CcAct/ChargeStatus/CcBatt/CcMedia/CcProbe/CcData/demo()
 │   ├── telemetry.rs     Pre-opened /proc/uptime + sysfs battery CcReader (read_into in-place diffing)
@@ -74,8 +76,9 @@ src/
 │   ├── hyprland.rs      .socket.sock init + non-blocking .socket2.sock stream
 │   ├── sysfs.rs         Pre-opened FDs + pread() (Bat, Cpu, Mem, Temp, Backlight) + netlink UeventWatch
 │   ├── vol.rs           libpulse-binding event client (or pactl subscribe + wpctl fallback)
-│   └── tray.rs          #[cfg(feature = "tray")] zbus SNI watcher (eager, `tray_lazy` opt-out) +
-│                        parallel `Properties.GetAll` + com.canonical.dbusmenu + 16x16 ARGB
+│   └── tray/            #[cfg(feature = "tray")] SNI tray: mod.rs (TrayController, parallel
+│                        `Properties.GetAll`, ARGB downscale), watcher.rs (eager registry, refresh
+│                        dispatch, `tray_lazy` opt-out), dbusmenu.rs (`GetLayout` → `TrayMenuEntry`)
 └── modules/
     ├── mod.rs           Module trait, StackStr<N>, segmented meter helpers, module dispatch table
     ├── launcher.rs      "launcher" — logo button (7x7 `[u8;7]` mark or 9x9/11x11 `[u16;N]` art), spawns launcher_cmd on click
@@ -208,7 +211,7 @@ src/
 - The four L-shaped corner notches are always `border` on every surface (OSD and `wx` panel): one shared dark grey that never brightens with mute/boost state and never outshines the frame.
 - `osd::osd_icon` must stay in sync with the bar: `vol::pick_vol_icon_pct` and `backlight::pick_bl_icon` (same thresholds as the modules), so the OSD icon always matches the bar icon.
 
-### Working on the Weather Pill & Panel (`src/weather.rs`, `src/modules/weather.rs`, `popup.rs`)
+### Working on the Weather Pill & Panel (`src/weather.rs`, `src/modules/weather.rs`, `src/popup/wx.rs`)
 
 - Data: Open-Meteo JSON fetched by a **one-shot** worker thread that shells out to `curl -fsS --max-time 8` (`LC_ALL=C`). No HTTP/TLS crate is added, nothing runs on the main thread, and the raw body is dropped right after `parse()` fills a `Copy` `WeatherSnapshot`. If a field is missing the parser substitutes a neutral default instead of failing.
 - Polling: `App::request_weather` + `schedule_weather` arm a `calloop::timer::Timer` every `weather.refresh_mins` (`weather_refresh_delay(0)` returns `None`, disabling automatic periodic and backoff polling while keeping startup and manual refreshes working); a right/middle click on the pill forces an immediate refetch (`wx_inflight` / `wx_token` guard against stacking workers). Without any cached snapshot (and `refresh_mins > 0`) a failure backs off `30s → 120s → 300s` and the pill shows `--°`; with a cache the last numbers stay and `offline = true` turns the header into `OFFLINE` (`theme.err`).
@@ -344,8 +347,11 @@ src/
   `synthetic_anchor()` on the bar's inner edge when that module is not configured. A failed bind
   logs once and the bar runs on without IPC — never fatal.
 
-### Adding or Modifying Popups (`src/popup.rs`)
+### Adding or Modifying Popups (`src/popup/`)
 
+- Each panel owns a file (`src/popup/{cal,sys,sound,wx,tray_menu}.rs`); shared sizing, placement
+  (`build_positioner`, `aligned_anchor`) and the `popup_size`/`draw_popup` dispatch stay in
+  `src/popup/mod.rs`.
 - Panel kinds are `msg::PopupKind`. A new panel goes into the enum plus `ALL`, `as_str` and
   `parse`; `popup_size`, `draw_popup`, the socket grammar and `--popup` all match on the enum, so
   the compiler lists every site that must know about it.
