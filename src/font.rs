@@ -816,15 +816,127 @@ mod tests {
     }
 
     #[cfg(feature = "ttf")]
+    fn empty_ttf_fonts() -> TtfFonts {
+        TtfFonts {
+            fonts: Vec::new(),
+            arena: Vec::new(),
+            live_bytes: 0,
+            entries: HashMap::with_capacity(MAX_GLYPHS),
+            compact_scratch: Vec::with_capacity(MAX_GLYPHS),
+            raster_scratch: Vec::new(),
+            tick: 0,
+        }
+    }
+
+    #[cfg(feature = "ttf")]
+    fn find_any_system_ttf() -> Option<String> {
+        fn scan(dir: &std::path::Path, depth: u8) -> Option<String> {
+            if depth == 0 {
+                return None;
+            }
+            let entries = fs::read_dir(dir).ok()?;
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    if let Some(found) = scan(&path, depth - 1) {
+                        return Some(found);
+                    }
+                } else if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("ttf")) {
+                    let s = path.to_string_lossy().into_owned();
+                    if try_load_font(&s).is_some() {
+                        return Some(s);
+                    }
+                }
+            }
+            None
+        }
+
+        for &fb in FALLBACK_FONT_PATHS {
+            if try_load_font(fb).is_some() {
+                return Some(fb.to_string());
+            }
+        }
+        scan(std::path::Path::new("/usr/share/fonts"), 4)
+    }
+
+    #[cfg(feature = "ttf")]
     #[test]
-    fn load_from_settings_selects_builtin_or_ttf_and_enforces_lru_caps() {
+    fn ttf_lru_eviction_and_arena_compaction_enforce_caps() {
+        let key_for =
+            |i: usize| GlyphKey { font_idx: 0, glyph_id: i as u16, px_size: 16, crisp: false };
+
+        // 1. Glyph-count cap (MAX_GLYPHS = 512).
+        let mut ttf = empty_ttf_fonts();
+        let count = MAX_GLYPHS + 32;
+        for i in 0..count {
+            let needed = 64usize;
+            ttf.evict_for(needed);
+            let offset = ttf.arena.len();
+            ttf.arena.resize(offset + needed, (i % 251) as u8);
+            ttf.live_bytes += needed;
+            ttf.entries.insert(
+                key_for(i),
+                GlyphEntry {
+                    offset,
+                    len: needed,
+                    w: 8,
+                    h: 8,
+                    bearing_x: 0,
+                    bearing_y: 0,
+                    last_used: i as u64 + 1,
+                },
+            );
+        }
+        assert_eq!(ttf.entries.len(), MAX_GLYPHS);
+        assert!(ttf.arena.len() <= MAX_ARENA_BYTES);
+        assert!(!ttf.entries.contains_key(&key_for(0)));
+        assert!(ttf.entries.contains_key(&key_for(count - 1)));
+
+        // 2. Arena byte cap (MAX_ARENA_BYTES = 1 MB) and compact_arena() data integrity.
+        let mut ttf = empty_ttf_fonts();
+        let chunk_len = 64 * 1024;
+        for i in 0..24 {
+            let sentinel = (i + 1) as u8;
+            ttf.evict_for(chunk_len);
+            let offset = ttf.arena.len();
+            ttf.arena.resize(offset + chunk_len, sentinel);
+            ttf.live_bytes += chunk_len;
+            ttf.entries.insert(
+                key_for(i),
+                GlyphEntry {
+                    offset,
+                    len: chunk_len,
+                    w: 256,
+                    h: 256,
+                    bearing_x: 0,
+                    bearing_y: 0,
+                    last_used: i as u64 + 1,
+                },
+            );
+            assert!(ttf.entries.len() <= MAX_GLYPHS);
+            assert!(ttf.live_bytes <= MAX_ARENA_BYTES);
+            assert!(ttf.arena.len() <= MAX_ARENA_BYTES);
+            for (&k, &entry) in &ttf.entries {
+                let expected = (k.glyph_id + 1) as u8;
+                let slice = &ttf.arena[entry.offset..entry.offset + entry.len];
+                assert!(slice.iter().all(|&b| b == expected));
+            }
+        }
+    }
+
+    #[cfg(feature = "ttf")]
+    #[test]
+    fn load_from_settings_selects_builtin_or_any_installed_ttf() {
         let builtin = Fonts::load_from_settings(&Settings::default());
         assert!(matches!(builtin.backend, FontBackend::Builtin3x5));
 
-        let ttf_set = Settings::from_json_str(
-            r#"{"font_path":"/usr/share/fonts/TTF/DejaVuSansMono.ttf","pixel_font":false}"#,
-        )
-        .unwrap();
+        let Some(font_path) = find_any_system_ttf() else {
+            return;
+        };
+        let path_json = serde_json::to_string(&font_path).unwrap();
+        let ttf_set =
+            Settings::from_json_str(&format!(r#"{{"font_path":{path_json},"pixel_font":false}}"#))
+                .unwrap();
         let mut fonts = Fonts::load_from_settings(&ttf_set);
         let FontBackend::Ttf(ttf) = &mut fonts.backend else {
             panic!("expected TTF backend");
@@ -842,12 +954,7 @@ mod tests {
         let drawn_w = ttf.draw_text(&mut cv, text, 4, 4 + ascent, 14, false, 0xFFFF_FFFF);
         assert_eq!(drawn_w, expected_w);
 
-        // Enforce <= 512 entries & <= 1 MB arena budget across many rasterizations
-        for size in [10u32, 16, 22, 28, 34, 40, 46, 52, 58, 64] {
-            let line = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#$%^&*()";
-            ttf.draw_text(&mut cv, line, 0, 24, size, false, 0xFFFF_FFFF);
-            assert!(ttf.entries.len() <= MAX_GLYPHS);
-            assert!(ttf.arena.len() <= MAX_ARENA_BYTES);
-        }
+        assert!(ttf.entries.len() <= MAX_GLYPHS);
+        assert!(ttf.arena.len() <= MAX_ARENA_BYTES);
     }
 }
