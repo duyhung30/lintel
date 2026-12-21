@@ -93,6 +93,20 @@ Toàn bộ **8 bước nền tảng** trong [BAR-SPEC.md](BAR-SPEC.md), đợt *
 
 Kiểm chứng sau khi merge: `cargo test` **186** / `--no-default-features` **160**, clippy `-D warnings` cả hai feature set, `cargo build --release`; `--shot` bar + `cal/sys/sound/wx/cc` cho ra PNG **byte-identical** so với trước khi tách; bar live `Pss 4912 kB` / `Threads 7`, `SIGTERM` exit 0.
 
+### Giai đoạn 9 — Media pill MPRIS (`media`, `mpris`) — chưa commit
+
+| Hạng mục | Nội dung |
+| --- | --- |
+| Feature | `mpris = ["dep:zbus"]`, nằm trong `default` cùng `pulse`/`ttf`/`tray`; `zbus` dùng chung với `tray` |
+| Worker | `src/data/mpris.rs`: session thread + hai watch thread, mỗi thread một match rule (`NameOwnerChanged`, `PropertiesChanged` tại `/org/mpris/MediaPlayer2`); registry map well-known name ↔ unique owner, chọn player theo `Playing` mới nhất rồi `Paused` có nội dung; lệnh `PlayPause`/`Next`/`Previous`/`CyclePlayer`/`UpdateIgnore`/`Close` |
+| Module | `src/modules/media.rs`: pill `22px` (glyph 16px + `Artist - Title`, cắt theo `char` với `..`, `StackStr<128>`), chip `22x22` cho bar dọc, `measure = 0` khi không có player; zone `Act::MediaPlayPause` |
+| Panel | `PopupKind::Media` (`src/popup/media.rs`, 240x96): header trạng thái + `‹ player ›` (zone cycle khi >1 player), title/artist truncate, 3 nút prev/play-pause/next; mở bằng chuột phải trên pill (hoặc `lintel popup media`, neo vào zone pill), refresh khi state đổi |
+| Tương tác | trái = play/pause; phải = `popup.media` nếu cấu hình, ngược lại cycle khi >1 player, ngược lại `cc` (anchor qua `aligned_anchor`, lưu press-serial); wheel = prev/next với cooldown 250ms |
+| IPC | `lintel media [play-pause|next|prev|cycle]` (bare = status), field `media` trong `status` JSON |
+| Config | `media.max_chars` (clamp 8..=80), `media.show_artist`, `media.ignore` (substring không phân biệt hoa thường trên bus name/identity) |
+
+Kiểm chứng: `cargo test` **208** (default), **162** (`--no-default-features`), **183** (`--features mpris`), **186** (`--features tray`); `cargo clippy --all-targets -D warnings` sạch ở cả 4 bộ; `cargo build --release`. Live (config tạm, `LINTEL_SOCKET=/tmp/mpris-test.sock`): reload khi có player Chromium đang phát → `lintel media` trả `media playing: Saturday Night Live - Variety's Actors on Actors - SNL`, `status.media` có `bus/identity/status/title/artist/players`; thêm `ignore` → `media none` và pill biến mất; `Pss 4803 kB` / `Threads 8` khi chỉ có `media` + clock + vol; `quit` sạch (log `bye`, không process sót). `--shot` bar ngang/dọc render pill đúng; `--shot --popup media` render panel 240x96. Live với fake player: panel neo dưới pill, đổi `PLAYING`→`PAUSED` theo `PropertiesChanged`, `NO PLAYER` sau khi player thoát (ảnh chụp từng trạng thái).
+
 ---
 
 ## 3. Trạng thái kiểm thử & số liệu thực tế (tại `f3ef04b`)

@@ -15,10 +15,11 @@
 - `weather` pill (`54x22` framed box, `9x9` icon at `2x` + `NN°`) fed by Open-Meteo, with a `280x266` `wx` panel (header / hero / HUM-WIND-RAIN / 5 hourly / 3 daily min-max rows). Every popup (including `wx` and `cc`) is centred on its trigger and clears the bar by `POPUP_GAP = 8 px`.
 - Clickable toggle chips (`caffeine` via `zwp_idle_inhibit_manager_v1` with multi-output rebind; `sunset` owning a `wlsunset` child cleanly terminated on bar exit via bounded `SIGTERM`). Both send synchronous desktop notifications (`notify-send -a lintel -t 2000 -h string:x-canonical-private-synchronous:<tag>` via `spawn::detached`) on toggle and active `sunset` forced-night mode change (silent on `App::shutdown()`).
 - Focus/Pomodoro timer (`timer`): `22x22` chip when idle, framed `MM:SS` pill while running/paused/finished (left = start/pause, right = reset, wheel = preset), zero idle wakeups (1s timer armed only while `Running`), optional `makoctl` DND + `notify-send` on finish.
-- Control socket IPC (`$XDG_RUNTIME_DIR/lintel-$WAYLAND_DISPLAY.sock` or `LINTEL_SOCKET`) and `lintel <command>` CLI (`ping`, `version`, `status`, `reload`, `clock-date`, `popup`, `vol`, `bl`, `bar`, `tray`, `weather`, `caffeine`, `sunset`, `sunset-night`, `timer`, `quit`; boolean commands also accept `toggle`).
+- MPRIS media pill (`media`, `feature = "mpris"`): signal-only `zbus` worker (no `playerctl`, no polling) showing `Artist - Title`, cut to `media.max_chars`; left = play/pause, right = `media` panel (prev / play-pause / next, header cycles players; `popup.media` can remap it), wheel = prev/next (250ms debounce). Collapses to `0px` when nothing is playing or paused.
+- Control socket IPC (`$XDG_RUNTIME_DIR/lintel-$WAYLAND_DISPLAY.sock` or `LINTEL_SOCKET`) and `lintel <command>` CLI (`ping`, `version`, `status`, `reload`, `clock-date`, `popup`, `vol`, `bl`, `bar`, `tray`, `weather`, `caffeine`, `sunset`, `sunset-night`, `timer`, `media`, `quit`; boolean commands also accept `toggle`).
 - Edge-rail OSD (`SKind::Osd`, `50x216`) via `zwlr_layer_surface_v1` (`Overlay`, anchored right, margin 16, click-through) showing volume **and** backlight changes (volume suppressed while `sound` is open; backlight suppressed while `cc` is open), auto-dismissed via timer.
 - Auto-detect compositor (`NIRI_SOCKET` → niri, `HYPRLAND_INSTANCE_SIGNATURE` → Hyprland) behind a unified `CompositorBackend`.
-- Core modules declared by config (`launcher`, `sep`, `ws`, `title`, `weather`, `clock`, `caffeine`, `sunset`, `timer`, `cpu`, `ram`, `temp`, `eq`, `vol`, `backlight`, `bat`/`power`) + optional `tray` (`feature = "tray"`); two-pass runtime layout (no hardcoded pixel positions).
+- Core modules declared by config (`launcher`, `sep`, `ws`, `title`, `weather`, `clock`, `caffeine`, `sunset`, `timer`, `cpu`, `ram`, `temp`, `eq`, `vol`, `backlight`, `bat`/`power`) + optional `tray` (`feature = "tray"`) and `media` (`feature = "mpris"`); two-pass runtime layout (no hardcoded pixel positions).
 - Built-in `3x5` pixel ASCII font (`pixel3x5`) plus optional direct `.ttf`/`.otf` font loading (`feature = "ttf"`, `font_fallbacks`) and built-in 1-bit pixel icons compiled in `.rodata` (`src/icons.rs`).
 - Integer HiDPI scaling (`wl_output.scale`).
 - 100% event-driven main loop (`calloop`); UI thread never blocks on subprocesses or slow I/O. Kernel `NETLINK_KOBJECT_UEVENT` drives immediate battery and backlight updates (with timer fallbacks if netlink is unavailable).
@@ -52,10 +53,11 @@ zbus = { version = "5", default-features = false, features = ["async-io", "block
 image = { version = "0.25", default-features = false, features = ["png"], optional = true }
 
 [features]
-default = ["pulse", "ttf", "tray"]
+default = ["pulse", "ttf", "tray", "mpris"]
 pulse = ["dep:libpulse-binding"]
 ttf = ["dep:ab_glyph"]
 tray = ["dep:zbus"]
+mpris = ["dep:zbus"]
 icons = ["dep:image"]
 
 [profile.release]
@@ -94,7 +96,8 @@ src/
 ├── layout.rs          horizontal & vertical two-pass measure & draw, separator pruning, DIRTY_* bits
 ├── zones.rs           Zones: per-surface slot-indexed Vec<(usize, Rect, Act)>, hit(x, y), find_rect
 ├── popup/             xdg_popup sizing, uniform xdg_positioner, aligned_anchor;
-│                      mod.rs (dispatch/placement), cal.rs, sys.rs, sound.rs, wx.rs, tray_menu.rs
+│                      mod.rs (dispatch/placement), cal.rs, sys.rs, sound.rs, wx.rs, media.rs,
+│                      tray_menu.rs
 ├── control_center/    `cc` panel (296x425 / 373 w/o MPRIS), split from former control_center.rs
 │   ├── mod.rs         re-exports, PowerProfile/CcAct/ChargeStatus/CcBatt/CcMedia/CcProbe/CcData/demo()
 │   ├── telemetry.rs   CcReader (/proc/uptime + sysfs battery, read_into in-place diffing)
@@ -104,7 +107,7 @@ src/
 ├── input.rs           pointer_frame (press_serial, slider drag), keyboard (Esc), wheel, cursor shape
 ├── ipc.rs             Control socket protocol (parse, Cmd, USAGE), path rule, non-blocking Client
 ├── cli.rs             `lintel <command>` argv -> canonical request line -> reply -> exit code
-├── msg.rs             State, WorkerMsg, VolCmd, Act, PopupKind, Clock, FocusTimer/TimerPhase, Bat/Cpu/Ram/Temp/Backlight/Vol/Toggles
+├── msg.rs             State, WorkerMsg, VolCmd, Act, PopupKind, Clock, FocusTimer/TimerPhase, MediaState/PlaybackStatus, Bat/Cpu/Ram/Temp/Backlight/Vol/Toggles
 ├── config.rs          Settings & Theme (JSON), Settings::try_load/from_json_str (bad reload keeps running config), font finder, directory inotify hot-reload, mix()
 ├── weather.rs         Open-Meteo fixed-size snapshot, `curl` worker thread, WMO code mapping
 ├── shot.rs            --shot offline fixture renderer + minimal zero-dep PNG writer
@@ -115,8 +118,10 @@ src/
 │   ├── hyprland.rs    .socket.sock init/commands + non-blocking .socket2.sock stream
 │   ├── sysfs.rs       pre-opened FDs + pread() (Bat, Cpu, Mem, Temp, Backlight) + netlink UeventWatch
 │   ├── vol.rs         libpulse-binding subscribe + sink/volume control (fallback: pactl + wpctl)
-│   └── tray/          (cfg feature = "tray") SNI tray: mod.rs (controller, Properties.GetAll,
-│                      ARGB downscale), watcher.rs (eager watcher + tray_lazy), dbusmenu.rs
+│   ├── tray/          (cfg feature = "tray") SNI tray: mod.rs (controller, Properties.GetAll,
+│   │                  ARGB downscale), watcher.rs (eager watcher + tray_lazy), dbusmenu.rs
+│   └── mpris.rs       (cfg feature = "mpris") signal-only MPRIS2 session: player registry,
+│                      selection/cycle, PlayPause/Next/Previous
 └── modules/
     ├── mod.rs         Module trait, StackStr<N>, pill/toggle helpers, popup_action_for, dispatch table
     ├── launcher.rs    logo button (7x7/8x8/9x9/11x11 marks), spawns launcher_cmd
@@ -133,6 +138,7 @@ src/
     ├── caffeine.rs    22x22 idle-inhibitor toggle chip
     ├── sunset.rs      22x22 wlsunset toggle chip (right-click forced night)
     ├── timer.rs       22x22 Pomodoro chip when idle, framed MM:SS pill while running/paused/finished (left start/pause, right reset, wheel preset)
+    ├── media.rs       (cfg feature = "mpris") framed playback pill / vertical toggle chip; 0px without a player
     ├── vol.rs         9x9@2x speaker pill + XX%
     ├── backlight.rs   3-tier 9x9@2x sun pill + XX%
     └── bat.rs         48x22 inline-fill battery ("bat" / "power"), split-colour label
@@ -184,7 +190,7 @@ struct Backlight { pct: u8 }
 struct SysHistory { cpu: [u8; 20], ram: [u8; 20], temp: [u8; 20] }
 struct Toggles { caffeine: bool, sunset: bool, sunset_night: bool }
 
-enum PopupKind { Cal, Sys, Sound, Wx, Cc }
+enum PopupKind { Cal, Sys, Sound, Wx, Cc, Media /* cfg mpris */ }
 enum TimerPhase { Idle, Running, Paused, Finished }
 struct FocusTimer { phase: TimerPhase, remaining_s: u32, preset_mins: u8 }
 
@@ -216,6 +222,8 @@ struct State {
     tray: Vec<TrayItem>,
     #[cfg(feature = "tray")]
     tray_menu: Option<TrayMenuState>, // open com.canonical.dbusmenu panel + nav_stack
+    #[cfg(feature = "mpris")]
+    media: Option<MediaState>,        // bus_name, identity, status, title, artist, player_count
 }
 
 struct PopupState {
@@ -247,6 +255,8 @@ enum WorkerMsg {
     TrayItem(TrayItem),
     #[cfg(feature = "tray")]
     TrayMenu { req_id: u64, service: String, menu_path: String, title: String, entries: Vec<TrayMenuEntry> },
+    #[cfg(feature = "mpris")]
+    Media(Option<MediaState>),
 }
 
 enum Act {
@@ -269,6 +279,8 @@ enum Act {
     TrayActivate(usize),
     #[cfg(feature = "tray")]
     TrayMenuClick(i32), TrayMenuSubmenu(i32), TrayMenuBack,
+    #[cfg(feature = "mpris")]
+    MediaPlayPause, MediaNext, MediaPrev, MediaCyclePlayer,
     ClosePopup,
     Quit,
 }
@@ -309,7 +321,7 @@ pub trait Module {
 
 ## 4. Event Loop Contract (`calloop`)
 
-Single-threaded main loop for all non-blocking FD sources. Idle baseline is **2 threads** (`lintel` + `lintel-vol` worker); with the tray module and the default eager watcher, `lintel-tray-ctl` + `lintel-tray-watch` keep the registration list alive (`tray_lazy: true` restores the open-only sessions and the 2-thread idle). Short-lived one-shot workers serve `weather` (`lintel-weather`) and `cc` probes (`lintel-cc`, running 5 scoped threads via `std::thread::scope`). All communicate via `calloop::channel::Channel<WorkerMsg>`.
+Single-threaded main loop for all non-blocking FD sources. Idle baseline is **2 threads** (`lintel` + `lintel-vol` worker); with the tray module and the default eager watcher, `lintel-tray-ctl` + `lintel-tray-watch` keep the registration list alive (`tray_lazy: true` restores the open-only sessions and the 2-thread idle). With `media` on the bar, `lintel-mpris` + two `lintel-mpris-watch` threads (one per match rule) hold the MPRIS session; without the module none of them exist. Short-lived one-shot workers serve `weather` (`lintel-weather`) and `cc` probes (`lintel-cc`, running 5 scoped threads via `std::thread::scope`). All communicate via `calloop::channel::Channel<WorkerMsg>`.
 
 | Source | Mechanism | Wake frequency |
 | --- | --- | --- |
@@ -562,7 +574,7 @@ All subprocesses MUST go through `spawn::command` or `spawn::detached` (clearing
 | T11 | `kill -TERM` | Exits 0 within 100 ms; zero zombie processes |
 | T12 | Weather pill & `wx` panel | Pill shows the live temperature (`--°` with no network, no main-loop stall) and follows the workspace count; left click opens the centred panel `8px` off the bar, outside click / `Esc` closes it and drops the SHM buffer; `refresh_mins: 0` stops periodic polling |
 | T13 | Control centre (`cc`) | Clicking `bat`/`power` (or `lintel popup cc`) opens `296x425` (or `373` w/o MPRIS) opaque `Xrgb8888` panel; `1s` local tick uses `read_into` + minute uptime; `5s` concurrent probe & `250ms` action debounce reconcile toggles/profile/media; closing drops all timers and SHM buffer |
-| T14 | Control socket IPC | `lintel ping` → `pong`, `status` (JSON), `popup cc` → `cc opened` on focused output, `popup close` → `popup closed`, `reload` / `clock-date` / `vol` / `bl` / `bar show\|hide\|toggle` / `tray` / `weather refresh` / `caffeine` / `sunset` / `sunset-night` / `timer` / `quit` (and `toggle` for boolean commands) work single-threaded with `Threads: 2` |
+| T14 | Control socket IPC | `lintel ping` → `pong`, `status` (JSON), `popup cc` → `cc opened` on focused output, `popup close` → `popup closed`, `reload` / `clock-date` / `vol` / `bl` / `bar show\|hide\|toggle` / `tray` / `weather refresh` / `caffeine` / `sunset` / `sunset-night` / `timer` / `media` / `quit` (and `toggle` for boolean commands) work single-threaded with `Threads: 2` |
 | T15 | `caffeine` / `sunset` & cleanup | `caffeine` holds `zwp_idle_inhibitor_v1` and re-binds on surviving output after hotplug loss; `sunset` launches `wlsunset` with cleared signal mask and `App::shutdown()` sends `SIGTERM` with bounded 100 ms wait; both emit synchronous `notify-send` notifications on toggle / active `sunset` mode switch (silent on shutdown) |
 | T16 | Focus/Pomodoro `timer` | `22x22` chip when idle (0 wakeups); start switches to framed `MM:SS` pill and arms 1 s timer only while `Running`; wheel steps preset `[5, 10, 15, 25, 45, 50]`; finishes at `DONE` with optional `makoctl` DND + `notify-send` |
 

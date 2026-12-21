@@ -12,17 +12,21 @@ performance budgets.
 
 - **Modules**: `launcher`, `ws`, `title`, `clock` (`cal` popup), `tray`, `cpu` / `ram` / `temp` /
   `eq` (`sys` popup), `weather` (`wx` panel), `vol` (`sound` popup), `backlight`, `bat` / `power`
-  (control centre), `caffeine`, `sunset`, `timer`, `sep`.
+  (control centre), `caffeine`, `sunset`, `timer`, `media`, `sep`.
 - **Panels** are real `xdg_popup` surfaces: calendar, system sparklines, audio sink list, weather
-  panel, and a control centre with volume/backlight ladders, power profile, battery and MPRIS.
+  panel, player controls, and a control centre with volume/backlight ladders, power profile,
+  battery and MPRIS.
 - **Multi-output** bars with per-surface hit zones, horizontal or vertical, HiDPI.
 - **Hot reload**: saving `~/.config/lintel/config.json` applies without a restart; a file that does
   not parse is logged and ignored, so a half-written edit never resets the bar.
 - **Tray menu**: left click activates an applet, right click opens its `com.canonical.dbusmenu`
   menu (middle click = secondary action, wheel = scroll); the drawer fetches all applets in
   parallel, so reopening is instant.
+- **Media pill**: `media` shows the active MPRIS player (`Artist - Title`) from D-Bus signals
+  alone — no `playerctl`, no polling, no timer — and collapses to nothing when nothing plays.
+  Right click opens player controls (prev / play-pause / next, header cycles players).
 - **CLI / IPC**: every action is also a command (`lintel popup cc`, `lintel vol 50`,
-  `lintel timer start`, …).
+  `lintel timer start`, `lintel media next`, …).
 - Idle cost: ~4 MB PSS and 2 threads with the tray closed; no subprocess polling.
 
 ## Requirements
@@ -40,6 +44,7 @@ Optional runtime tools, needed only by the features you enable:
 | Backlight changes | `brightnessctl` for writes (reads come from sysfs) |
 | Weather | `curl` |
 | Control centre | `nmcli`, `bluetoothctl`, `powerprofilesctl`, `playerctl` — each optional, the panel degrades without it |
+| Media pill | nothing: MPRIS2 is read over D-Bus (the `cc` panel still uses `playerctl` for its own card) |
 | Do Not Disturb | `makoctl` plus a `[mode=dnd]` block in mako's config |
 | Sunset | `wlsunset` |
 | Timer & toggle notifications (caffeine, sunset) | `notify-send` |
@@ -48,12 +53,12 @@ Optional runtime tools, needed only by the features you enable:
 ## Build
 
 ```bash
-cargo build --release                        # default: pulse + ttf + tray
-cargo build --release --no-default-features  # drops libpulse, TTF fonts and the tray
+cargo build --release                        # default: pulse + ttf + tray + mpris
+cargo build --release --no-default-features  # drops libpulse, TTF fonts, tray and mpris
 ```
 
-Features: `pulse` (libpulse-binding), `ttf` (`ab_glyph`), `tray` (zbus SNI host). All three are
-default.
+Features: `pulse` (libpulse-binding), `ttf` (`ab_glyph`), `tray` (zbus SNI host), `mpris`
+(zbus MPRIS2 listener). All four are default; `tray` and `mpris` share the optional `zbus`.
 
 ## Run
 
@@ -92,7 +97,8 @@ cp config.example.json ~/.config/lintel/config.json
 - `theme`: hex colours `bg`, `panel`, `border`, `text`, `dim`, `accent`, `ok`, `warn`, `err`.
 - `popup`: module id → panel, one of `cal`, `sys`, `sound`, `wx`, `cc`.
 - Module settings: `weather` (`lat`, `lon`, `city`, `refresh_mins`, `0` disables polling),
-  `sunset` (`cmd`, `day_temp`, `night_temp`), `timer` (`default_mins`, `dnd`, `notify`), plus
+  `sunset` (`cmd`, `day_temp`, `night_temp`), `timer` (`default_mins`, `dnd`, `notify`),
+  `media` (`max_chars`, `show_artist`, `ignore` — bus-name/identity substrings), plus
   `tray_apps_only`, `tray_ignore`, and `tray_lazy` (keep the watcher alive while the drawer is
   closed; set it to `true` to release D-Bus and keep the 2-thread idle).
 - Launchers and control-centre tools: `launcher_cmd`, `launcher_logo`, `cc_wifi_tui`,
@@ -109,7 +115,7 @@ version                    print the bar's version
 reload                     re-read ~/.config/lintel/config.json now
 status                     print bar state as single-line JSON
 clock-date [on|off|toggle] switch a vertical clock between HH/MM and dd/mm/yy
-popup <kind>               open cal | sys | sound | wx | cc (again to close)
+popup <kind>               open cal | sys | sound | wx | cc | media (again to close)
 popup close                close the open panel
 vol up|down|mute|<0..=150> control audio volume
 bl up|down|<1..=100>       control screen backlight
@@ -120,6 +126,7 @@ caffeine [on|off|toggle]   hold or release the idle inhibitor
 sunset [on|off|toggle]     start, stop, or flip the gamma daemon
 sunset-night [on|off|toggle]  flip forced night ramp
 timer [start|pause|toggle|reset|set <1..=99>]  control the focus timer
+media [play-pause|next|prev|cycle]  control the active MPRIS player (bare = status)
 quit                       stop the bar
 ```
 

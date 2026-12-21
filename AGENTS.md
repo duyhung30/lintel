@@ -23,14 +23,14 @@ Any change violating these rules is a bug:
     - Glyph cache capped at `<= 1 MB` and `<= 512` glyphs (`src/font.rs`).
     - Popups drop `Surf` and `SlotPool` (`memfd` unmap) immediately on close.
     - Idle targets (1080p, no tray session): `Pss <= 8 MB` (`<= 12 MB` with popup), CPU idle `<= 0.05%`, `Threads: 2` (`lintel` + `vol` worker).
-    - Keep **both** default features (`default = ["pulse", "ttf", "tray"]`) and `--no-default-features` compiling with **zero warnings** under `-D warnings`.
+    - Keep every supported feature set (`default = ["pulse", "ttf", "tray", "mpris"]`, `--no-default-features`, and `--no-default-features --features mpris|tray`) compiling with **zero warnings** under `-D warnings`.
 
 ---
 
 ## 2. Codebase Map
 
 ```text
-Cargo.toml               Features: default = ["pulse", "ttf", "tray"]; optional "icons"
+Cargo.toml               Features: default = ["pulse", "ttf", "tray", "mpris"]; optional "icons"
 config.example.json      Default monochrome Yami configuration
 rustfmt.toml             edition = "2021", max_width = 100, use_small_heuristics = "Max"
 docs/BAR-SPEC.md         Architecture & protocol contract
@@ -53,7 +53,8 @@ src/
 ├── zones.rs             Per-surface slot-indexed click/hover hit rects (Vec<(usize, Rect, Act)>)
 ├── popup/               xdg_popup sizing, xdg_positioner, aligned_anchor; one file per panel —
 │                        mod.rs (dispatch + placement), cal.rs, sys.rs (20-sample sparklines),
-│                        sound.rs, wx.rs, tray_menu.rs (#[cfg(feature = "tray")])
+│                        sound.rs, wx.rs, media.rs (#[cfg(feature = "mpris")]),
+│                        tray_menu.rs (#[cfg(feature = "tray")])
 ├── control_center/      `cc` panel (296x425 / 373 w/o MPRIS), split from former control_center.rs
 │   ├── mod.rs           Public re-exports, PowerProfile/CcAct/ChargeStatus/CcBatt/CcMedia/CcProbe/CcData/demo()
 │   ├── telemetry.rs     Pre-opened /proc/uptime + sysfs battery CcReader (read_into in-place diffing)
@@ -76,6 +77,8 @@ src/
 │   ├── hyprland.rs      .socket.sock init + non-blocking .socket2.sock stream
 │   ├── sysfs.rs         Pre-opened FDs + pread() (Bat, Cpu, Mem, Temp, Backlight) + netlink UeventWatch
 │   ├── vol.rs           libpulse-binding event client (or pactl subscribe + wpctl fallback)
+│   ├── mpris.rs         #[cfg(feature = "mpris")] signal-only MPRIS2 worker (NameOwnerChanged +
+│   │                    PropertiesChanged), player registry/selection, PlayPause/Next/Prev/Cycle
 │   └── tray/            #[cfg(feature = "tray")] SNI tray: mod.rs (TrayController, parallel
 │                        `Properties.GetAll`, ARGB downscale), watcher.rs (eager registry, refresh
 │                        dispatch, `tray_lazy` opt-out), dbusmenu.rs (`GetLayout` → `TrayMenuEntry`)
@@ -95,6 +98,7 @@ src/
     ├── caffeine.rs      "caffeine" — 22x22 on/off chip holding a zwp_idle_inhibitor_v1 on the bar surface
     ├── sunset.rs        "sunset" — 22x22 on/off chip owning a wlsunset child (left = toggle, right = auto/forced night)
     ├── timer.rs         "timer" — focus/Pomodoro chip: 22x22 Pomodoro glyph when idle, framed MM:SS pill while running; left = start/pause, right = reset, wheel = preset
+    ├── media.rs         "media" — #[cfg(feature = "mpris")] framed pill: playback glyph + "Artist - Title" cut to media.max_chars; left = play/pause, right = media panel, wheel = prev/next (250ms debounce)
     ├── vol.rs           "vol" — 9x9@2x speaker icon + XX%, opens "sound" popup / wheel / mute
     ├── backlight.rs     "backlight" — 3-tier 9x9@2x sun icon + XX%, scroll/click brightness step
     └── bat.rs           "bat" & "power" — 48x22 inline-fill battery, split-colour XX% label
@@ -102,8 +106,8 @@ src/
 
 ### Runtime Flow
 
-1. `main.rs` parses `lintel <command>` / `--shot` first; otherwise loads `Settings`, opens sysfs/proc readers only for enabled modules (`set.has_module(...)`, including `eq` opening `cpu`/`mem`/`temp`), initializes `Signals`, connects Wayland, creates `TrayController` (inactive — **no thread and no D-Bus connection yet**), `VolController`, and non-blocking `UeventWatch::new()` (`NETLINK_KOBJECT_UEVENT`), starts `EventLoop`.
-2. Each `event_loop.dispatch(...)` drains Wayland, compositor IPC, `UeventWatch` (`power_supply` → `Bat` + `cc` local; `backlight` → immediate read), timers (`clock` minute/second-aligned, `sys` 2s, `bat` 30s safety-net when netlink active / 2s fallback without netlink, `backlight` 500ms fallback only without netlink + 80ms post-action refresh, `weather` `refresh_mins` where `0` disables periodic polling, `cc` 1s local / 5s probe / 250ms action debounce / 3s `PWR` confirm while open, focus timer 1s only while `Running`), `inotify`, `worker_rx`, and the IPC control socket.
+1. `main.rs` parses `lintel <command>` / `--shot` first; otherwise loads `Settings`, opens sysfs/proc readers only for enabled modules (`set.has_module(...)`, including `eq` opening `cpu`/`mem`/`temp`), initializes `Signals`, connects Wayland, creates `TrayController` (inactive — **no thread and no D-Bus connection yet**), `MprisController` (same: nothing opens until `start_mpris()` runs after `Signals::new` and only when `media` is on the bar), `VolController`, and non-blocking `UeventWatch::new()` (`NETLINK_KOBJECT_UEVENT`), starts `EventLoop`.
+2. Each `event_loop.dispatch(...)` drains Wayland, compositor IPC, `UeventWatch` (`power_supply` → `Bat` + `cc` local; `backlight` → immediate read), timers (`clock` minute/second-aligned, `sys` 2s, `bat` 30s safety-net when netlink active / 2s fallback without netlink, `backlight` 500ms fallback only without netlink + 80ms post-action refresh, `weather` `refresh_mins` where `0` disables periodic polling, `cc` 1s local / 5s probe / 250ms action debounce / 3s `PWR` confirm while open, focus timer 1s only while `Running`), `inotify`, `worker_rx`, and the IPC control socket. The MPRIS session wakes only on its two match-ruled D-Bus signals, so a stopped player costs no wakeup.
 3. `app.draw_dirty()` calls `render::draw_surf()` for each bar/popup/OSD surface that is dirty, configured, and not waiting on a `wl_surface.frame` callback. On exit, `App::shutdown()` (and `Drop`) cleanly stops `sunset_child` via `SIGTERM` with a bounded 100 ms wait.
 
 ---
@@ -129,6 +133,10 @@ src/
     shared `22×22` `draw_toggle_chip`; running/paused/finished expand to a framed pill (`PILL_PAD_X` +
     `18px` icon + `PILL_GAP` + `MM:SS` at `pill_box` height), and the vertical bar stacks the icon
     over a `MM` (or `Ns` under a minute) readout via `STACK_GAP`.
+  - Media pill (`media`): framed `22px` pill — `8x8` playback glyph at `2×` (`16px`) + label;
+    `Playing` frames `theme.accent` with the glyph lit, `Paused` keeps `theme.border`/`theme.dim`.
+    The vertical bar reuses the shared `22×22` toggle chip (`draw_toggle_chip`). Collapses to
+    `0px` without an active player.
   - Battery (`bat`/`power`): fixed `48×22` cell — `46×22` body with a 1px frame plus a `2×8` nub — and a `12×6@2x` bitmap is no longer used; the `44×20` inner track fills in whole pixels, so the cell never changes width.
   - Tray applet icons (`nm-applet`, `blueman`, `fcitx5`): `9×9` / `13×7` bitmaps drawn at `2×` of their `1x` geometry via `draw_bits_scaled` → `18×18px` / `26×14px` (`applet_px` in `src/modules/tray.rs`), matching the native `16×13` IME badges. `2×` still fits the `34px` bar; `APPLET_SZ = 16` is the floor for raster `IconPixmap`s, so the drawer reads as large as the bar chips without outgrowing the caret.
   - `fcitx5` IME badges (`ICON_IME_EN_BOX` = `EN`, `ICON_IME_VI_BOX` = `VI`): `16×13` (`[u16; 13]`) outlined boxes (1px frame, 5×7 letters) drawn natively `1:1` via `draw_bits_canvas` (`AppletBitmap::native`), so the frame stays crisp instead of being resampled.
@@ -165,6 +173,32 @@ src/
 - Prefer `[u16; H]` with `draw_bits_canvas(cv, x, y, w, rows, scale, argb)` rather than writing a new blitter loop.
 - Avoid uneven underscore groupings in binary literals (e.g., write `0b011111111100`, not `0b0111_11111_100`) to satisfy `clippy::unusual_byte_groupings`.
 - In unit tests, validate upper bounds with `row < (1u16 << w)` (NOT `row <= (1u16 << w) - 1`, which triggers `clippy::int_plus_one`).
+
+### Working on the Media Pill (`"media"`, `mpris`)
+
+- `src/data/mpris.rs` is **signal-only**: two scoped match rules (`NameOwnerChanged` on
+  `org.freedesktop.DBus`, `PropertiesChanged` with path `/org/mpris/MediaPlayer2`) feed a session
+  thread that owns the player registry. Never poll `playerctl`, never spawn a subprocess, never add
+  a timer: a stopped player must cost zero wakeups.
+- `PropertiesChanged` carries the **unique** sender (`:1.xx`), so the registry maps well-known bus
+  names to their current owner and matches updates by owner. Parse `PlaybackStatus`/`Metadata`
+  from the signal body itself; only `GetAll` when a key is `invalidated`.
+- Selection is pure and unit-tested (`pick`/`cycle`): newest `Playing` wins, else the newest
+  `Paused` with content, else nothing; `media.ignore` filters case-insensitively on bus name and
+  identity, and a right-click pin yields as soon as another player starts.
+- `WorkerMsg::Media` is only sent when the reduced `MediaState` changes; `App` then marks
+  `DIRTY_MEDIA`. `measure()` returns `0` when the state is absent or `Stopped`, so `sep` prunes.
+- Label formatting (`modules::media::format_label`) is stack-only: `Artist - Title`, control chars
+  become spaces, cut on a `char` boundary with `..`, clamped to `media.max_chars` (8..=80) and to
+  the 128-byte `StackStr`. `measure` and `draw` must use the same helper or the bar reflows.
+- Right click opens `PopupKind::Media` (`popup/media.rs`: status header, title, artist, prev /
+  play-pause / next; the header cycles players when `player_count > 1`). A `popup.media` entry in
+  `config.json` remaps it like any other chip. The anchor goes through `popup::aligned_anchor` so
+  the gap stays 8px, and the press serial is saved before `xdg_popup::grab`.
+- `lintel popup media` anchors to the pill's `Act::MediaPlayPause` zone (there is no
+  `PopupToggle(Media)` zone to find); `measure = 0` when the pill is gone, so re-layout drops it.
+- Wheel skips tracks with a `250ms` cooldown (`InputState.last_media_scroll`) because one
+  touchpad flick arrives as many axis events.
 
 ### Working on the System Tray (`#[cfg(feature = "tray")]`)
 
@@ -369,7 +403,7 @@ src/
 
 > **Note for sandboxed tool runners**: If the workspace command sandbox lacks `/bin/bash` in its default `PATH`, invoke shell commands with sandbox bypass enabled.
 
-### 1) Format, Unit Tests & Clippy (Both Feature Sets)
+### 1) Format, Unit Tests & Clippy (Every Feature Set)
 
 Run these after every code edit:
 
@@ -377,8 +411,12 @@ Run these after every code edit:
 cargo fmt --check
 cargo test
 cargo test --no-default-features
+cargo test --no-default-features --features mpris
+cargo test --no-default-features --features tray
 cargo clippy --all-targets -- -D warnings
 cargo clippy --all-targets --no-default-features -- -D warnings
+cargo clippy --all-targets --no-default-features --features mpris -- -D warnings
+cargo clippy --all-targets --no-default-features --features tray -- -D warnings
 cargo build --release
 ```
 
