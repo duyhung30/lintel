@@ -10,11 +10,11 @@ use crate::{
 pub struct TrayMod;
 
 /// Smallest applet slot on the bar: raster `IconPixmap`s and the letter fallback fit it.
-const APPLET_SZ: i32 = 12;
-/// Applet bitmaps are drawn at `3/2` of their `1x` geometry — `9x9` becomes `14x14` and the
-/// `13x7` IME badge `20x11` — a clear step up from `1x` that still stays below the `2x` bulk.
-const APPLET_NUM: i32 = 3;
-const APPLET_DEN: i32 = 2;
+const APPLET_SZ: i32 = 16;
+/// Applet bitmaps are drawn at `2x` of their `1x` geometry — `9x9` becomes `18x18`, so the
+/// hand-drawn system applets read as large as the native `16x13` IME badges next to them.
+const APPLET_NUM: i32 = 2;
+const APPLET_DEN: i32 = 1;
 const ITEM_GAP: i32 = 6;
 const CHEV_SCALE: i32 = 2;
 /// Caret glyph box: 8x8 bitmap at `CHEV_SCALE`.
@@ -397,6 +397,8 @@ mod tests {
             icon_w: 0,
             icon_h: 0,
             icon_argb: Vec::new(),
+            menu_path: None,
+            item_is_menu: false,
         }
     }
 
@@ -525,6 +527,8 @@ mod tests {
                         0xFF, 0xFF, 0x00, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0x00, 0xFF,
                         0xFF, 0xFF, 0xFF, 0xFF,
                     ],
+                    menu_path: None,
+                    item_is_menu: false,
                 },
                 mk_item("nm-applet", "Network", "nm-signal-100"),
                 mk_item("Fcitx", "Input Method", "fcitx-unikey"),
@@ -545,14 +549,23 @@ mod tests {
         TrayMod::draw(&mut ui, &st, "DP-1", Rect { x: 4, y: 0, w: cw, h: 34 }, false);
         assert_eq!(zones.hit((10.0, 17.0)), Some(&Act::TrayToggle));
 
-        // Expanded: raster 12px, wifi 9x9 -> 14px, IME 16x13 native, blueman 9x9 -> 14px.
+        // Expanded: raster 16px, wifi 9x9 -> 18px, IME 16x13 native, blueman 9x9 -> 18px.
         st.tray_open = true;
         let ew = TrayMod::measure(&st, "DP-1", &fonts, 1, false);
         let expected: i32 = st.tray.iter().map(|it| tray_item_size(it, &st).0).sum::<i32>()
             + (st.tray.len() as i32) * ITEM_GAP
             + TOGGLE_W;
         assert_eq!(ew, expected);
-        assert_eq!(ew, (APPLET_SZ + 14 + 16 + 14) + 4 * ITEM_GAP + TOGGLE_W);
+        assert_eq!(ew, (APPLET_SZ + 18 + 16 + 18) + 4 * ITEM_GAP + TOGGLE_W);
+        // Every applet must fit inside the bar on both orientations' cross axis.
+        for item in &st.tray {
+            let (iw, ih) = tray_item_size(item, &st);
+            assert!(
+                iw <= st.set.bar_h as i32 && ih <= st.set.bar_h as i32,
+                "applet {iw}x{ih} overflows bar_h {}",
+                st.set.bar_h
+            );
+        }
         zones.clear_all();
         zones.begin_slot(0);
         cv.fill(st.set.theme.bg);

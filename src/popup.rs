@@ -15,6 +15,9 @@ use crate::{
     zones::Zones,
 };
 
+#[cfg(feature = "tray")]
+use crate::msg::{TrayMenuEntry, TrayMenuToggle};
+
 pub const CAL_W: i32 = 248;
 pub const CAL_H: i32 = 216;
 pub const SYS_W: i32 = 272;
@@ -22,6 +25,21 @@ pub const SYS_H: i32 = 228;
 pub const SOUND_W: i32 = 264;
 pub const WX_W: i32 = 280;
 pub const WX_H: i32 = 266;
+/// One applet menu: a narrow list that grows by row, so submenu drill-down can resize it.
+#[cfg(feature = "tray")]
+pub const TRAY_MENU_W: i32 = 220;
+#[cfg(feature = "tray")]
+pub const TRAY_MENU_MAX_H: i32 = 420;
+#[cfg(feature = "tray")]
+const TRAY_MENU_PAD: i32 = 6;
+#[cfg(feature = "tray")]
+const TRAY_MENU_HEADER_H: i32 = 22;
+#[cfg(feature = "tray")]
+const TRAY_MENU_ROW_H: i32 = 24;
+#[cfg(feature = "tray")]
+const TRAY_MENU_SEP_H: i32 = 9;
+#[cfg(feature = "tray")]
+const TRAY_MENU_INDENT: i32 = 34;
 const SOUND_TOP_H: i32 = 76;
 const SINK_ROW_H: i32 = 26;
 const SOUND_PAD_B: i32 = 10;
@@ -101,7 +119,30 @@ pub fn popup_size(kind: PopupKind, st: &State) -> (i32, i32) {
             let rows = st.vol.sinks.len().max(1) as i32;
             (SOUND_W, SOUND_TOP_H + rows * SINK_ROW_H + SOUND_PAD_B)
         }
+        #[cfg(feature = "tray")]
+        PopupKind::TrayMenu => tray_menu_size(st),
     }
+}
+
+#[cfg(feature = "tray")]
+fn tray_menu_header(menu: &crate::msg::TrayMenuState) -> bool {
+    !menu.nav_stack.is_empty() || !menu.title.is_empty()
+}
+
+#[cfg(feature = "tray")]
+fn tray_menu_size(st: &State) -> (i32, i32) {
+    let Some(menu) = st.tray_menu.as_ref() else {
+        return (TRAY_MENU_W, TRAY_MENU_PAD * 2 + TRAY_MENU_ROW_H);
+    };
+    let mut h = TRAY_MENU_PAD * 2;
+    if tray_menu_header(menu) {
+        h += TRAY_MENU_HEADER_H;
+    }
+    for entry in menu.level() {
+        h += if entry.separator { TRAY_MENU_SEP_H } else { TRAY_MENU_ROW_H };
+    }
+    let min = TRAY_MENU_PAD * 2 + TRAY_MENU_ROW_H;
+    (TRAY_MENU_W, h.clamp(min, TRAY_MENU_MAX_H))
 }
 
 /// Air between the bar's inner edge and every popup surface: `cal`, `sys`, `sound`, `wx` and `cc`
@@ -130,6 +171,17 @@ pub(crate) fn placement(bar_pos: BarPos) -> (PosAnchor, Gravity) {
         BarPos::Bottom => (PosAnchor::Top, Gravity::Top),
         BarPos::Left => (PosAnchor::Right, Gravity::Right),
         BarPos::Right => (PosAnchor::Left, Gravity::Left),
+    }
+}
+
+/// Widen an applet's icon box to the bar's full cross-axis extent, so a panel opens with the same
+/// anchor as a chip's module rect: bar-aligned across, centred on the trigger along the bar.
+#[cfg(feature = "tray")]
+pub fn aligned_anchor(rect: Rect, surface_w: i32, surface_h: i32, bar_pos: BarPos) -> Rect {
+    if bar_pos.is_vertical() {
+        Rect { x: 0, y: rect.y, w: surface_w, h: rect.h }
+    } else {
+        Rect { x: rect.x, y: 0, w: rect.w, h: surface_h }
     }
 }
 
@@ -181,6 +233,8 @@ pub fn draw_popup(
         PopupKind::Sound => draw_sound_popup(cv, fonts, zones, st, w),
         PopupKind::Wx => draw_wx_popup(cv, fonts, st, w),
         PopupKind::Cc => crate::control_center::draw(cv, fonts, zones, st),
+        #[cfg(feature = "tray")]
+        PopupKind::TrayMenu => draw_tray_menu_popup(cv, fonts, zones, st, w, h),
     }
 }
 
@@ -753,6 +807,190 @@ fn draw_wx_popup(cv: &mut Canvas<'_>, fonts: &mut Fonts, st: &State, w: i32) {
     }
 }
 
+/// Truncate to `max_w` with a `..` suffix. Labels come from the app, so the long ones must not
+/// escape the row; `StackStr` keeps this allocation-free on the draw path.
+#[cfg(feature = "tray")]
+fn fit_label(
+    label: &str,
+    max_w: i32,
+    fonts: &Fonts,
+    px: u32,
+    scale: i32,
+    pixel: bool,
+) -> StackStr<64> {
+    let mut out = StackStr::<64>::new();
+    if max_w <= 0 {
+        return out;
+    }
+    if fonts.measure_text(label, px, scale, pixel) <= max_w {
+        let _ = write!(out, "{label}");
+        return out;
+    }
+    // Measure each glyph as `c + ".."` minus `".."`: that difference is exactly the glyph's
+    // contribution (advance plus the inter-glyph gap) for whatever backend is active, instead of
+    // assuming how `scale` maps to pixels.
+    let dots = fonts.measure_text("..", px, scale, pixel);
+    let budget = max_w - dots;
+    let mut used = 0;
+    for c in label.chars() {
+        let mut probe = StackStr::<8>::new();
+        if write!(probe, "{c}..").is_err() {
+            continue;
+        }
+        let cw = fonts.measure_text(probe.as_str(), px, scale, pixel) - dots;
+        if used + cw > budget {
+            break;
+        }
+        if write!(out, "{c}").is_err() {
+            break;
+        }
+        used += cw;
+    }
+    let _ = write!(out, "..");
+    out
+}
+
+#[cfg(feature = "tray")]
+fn draw_tray_menu_popup(
+    cv: &mut Canvas<'_>,
+    fonts: &mut Fonts,
+    zones: &mut Zones,
+    st: &mut State,
+    w: i32,
+    h: i32,
+) {
+    let Some(menu) = st.tray_menu.as_ref() else {
+        return;
+    };
+    let t = st.set.theme;
+    let (ascent, line_h) = fonts.line_metrics(st.set.font_px, cv.scale, st.set.pixel_font);
+    let mut y = TRAY_MENU_PAD;
+    let bottom = (h - TRAY_MENU_PAD).max(y);
+
+    if tray_menu_header(menu) {
+        if menu.nav_stack.is_empty() {
+            let title =
+                fit_label(&menu.title, w - 24, fonts, st.set.font_px, cv.scale, st.set.pixel_font);
+            fonts.draw_text(
+                cv,
+                title.as_str(),
+                12,
+                y + (TRAY_MENU_HEADER_H - line_h) / 2 + ascent,
+                st.set.font_px,
+                st.set.pixel_font,
+                t.dim,
+            );
+        } else {
+            fonts.draw_text(
+                cv,
+                "< BACK",
+                12,
+                y + (TRAY_MENU_HEADER_H - line_h) / 2 + ascent,
+                st.set.font_px,
+                st.set.pixel_font,
+                t.accent,
+            );
+            zones.push(0, Rect { x: 0, y, w, h: TRAY_MENU_HEADER_H }, Act::TrayMenuBack);
+        }
+        y += TRAY_MENU_HEADER_H;
+        cv.rect(8, y - 3, w - 16, 1, t.border);
+    }
+
+    for entry in menu.level() {
+        if entry.separator {
+            if y + TRAY_MENU_SEP_H > bottom {
+                break;
+            }
+            cv.rect(8, y + TRAY_MENU_SEP_H / 2, w - 16, 1, t.border);
+            y += TRAY_MENU_SEP_H;
+            continue;
+        }
+        if y + TRAY_MENU_ROW_H > bottom {
+            break;
+        }
+        draw_tray_menu_entry(cv, fonts, zones, st, entry, &MenuRow { y, w, ascent, line_h });
+        y += TRAY_MENU_ROW_H;
+    }
+}
+
+#[cfg(feature = "tray")]
+/// Row geometry shared by every entry, so the drawing helper stays under clippy's argument limit.
+#[cfg(feature = "tray")]
+struct MenuRow {
+    y: i32,
+    w: i32,
+    ascent: i32,
+    line_h: i32,
+}
+
+#[cfg(feature = "tray")]
+fn draw_tray_menu_entry(
+    cv: &mut Canvas<'_>,
+    fonts: &mut Fonts,
+    zones: &mut Zones,
+    st: &State,
+    entry: &TrayMenuEntry,
+    row: &MenuRow,
+) {
+    let t = &st.set.theme;
+    let (y, w) = (row.y, row.w);
+    let text_y = y + (TRAY_MENU_ROW_H - row.line_h) / 2 + row.ascent;
+
+    match entry.toggle {
+        TrayMenuToggle::Checkmark(on) => {
+            let mark = if on { "[X]" } else { "[ ]" };
+            fonts.draw_text(
+                cv,
+                mark,
+                10,
+                text_y,
+                st.set.font_px,
+                st.set.pixel_font,
+                if on { t.accent } else { t.dim },
+            );
+        }
+        TrayMenuToggle::Radio(on) => {
+            let mark = if on { "(*)" } else { "( )" };
+            fonts.draw_text(
+                cv,
+                mark,
+                10,
+                text_y,
+                st.set.font_px,
+                st.set.pixel_font,
+                if on { t.accent } else { t.dim },
+            );
+        }
+        TrayMenuToggle::None => {}
+    }
+
+    let label_x = TRAY_MENU_INDENT;
+    let arrow_w = if entry.children.is_empty() { 0 } else { 14 };
+    let label = fit_label(
+        &entry.label,
+        w - label_x - arrow_w - 10,
+        fonts,
+        st.set.font_px,
+        cv.scale,
+        st.set.pixel_font,
+    );
+    let color = if entry.enabled { t.text } else { t.dim };
+    fonts.draw_text(cv, label.as_str(), label_x, text_y, st.set.font_px, st.set.pixel_font, color);
+
+    if !entry.children.is_empty() {
+        cv.blit_icon_1bit(w - 18, y + (TRAY_MENU_ROW_H - 8) / 2, &icons::CHEVRON_RIGHT, color);
+    }
+
+    if entry.enabled {
+        let r = Rect { x: 0, y, w, h: TRAY_MENU_ROW_H };
+        if entry.children.is_empty() {
+            zones.push(0, r, Act::TrayMenuClick(entry.id));
+        } else {
+            zones.push(0, r, Act::TrayMenuSubmenu(entry.id));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -815,6 +1053,8 @@ mod tests {
             PopupKind::Cal => (CAL_W, CAL_H),
             PopupKind::Sys => (SYS_W, SYS_H),
             PopupKind::Sound => (SOUND_W, 164),
+            #[cfg(feature = "tray")]
+            PopupKind::TrayMenu => (TRAY_MENU_W, 64),
         }
     }
 
@@ -906,6 +1146,25 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    /// Tray applets are drawn as a small icon box centred in the bar, not a full-height module
+    /// rect. Their menu must still land exactly where a chip's panel does.
+    #[cfg(feature = "tray")]
+    #[test]
+    fn tray_menu_anchor_matches_a_chip() {
+        for bar_pos in EDGES {
+            let (w, h) = panel_size(PopupKind::TrayMenu);
+            // `xdg_popup` anchors are parent-surface local: a chip's rect is full bar extent.
+            let bar = bar_rect(bar_pos);
+            let m = module_rect(bar_pos);
+            let chip = Rect { x: m.x - bar.x, y: m.y - bar.y, w: m.w, h: m.h };
+            let applet =
+                Rect { x: chip.x + (chip.w - 16) / 2, y: chip.y + (chip.h - 16) / 2, w: 16, h: 16 };
+            let want = resolve(bar_pos, chip, w, h);
+            let got = resolve(bar_pos, aligned_anchor(applet, bar.w, bar.h, bar_pos), w, h);
+            assert_eq!(got, want, "tray menu placement on {bar_pos:?}");
         }
     }
 
@@ -1070,6 +1329,149 @@ mod tests {
             ((c >> 16) & 0xFF) as u8,
             ((c >> 24) & 0xFF) as u8,
         ]
+    }
+
+    #[cfg(feature = "tray")]
+    fn menu_entry(
+        id: i32,
+        label: &str,
+        enabled: bool,
+        children: Vec<TrayMenuEntry>,
+    ) -> TrayMenuEntry {
+        TrayMenuEntry {
+            id,
+            label: label.into(),
+            enabled,
+            separator: false,
+            toggle: TrayMenuToggle::None,
+            children,
+        }
+    }
+
+    #[cfg(feature = "tray")]
+    fn menu_state(title: &str, root: Vec<TrayMenuEntry>) -> crate::msg::TrayMenuState {
+        crate::msg::TrayMenuState {
+            service: ":1.9".into(),
+            menu_path: "/MenuBar".into(),
+            title: title.into(),
+            root,
+            nav_stack: Vec::new(),
+        }
+    }
+
+    #[cfg(feature = "tray")]
+    #[test]
+    fn tray_menu_size_follows_rows_header_and_cap() {
+        let mut st = State {
+            idle_inhibit: true,
+            tray_menu: Some(menu_state(
+                "",
+                vec![
+                    menu_entry(1, "Open", true, Vec::new()),
+                    menu_entry(2, "Quit", true, Vec::new()),
+                ],
+            )),
+            ..State::default()
+        };
+        let (w, h) = popup_size(PopupKind::TrayMenu, &st);
+        assert_eq!(w, TRAY_MENU_W);
+        assert_eq!(h, TRAY_MENU_PAD * 2 + 2 * TRAY_MENU_ROW_H);
+
+        // A title (or a submenu) adds the header row.
+        st.tray_menu.as_mut().unwrap().title = "Antigravity".into();
+        let (_, with_title) = popup_size(PopupKind::TrayMenu, &st);
+        assert_eq!(with_title, h + TRAY_MENU_HEADER_H);
+
+        // Submenus swap the level and keep the header for `< BACK`.
+        let sub = menu_entry(
+            10,
+            "More",
+            true,
+            vec![menu_entry(11, "A", true, Vec::new()), menu_entry(12, "B", true, Vec::new())],
+        );
+        st.tray_menu = Some(menu_state("", vec![sub]));
+        let (_, root_h) = popup_size(PopupKind::TrayMenu, &st);
+        st.tray_menu.as_mut().unwrap().nav_stack.push(10);
+        let (_, sub_h) = popup_size(PopupKind::TrayMenu, &st);
+        assert_eq!(sub_h, TRAY_MENU_PAD * 2 + TRAY_MENU_HEADER_H + 2 * TRAY_MENU_ROW_H);
+        assert!(sub_h > root_h);
+
+        // A long menu is clipped to the documented maximum instead of running off the screen.
+        let many: Vec<TrayMenuEntry> =
+            (0..40).map(|id| menu_entry(id, "Row", true, Vec::new())).collect();
+        st.tray_menu = Some(menu_state("", many));
+        let (_, capped) = popup_size(PopupKind::TrayMenu, &st);
+        assert_eq!(capped, TRAY_MENU_MAX_H);
+    }
+
+    #[cfg(feature = "tray")]
+    #[test]
+    fn tray_menu_draws_rows_and_routes_actions() {
+        let mut fonts = Fonts::new();
+        let mut sep = menu_entry(3, "", true, Vec::new());
+        sep.separator = true;
+        let mut st = State {
+            idle_inhibit: true,
+            tray_menu: Some(menu_state(
+                "",
+                vec![
+                    menu_entry(1, "Open", true, Vec::new()),
+                    menu_entry(2, "Disabled", false, Vec::new()),
+                    sep,
+                    menu_entry(4, "More", true, vec![menu_entry(5, "Nested", true, Vec::new())]),
+                ],
+            )),
+            ..State::default()
+        };
+
+        let (w, h) = popup_size(PopupKind::TrayMenu, &st);
+        let mut buf = vec![0u8; (w * h * 4) as usize];
+        let mut cv = Canvas::new(&mut buf, w, h, 1, false).unwrap();
+        let mut zones = Zones::new();
+        zones.begin_slot(0);
+        draw_tray_menu_popup(&mut cv, &mut fonts, &mut zones, &mut st, w, h);
+
+        let row = |i: i32| TRAY_MENU_PAD + i * TRAY_MENU_ROW_H + TRAY_MENU_ROW_H / 2;
+        let centre = f64::from(w) / 2.0;
+        assert_eq!(zones.hit((centre, f64::from(row(0)))), Some(&Act::TrayMenuClick(1)));
+        // Disabled rows are inert.
+        assert_eq!(zones.hit((centre, f64::from(row(1)))), None);
+        // The separator is drawn between row 2 and row 3, and carries no hit zone.
+        let sep_y = TRAY_MENU_PAD + 2 * TRAY_MENU_ROW_H + TRAY_MENU_SEP_H / 2;
+        assert_eq!(zones.hit((centre, f64::from(sep_y))), None);
+        let sub_y = TRAY_MENU_PAD + 2 * TRAY_MENU_ROW_H + TRAY_MENU_SEP_H + TRAY_MENU_ROW_H / 2;
+        assert_eq!(zones.hit((centre, f64::from(sub_y))), Some(&Act::TrayMenuSubmenu(4)));
+
+        // Drilling into `More` adds the BACK header and swaps the row set.
+        st.tray_menu.as_mut().unwrap().nav_stack.push(4);
+        let (w2, h2) = popup_size(PopupKind::TrayMenu, &st);
+        let mut buf2 = vec![0u8; (w2 * h2 * 4) as usize];
+        let mut cv2 = Canvas::new(&mut buf2, w2, h2, 1, false).unwrap();
+        let mut zones2 = Zones::new();
+        zones2.begin_slot(0);
+        draw_tray_menu_popup(&mut cv2, &mut fonts, &mut zones2, &mut st, w2, h2);
+        assert_eq!(
+            zones2.hit((centre, f64::from(TRAY_MENU_PAD + TRAY_MENU_HEADER_H / 2))),
+            Some(&Act::TrayMenuBack)
+        );
+        assert_eq!(
+            zones2
+                .hit((centre, f64::from(TRAY_MENU_PAD + TRAY_MENU_HEADER_H + TRAY_MENU_ROW_H / 2))),
+            Some(&Act::TrayMenuClick(5))
+        );
+    }
+
+    #[cfg(feature = "tray")]
+    #[test]
+    fn fit_label_truncates_with_a_suffix_and_never_exceeds_the_budget() {
+        let fonts = Fonts::new();
+        let px = 14;
+        let full = fit_label("Open", 200, &fonts, px, 1, true);
+        assert_eq!(full.as_str(), "Open");
+        let clipped = fit_label("A very long menu entry label", 40, &fonts, px, 1, true);
+        assert!(clipped.as_str().ends_with(".."));
+        let width = fonts.measure_text(clipped.as_str(), px, 1, true);
+        assert!(width <= 40, "{width} must fit the 40px budget");
     }
 
     #[test]

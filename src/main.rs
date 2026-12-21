@@ -183,6 +183,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         vol_ctrl,
         #[cfg(feature = "tray")]
         tray_ctrl,
+        #[cfg(feature = "tray")]
+        tray_menu_req_id: 0,
+        #[cfg(feature = "tray")]
+        tray_menu_pending: None,
         idle_inhibit_mgr,
         idle_inhibitor: None,
         idle_inhibitor_surf: None,
@@ -228,6 +232,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     app.connect_compositor();
     app.request_weather();
     app.install_ipc();
+    // After `Signals::new`, so the watcher thread inherits the blocked signal mask.
+    #[cfg(feature = "tray")]
+    app.start_tray_watcher();
 
     if let Some(watch) = uevent_watch {
         let source = Generic::new(watch, Interest::READ, Mode::Level);

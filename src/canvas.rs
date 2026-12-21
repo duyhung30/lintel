@@ -229,14 +229,14 @@ impl<'a> Canvas<'a> {
         dst_h: i32,
         src_w: u16,
         src_h: u16,
-        argb_be: &[u8],
+        argb_native: &[u8],
     ) {
         if dst_w <= 0 || dst_h <= 0 || src_w == 0 || src_h == 0 {
             return;
         }
         let sw = usize::from(src_w);
         let sh = usize::from(src_h);
-        if argb_be.len() < sw.saturating_mul(sh).saturating_mul(4) {
+        if argb_native.len() < sw.saturating_mul(sh).saturating_mul(4) {
             return;
         }
         let s = self.scale;
@@ -247,14 +247,18 @@ impl<'a> Canvas<'a> {
             for dx in 0..dst_w {
                 let sx = (dx as usize * sw) / (dst_w as usize);
                 let idx = (sy * sw + sx) * 4;
-                let a = u32::from(argb_be[idx]);
-                if a == 0 {
+                // SNI `IconPixmap` is ARGB32 in native byte order (waybar and every toolkit read
+                // it this way); decoding it big-endian turned e.g. `B G R A` bytes into alpha 1
+                // and the whole raster icon vanished.
+                let argb = u32::from_ne_bytes([
+                    argb_native[idx],
+                    argb_native[idx + 1],
+                    argb_native[idx + 2],
+                    argb_native[idx + 3],
+                ]);
+                if argb >> 24 == 0 {
                     continue;
                 }
-                let r = u32::from(argb_be[idx + 1]);
-                let g = u32::from(argb_be[idx + 2]);
-                let b = u32::from(argb_be[idx + 3]);
-                let argb = (a << 24) | (r << 16) | (g << 8) | b;
                 let px0 = lx.saturating_add(dx).saturating_mul(s);
                 let px1 = px0.saturating_add(s);
                 self.blend_phys_block(px0, py0, px1, py1, argb, 255);
@@ -337,6 +341,21 @@ mod tests {
         cv.rect(-2, -2, 4, 4, 0xFFFF_0000);
         assert_eq!(cv.pixel_at_phys(1, 1), [0x00, 0x00, 0xFF, 0xFF]);
         assert_eq!(cv.pixel_at_phys(2, 2), [0x30, 0x20, 0x10, 0xFF]);
+    }
+
+    #[cfg(feature = "tray")]
+    #[test]
+    fn blit_argb_scaled_decodes_native_byte_order() {
+        let mut buf = vec![0u8; 4];
+        let mut cv = Canvas::new(&mut buf, 1, 1, 1, true).unwrap();
+        cv.fill(0xFF00_0000);
+        // Native ARGB32 cyan: memory bytes B=1, G=252, R=252, A=252. Reading byte 0 as alpha
+        // (the old big-endian assumption) left the icon invisible.
+        cv.blit_argb_scaled(0, 0, 1, 1, 1, 1, &[1, 252, 252, 252]);
+        let px = cv.pixel_at_phys(0, 0);
+        assert_eq!(px[3], 255);
+        assert!(px[0] <= 3, "blue channel: {px:?}");
+        assert!(px[1] > 100 && px[2] > 100, "cyan must be visible: {px:?}");
     }
 
     #[test]

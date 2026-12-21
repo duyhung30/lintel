@@ -67,6 +67,12 @@ pub struct App {
     pub vol_ctrl: VolController,
     #[cfg(feature = "tray")]
     pub tray_ctrl: crate::data::tray::TrayController,
+    /// Monotonic id for the menu fetch in flight; stale answers are dropped by comparing it.
+    #[cfg(feature = "tray")]
+    pub tray_menu_req_id: u64,
+    /// The bar surface and anchor a pending `com.canonical.dbusmenu` answer must open on.
+    #[cfg(feature = "tray")]
+    pub tray_menu_pending: Option<(u64, ObjectId, crate::msg::Rect)>,
     pub clock_token: Option<RegistrationToken>,
     pub timer_token: Option<RegistrationToken>,
     pub sys_token: Option<RegistrationToken>,
@@ -137,6 +143,8 @@ impl App {
     /// Cleanly stop any managed background child on bar exit with a bounded wait so we neither
     /// stall shutdown nor leave an orphan gamma daemon behind.
     pub fn shutdown(&mut self) {
+        #[cfg(feature = "tray")]
+        self.tray_ctrl.close();
         if let Some(tok) = self.timer_token.take() {
             self.loop_handle.remove(tok);
         }
@@ -204,6 +212,10 @@ impl App {
                     self.mark_module_dirty(crate::layout::DIRTY_TRAY);
                 }
             }
+            #[cfg(feature = "tray")]
+            WorkerMsg::TrayMenu { req_id, service, menu_path, title, entries } => {
+                self.apply_tray_menu(req_id, service, menu_path, title, entries);
+            }
         }
     }
 
@@ -244,25 +256,213 @@ impl App {
     }
 
     #[cfg(feature = "tray")]
+    fn tray_filter(&self) -> crate::data::tray::TrayFilter {
+        crate::data::tray::TrayFilter {
+            apps_only: self.st.set.tray_apps_only,
+            ignore: self.st.set.tray_ignore.clone(),
+        }
+    }
+
+    /// Start the always-on watcher when the tray module is on the bar and the user did not ask for
+    /// the lazy (tear-down-on-close) mode. Called from `main` after `Signals::new`.
+    #[cfg(feature = "tray")]
+    pub fn start_tray_watcher(&mut self) {
+        if self.st.set.has_module("tray") && !self.st.set.tray_lazy {
+            self.tray_ctrl.open(self.tray_filter());
+        }
+    }
+
+    #[cfg(feature = "tray")]
     pub fn toggle_tray(&mut self) {
         if self.st.tray_open {
             self.st.tray_open = false;
-            self.tray_ctrl.close();
-            // Keep `st.tray` as a warm cache. Closing releases the
-            // StatusNotifierWatcher name, and applets only re-register on their
-            // own schedule (measured 50ms to 1.9s), so reopening would otherwise
-            // show an empty drawer for up to two seconds. The icons cost at most
-            // 16x16x4 = 1KB each, and the first authoritative refresh replaces
-            // the cache anyway.
+            if self.st.popup.as_ref().is_some_and(|p| p.kind == PopupKind::TrayMenu) {
+                self.close_popup();
+            }
+            if self.st.set.tray_lazy {
+                self.tray_ctrl.close();
+            } else {
+                // The watcher keeps the registration list; only fetching stops.
+                self.tray_ctrl.set_drawer_open(false, self.tray_filter());
+            }
         } else {
             self.st.tray_open = true;
-            let filter = crate::data::tray::TrayFilter {
-                apps_only: self.st.set.tray_apps_only,
-                ignore: self.st.set.tray_ignore.clone(),
-            };
-            self.tray_ctrl.open(filter);
+            if !self.tray_ctrl.is_active() {
+                self.tray_ctrl.open(self.tray_filter());
+            }
+            self.tray_ctrl.set_drawer_open(true, self.tray_filter());
         }
         self.mark_all_dirty();
+    }
+
+    /// Widen an applet's icon box to the bar's full cross-axis extent, so its menu anchors on the
+    /// bar edge like a chip's module rect instead of starting inside the bar.
+    #[cfg(feature = "tray")]
+    fn tray_anchor(&self, bar_wl_id: &ObjectId, rect: crate::msg::Rect) -> crate::msg::Rect {
+        match self.bars.values().find(|s| s.wl_surface().id() == *bar_wl_id) {
+            Some(surf) => crate::popup::aligned_anchor(rect, surf.w, surf.h, self.st.set.bar_pos),
+            None => rect,
+        }
+    }
+
+    /// Left/right/middle click on a drawer applet. Menu-only applets (`ItemIsMenu`) open their
+    /// `dbusmenu` panel instead of calling `Activate`, which they implement as a no-op.
+    #[cfg(feature = "tray")]
+    pub fn tray_activate(&mut self, idx: usize, bar_wl_id: &ObjectId, rect: crate::msg::Rect) {
+        let Some(item) = self.st.tray.get(idx) else {
+            return;
+        };
+        let (service, path, title, menu_path) =
+            (item.service.clone(), item.path.clone(), item.title.clone(), item.menu_path.clone());
+        let (x, y) = (rect.x + rect.w / 2, rect.y + rect.h / 2);
+        let anchor = self.tray_anchor(bar_wl_id, rect);
+
+        if item.item_is_menu {
+            match menu_path {
+                Some(_) => self.open_tray_menu(idx, bar_wl_id, anchor),
+                None => self.tray_ctrl.context_menu(service, path, x, y),
+            }
+            return;
+        }
+
+        self.tray_menu_req_id = self.tray_menu_req_id.wrapping_add(1);
+        let req_id = self.tray_menu_req_id;
+        // `Activate` may be a no-op for menu-only applets; keep the pending request so the worker's
+        // automatic menu fallback can open the panel.
+        if menu_path.is_some() {
+            self.tray_menu_pending = Some((req_id, bar_wl_id.clone(), anchor));
+        }
+        self.tray_ctrl.activate(crate::data::tray::ActivateReq {
+            service,
+            path,
+            x,
+            y,
+            fallback_menu: menu_path,
+            title,
+            req_id,
+        });
+    }
+
+    #[cfg(feature = "tray")]
+    pub fn open_tray_menu(&mut self, idx: usize, bar_wl_id: &ObjectId, rect: crate::msg::Rect) {
+        let Some(item) = self.st.tray.get(idx) else {
+            return;
+        };
+        let Some(menu_path) = item.menu_path.clone() else {
+            return;
+        };
+        // Clicking the applet whose menu is already open closes it, like a bar chip.
+        if self.st.popup.as_ref().is_some_and(|p| p.kind == PopupKind::TrayMenu)
+            && self
+                .st
+                .tray_menu
+                .as_ref()
+                .is_some_and(|m| m.service == item.service && m.menu_path == menu_path)
+        {
+            self.close_popup();
+            return;
+        }
+        self.tray_menu_req_id = self.tray_menu_req_id.wrapping_add(1);
+        let req_id = self.tray_menu_req_id;
+        let anchor = self.tray_anchor(bar_wl_id, rect);
+        self.tray_menu_pending = Some((req_id, bar_wl_id.clone(), anchor));
+        self.tray_ctrl.fetch_menu(item.service.clone(), menu_path, item.title.clone(), req_id);
+    }
+
+    #[cfg(feature = "tray")]
+    pub fn tray_context_menu(&mut self, idx: usize, bar_wl_id: &ObjectId, rect: crate::msg::Rect) {
+        let Some(item) = self.st.tray.get(idx) else {
+            return;
+        };
+        let (service, path) = (item.service.clone(), item.path.clone());
+        match item.menu_path.clone() {
+            Some(_) => self.open_tray_menu(idx, bar_wl_id, rect),
+            None => {
+                self.tray_ctrl.context_menu(service, path, rect.x + rect.w / 2, rect.y + rect.h / 2)
+            }
+        }
+    }
+
+    #[cfg(feature = "tray")]
+    pub fn tray_secondary_activate(&self, idx: usize, rect: crate::msg::Rect) {
+        if let Some(item) = self.st.tray.get(idx) {
+            self.tray_ctrl.secondary_activate(
+                item.service.clone(),
+                item.path.clone(),
+                rect.x + rect.w / 2,
+                rect.y + rect.h / 2,
+            );
+        }
+    }
+
+    #[cfg(feature = "tray")]
+    pub fn tray_scroll(&self, idx: usize, delta: i32) {
+        if let Some(item) = self.st.tray.get(idx) {
+            self.tray_ctrl.scroll(item.service.clone(), item.path.clone(), delta, "vertical");
+        }
+    }
+
+    #[cfg(feature = "tray")]
+    fn apply_tray_menu(
+        &mut self,
+        req_id: u64,
+        service: String,
+        menu_path: String,
+        title: String,
+        entries: Vec<crate::msg::TrayMenuEntry>,
+    ) {
+        let Some((pending_id, bar_wl_id, anchor)) = self.tray_menu_pending.clone() else {
+            return;
+        };
+        if pending_id != req_id {
+            return;
+        }
+        self.tray_menu_pending = None;
+        if entries.is_empty() {
+            return;
+        }
+        self.close_popup();
+        self.st.tray_menu = Some(crate::msg::TrayMenuState {
+            service,
+            menu_path,
+            title,
+            root: entries,
+            nav_stack: Vec::new(),
+        });
+        self.open_popup_here(PopupKind::TrayMenu, &bar_wl_id, anchor);
+    }
+
+    #[cfg(feature = "tray")]
+    pub fn tray_menu_click(&mut self, id: i32) {
+        if let Some(menu) = self.st.tray_menu.as_ref() {
+            let (service, menu_path) = (menu.service.clone(), menu.menu_path.clone());
+            self.tray_ctrl.menu_event(service, menu_path, id);
+        }
+        self.close_popup();
+    }
+
+    #[cfg(feature = "tray")]
+    pub fn tray_menu_submenu(&mut self, id: i32) {
+        let Some(menu) = self.st.tray_menu.as_mut() else {
+            return;
+        };
+        let has_children =
+            menu.level().iter().any(|entry| entry.id == id && !entry.children.is_empty());
+        if !has_children {
+            return;
+        }
+        menu.nav_stack.push(id);
+        self.refresh_popup_geometry();
+    }
+
+    #[cfg(feature = "tray")]
+    pub fn tray_menu_back(&mut self) {
+        let Some(menu) = self.st.tray_menu.as_mut() else {
+            return;
+        };
+        if menu.nav_stack.pop().is_some() {
+            self.refresh_popup_geometry();
+        }
     }
 
     /// Right click on the vertical clock: swap `HH`/`MM` for `dd`/`mm`/`yy`. Horizontal bars show
@@ -327,19 +527,36 @@ impl App {
             self.request_weather();
         }
         #[cfg(feature = "tray")]
-        if !self.st.set.has_module("tray") && self.st.tray_open {
-            self.st.tray_open = false;
-            self.tray_ctrl.close();
-            self.st.tray.clear();
-            self.st.tray.shrink_to_fit();
-        } else if tray_filter_changed && self.st.tray_open {
-            self.tray_ctrl.close();
-            self.st.tray.clear();
-            let filter = crate::data::tray::TrayFilter {
-                apps_only: self.st.set.tray_apps_only,
-                ignore: self.st.set.tray_ignore.clone(),
-            };
-            self.tray_ctrl.open(filter);
+        {
+            let wanted = self.st.set.has_module("tray");
+            if !wanted {
+                self.tray_ctrl.close();
+                self.tray_menu_pending = None;
+                if self.st.popup.as_ref().is_some_and(|p| p.kind == PopupKind::TrayMenu) {
+                    self.close_popup();
+                }
+                self.st.tray.clear();
+                self.st.tray.shrink_to_fit();
+            } else if self.st.set.tray_lazy {
+                // Lazy mode only keeps a session while the drawer is open.
+                if self.st.tray_open {
+                    if !self.tray_ctrl.is_active() {
+                        self.tray_ctrl.open(self.tray_filter());
+                    }
+                    self.tray_ctrl.set_drawer_open(true, self.tray_filter());
+                } else if self.tray_ctrl.is_active() {
+                    self.tray_ctrl.close();
+                }
+            } else {
+                if !self.tray_ctrl.is_active() {
+                    self.tray_ctrl.open(self.tray_filter());
+                }
+                if self.st.tray_open {
+                    self.tray_ctrl.set_drawer_open(true, self.tray_filter());
+                } else if tray_filter_changed {
+                    self.tray_ctrl.set_drawer_open(false, self.tray_filter());
+                }
+            }
         }
         self.mark_all_dirty();
     }

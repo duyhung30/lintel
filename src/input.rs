@@ -170,16 +170,13 @@ impl App {
             #[cfg(feature = "tray")]
             Act::TrayToggle => self.toggle_tray(),
             #[cfg(feature = "tray")]
-            Act::TrayActivate(idx) => {
-                if let Some(item) = self.st.tray.get(idx) {
-                    self.tray_ctrl.activate(
-                        item.service.clone(),
-                        item.path.clone(),
-                        rect.x + rect.w / 2,
-                        rect.y + rect.h / 2,
-                    );
-                }
-            }
+            Act::TrayActivate(idx) => self.tray_activate(idx, surf_id, rect),
+            #[cfg(feature = "tray")]
+            Act::TrayMenuClick(id) => self.tray_menu_click(id),
+            #[cfg(feature = "tray")]
+            Act::TrayMenuSubmenu(id) => self.tray_menu_submenu(id),
+            #[cfg(feature = "tray")]
+            Act::TrayMenuBack => self.tray_menu_back(),
             Act::Cc(kind) => self.run_cc_action(kind),
             Act::ClosePopup => self.close_popup(),
             Act::Quit => self.exit = true,
@@ -298,6 +295,20 @@ impl PointerHandler for App {
                 }
                 PointerEventKind::Press { button, serial, .. } => {
                     let hit = self.hit_for_surface(&surf_id, event.position);
+                    // A right press opens the applet menu, and `xdg_popup::grab` needs this very
+                    // serial; middle press is the SNI `SecondaryActivate`.
+                    if *button == BTN_RIGHT || *button == BTN_MIDDLE {
+                        #[cfg(feature = "tray")]
+                        if let Some((Act::TrayActivate(idx), rect)) = hit.as_ref() {
+                            let (idx, rect) = (*idx, *rect);
+                            self.input.press_serial = *serial;
+                            if *button == BTN_RIGHT {
+                                self.tray_context_menu(idx, &surf_id, rect);
+                            } else {
+                                self.tray_secondary_activate(idx, rect);
+                            }
+                        }
+                    }
                     if *button == BTN_LEFT {
                         self.input.press_serial = *serial;
                         self.input.pressed_surface = Some(surf_id.clone());
@@ -427,6 +438,10 @@ impl PointerHandler for App {
                             }
                             Act::TimerToggle => {
                                 self.timer_step_preset(if scroll_up { 1 } else { -1 });
+                            }
+                            #[cfg(feature = "tray")]
+                            Act::TrayActivate(idx) => {
+                                self.tray_scroll(idx, if scroll_up { 1 } else { -1 });
                             }
                             _ => {}
                         }

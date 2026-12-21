@@ -159,6 +159,58 @@ pub struct TrayItem {
     pub icon_w: u16,
     pub icon_h: u16,
     pub icon_argb: Vec<u8>,
+    /// `Menu` property: a `com.canonical.dbusmenu` object path, when the applet exports one.
+    pub menu_path: Option<String>,
+    /// `ItemIsMenu`: a left click must open the menu instead of calling `Activate`.
+    pub item_is_menu: bool,
+}
+
+#[cfg(feature = "tray")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TrayMenuToggle {
+    #[default]
+    None,
+    Checkmark(bool),
+    Radio(bool),
+}
+
+/// One `com.canonical.dbusmenu` entry, recursively flattened into what the panel can draw.
+#[cfg(feature = "tray")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrayMenuEntry {
+    pub id: i32,
+    pub label: String,
+    pub enabled: bool,
+    pub separator: bool,
+    pub toggle: TrayMenuToggle,
+    pub children: Vec<TrayMenuEntry>,
+}
+
+/// The menu currently shown in `PopupKind::TrayMenu`.
+#[cfg(feature = "tray")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrayMenuState {
+    pub service: String,
+    pub menu_path: String,
+    pub title: String,
+    pub root: Vec<TrayMenuEntry>,
+    /// Entry IDs from the root down to the open submenu; empty means the root level.
+    pub nav_stack: Vec<i32>,
+}
+
+#[cfg(feature = "tray")]
+impl TrayMenuState {
+    /// Entries the panel draws right now: the submenu selected by `nav_stack`, else the root.
+    pub fn level(&self) -> &[TrayMenuEntry] {
+        let mut entries = self.root.as_slice();
+        for id in &self.nav_stack {
+            let Some(entry) = entries.iter().find(|e| e.id == *id) else {
+                return entries;
+            };
+            entries = entry.children.as_slice();
+        }
+        entries
+    }
 }
 
 #[cfg(feature = "tray")]
@@ -208,6 +260,16 @@ pub enum WorkerMsg {
     /// icons show up as each service answers instead of at the end of the batch.
     #[cfg(feature = "tray")]
     TrayItem(TrayItem),
+    /// One finished `com.canonical.dbusmenu` fetch. `req_id` is echoed back so a stale answer
+    /// (the user already clicked another applet) can be dropped.
+    #[cfg(feature = "tray")]
+    TrayMenu {
+        req_id: u64,
+        service: String,
+        menu_path: String,
+        title: String,
+        entries: Vec<TrayMenuEntry>,
+    },
 }
 
 #[allow(dead_code)]
@@ -288,6 +350,10 @@ pub enum PopupKind {
     Sound,
     Wx,
     Cc,
+    /// The `com.canonical.dbusmenu` panel of one applet; never part of `ALL` because it is
+    /// opened from an applet, not from the CLI or `--popup`.
+    #[cfg(feature = "tray")]
+    TrayMenu,
 }
 
 impl PopupKind {
@@ -301,6 +367,8 @@ impl PopupKind {
             Self::Sound => "sound",
             Self::Wx => "wx",
             Self::Cc => "cc",
+            #[cfg(feature = "tray")]
+            Self::TrayMenu => "tray-menu",
         }
     }
 
@@ -348,6 +416,12 @@ pub enum Act {
     TrayToggle,
     #[cfg(feature = "tray")]
     TrayActivate(usize),
+    #[cfg(feature = "tray")]
+    TrayMenuClick(i32),
+    #[cfg(feature = "tray")]
+    TrayMenuSubmenu(i32),
+    #[cfg(feature = "tray")]
+    TrayMenuBack,
     ClosePopup,
     Quit,
 }
@@ -410,6 +484,9 @@ pub struct State {
     pub tray_open: bool,
     #[cfg(feature = "tray")]
     pub tray: Vec<TrayItem>,
+    /// The applet menu shown in `PopupKind::TrayMenu`; cleared when the panel closes.
+    #[cfg(feature = "tray")]
+    pub tray_menu: Option<TrayMenuState>,
 }
 
 #[cfg(test)]
@@ -460,7 +537,39 @@ mod tests {
             icon_w: 0,
             icon_h: 0,
             icon_argb: Vec::new(),
+            menu_path: None,
+            item_is_menu: false,
         }
+    }
+
+    #[cfg(feature = "tray")]
+    #[test]
+    fn tray_menu_level_follows_the_nav_stack() {
+        let leaf = |id: i32, label: &str| TrayMenuEntry {
+            id,
+            label: label.into(),
+            enabled: true,
+            separator: false,
+            toggle: TrayMenuToggle::None,
+            children: Vec::new(),
+        };
+        let mut nested = leaf(2, "Nested");
+        nested.children = vec![leaf(3, "Deep")];
+        let mut menu = TrayMenuState {
+            service: ":1.1".into(),
+            menu_path: "/MenuBar".into(),
+            title: "App".into(),
+            root: vec![leaf(1, "Root"), nested],
+            nav_stack: Vec::new(),
+        };
+
+        assert_eq!(menu.level().len(), 2);
+        menu.nav_stack.push(2);
+        assert_eq!(menu.level().len(), 1);
+        assert_eq!(menu.level()[0].label, "Deep");
+        // A stale id (the app re-sent a different menu) must not panic or blank the panel.
+        menu.nav_stack.push(99);
+        assert_eq!(menu.level().len(), 1);
     }
 
     #[cfg(feature = "tray")]

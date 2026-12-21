@@ -22,6 +22,13 @@ impl App {
     }
 
     pub fn open_popup(&mut self, kind: PopupKind, bar_wl_id: &ObjectId, anchor_rect: Rect) {
+        self.close_popup();
+        self.open_popup_here(kind, bar_wl_id, anchor_rect);
+    }
+
+    /// Open a panel without closing the current one first: the tray-menu path stores its state
+    /// after `close_popup()` and needs the size computed from that fresh state.
+    pub fn open_popup_here(&mut self, kind: PopupKind, bar_wl_id: &ObjectId, anchor_rect: Rect) {
         let Some((out_obj_id, out_id, out_name, scale, parent_layer)) =
             self.bars.iter().find_map(|(k, surf)| {
                 if surf.wl_surface().id() == *bar_wl_id {
@@ -41,7 +48,6 @@ impl App {
             return;
         };
 
-        self.close_popup();
         if kind == PopupKind::Sound {
             self.close_osd();
         }
@@ -146,6 +152,11 @@ impl App {
         }
         self.input.dragging_slider = false;
         self.input.last_slider_pct = None;
+        #[cfg(feature = "tray")]
+        {
+            self.st.tray_menu = None;
+            self.tray_menu_pending = None;
+        }
         self.stop_cc();
     }
 
@@ -164,10 +175,17 @@ impl App {
     }
 
     pub(super) fn refresh_sound_popup(&mut self) {
-        let Some(anchor_rect) = self.st.popup.as_ref().map(|p| p.anchor_rect) else {
+        self.refresh_popup_geometry();
+    }
+
+    /// Recompute the open panel's size from `State` (the sound sink list and the tray menu's
+    /// submenu level both change it) and reposition the surface when it moved.
+    pub fn refresh_popup_geometry(&mut self) {
+        let Some((anchor_rect, kind)) = self.st.popup.as_ref().map(|p| (p.anchor_rect, p.kind))
+        else {
             return;
         };
-        let (pw, ph) = popup::popup_size(PopupKind::Sound, &self.st);
+        let (pw, ph) = popup::popup_size(kind, &self.st);
         if let Some(surf) = self.popup_surf.as_mut() {
             if surf.w != pw || surf.h != ph {
                 if let SurfaceRole::Popup(pop) = &surf.role {

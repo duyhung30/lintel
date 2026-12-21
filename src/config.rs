@@ -261,6 +261,10 @@ pub struct Settings {
     pub launcher_cmd: Vec<String>,
     pub tray_apps_only: bool,
     pub tray_ignore: Vec<String>,
+    /// Keep the tray watcher alive while the drawer is closed (`false`), so reopening shows the
+    /// applets immediately. `true` tears the D-Bus session down on close and keeps idle cost at
+    /// zero, at the cost of waiting for applets to re-register.
+    pub tray_lazy: bool,
     /// Terminal command that opens the Wi-Fi manager (right click on the control-centre tile).
     pub cc_wifi_tui: Vec<String>,
     /// Terminal command that opens the Bluetooth manager.
@@ -324,6 +328,7 @@ impl Default for Settings {
             launcher_cmd: vec!["anyrun".to_string()],
             tray_apps_only: false,
             tray_ignore: Vec::new(),
+            tray_lazy: false,
             cc_wifi_tui: vec!["ghostty".to_string(), "-e".to_string(), "nmtui".to_string()],
             cc_bt_tui: vec!["ghostty".to_string(), "-e".to_string(), "bluetoothctl".to_string()],
             theme: Theme::default(),
@@ -803,12 +808,19 @@ mod tests {
         assert!(s.has_module("tray"));
         assert!(!s.tray_apps_only);
         assert!(s.tray_ignore.is_empty());
+        assert!(!s.tray_lazy);
         assert_eq!(s.theme, Theme::default());
 
         let ttf_by_name = Settings::from_json_str(r#"{"font":"PixelCode"}"#).unwrap();
         assert!(!ttf_by_name.uses_builtin_pixel_font());
         let ttf_by_path = Settings::from_json_str(r#"{"font_path":"/tmp/custom.ttf"}"#).unwrap();
         assert!(!ttf_by_path.uses_builtin_pixel_font());
+
+        // `tray_lazy` defaults to the eager watcher and accepts an explicit opt-in.
+        let lazy = Settings::from_json_str(r#"{"tray_lazy":true}"#).unwrap();
+        assert!(lazy.tray_lazy);
+        let eager = Settings::from_json_str(r#"{"tray_lazy":false}"#).unwrap();
+        assert!(!eager.tray_lazy);
     }
 
     #[test]
