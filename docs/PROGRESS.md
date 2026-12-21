@@ -1,14 +1,14 @@
 # Tiến độ dự án `lintel` & Đối chiếu `BAR-SPEC.md`
 
-- **Cập nhật lần cuối**: 2026-12-20
-- **Commit mới nhất đã kiểm chứng**: `c088c39` (nhánh `main`)
+- **Cập nhật lần cuối**: 2026-12-21
+- **Commit mới nhất đã kiểm chứng**: `2242b47` (nhánh `main`), tài liệu đồng bộ `8eef441`
 - **Tài liệu thiết kế đối chiếu**: [BAR-SPEC.md](BAR-SPEC.md), [AGENTS.md](../AGENTS.md)
 
 ---
 
 ## 1. Tổng quan tiến độ
 
-Toàn bộ **8 bước nền tảng** trong [BAR-SPEC.md](BAR-SPEC.md), đợt **redesign Yami monochrome pixel**, toàn bộ nhóm **module & panel mới** (`weather`/`wx`, `eq`, `bat` inline-fill, `osd` right-edge rail, `caffeine`, `sunset`, `timer` Focus/Pomodoro, `control_center`/`cc`, `ipc`/`cli` mở rộng, `spawn`), đợt **tối ưu & vá lỗi** (`UeventWatch` netlink, concurrent `cc` probe, zero-alloc `sink_label`/`pick_applet_icon`, opaque popups, `eq` hot-reload, `sunset` shutdown, multi-output fixes), đợt **tách module** (`src/app/`, `src/control_center/`), và **desktop notifications** (`notify-send`) khi bật/tắt `caffeine`/`sunset` đã hoàn tất và được kiểm chứng live trên `niri` tại commit `c088c39`.
+Toàn bộ **8 bước nền tảng** trong [BAR-SPEC.md](BAR-SPEC.md), đợt **redesign Yami monochrome pixel**, toàn bộ nhóm **module & panel mới** (`weather`/`wx`, `eq`, `bat` inline-fill, `osd` right-edge rail, `caffeine`, `sunset`, `timer` Focus/Pomodoro, `control_center`/`cc`, `ipc`/`cli` mở rộng, `spawn`), đợt **tối ưu & vá lỗi** (`UeventWatch` netlink, concurrent `cc` probe, zero-alloc `sink_label`/`pick_applet_icon`, opaque popups, `eq` hot-reload, `sunset` shutdown, multi-output fixes), đợt **tách module** (`src/app/`, `src/control_center/`), **desktop notifications** (`notify-send`) khi bật/tắt `caffeine`/`sunset`, và đợt **tray watcher thường trực + dbusmenu** (watcher SNI eager mặc định với `tray_lazy` opt-out, fetch applet song song có streaming, refresh từng slot, popup `com.canonical.dbusmenu` với drill-down, sửa press-serial, giải mã ARGB native, applet `18px`, `aligned_anchor`) đã hoàn tất tại commit `2242b47` và được đồng bộ tài liệu tại `8eef441`.
 
 ---
 
@@ -77,26 +77,33 @@ Toàn bộ **8 bước nền tảng** trong [BAR-SPEC.md](BAR-SPEC.md), đợt *
 | `eac3b80`, `8eba9d8` | Giữ config đang chạy nếu JSON reload lỗi (`Settings::try_load`/`from_json_str`); đổi sang enum `PopupKind`, mở rộng `dirty_mask: u32` (`DIRTY_ALL = u32::MAX`), `#[derive(Default)]` cho `State` |
 | `c088c39` | Thêm thông báo desktop đồng bộ (`notify-send -a lintel -t 2000 -h string:x-canonical-private-synchronous:<tag>`) khi bật/tắt `caffeine`/`sunset` hoặc đổi chế độ forced night của `sunset` (im lặng khi `App::shutdown()`) |
 
+### Giai đoạn 7 — Tray watcher thường trực & dbusmenu (`2242b47` → `8eef441`)
+
+| Commit | Nội dung chính |
+| --- | --- |
+| `2242b47` | Watcher SNI eager mặc định (`start_tray_watcher()` sau `Signals::new`): chỉ theo dõi danh sách đăng ký khi drawer đóng, không `Properties.GetAll`/decode pixmap/`WorkerMsg`; `tray_lazy: true` khôi phục vòng đời open/close cũ. Fetch mọi applet đồng thời (`std::thread::scope`, `METHOD_TIMEOUT = 500 ms`), stream `WorkerMsg::TrayItem` rồi chốt bằng `WorkerMsg::Tray`; một `Properties.GetAll` mỗi item (`org.kde` rồi `org.ayatana`) với fallback `Get` từng property và lọc `should_include_sni` trước khi downscale. `NewIcon`/`NewStatus`/`NewTitle` → `TrayCmd::RefreshOne` cho đúng slot (coalesce bằng `try_recv`). Chuột phải mở panel `com.canonical.dbusmenu` (`GetLayout`, submenu drill-down, checkmark, separator, bỏ mnemonic), trái `Activate`, giữa `SecondaryActivate`, bánh xe `Scroll`; giữ press-serial của chuột phải để `xdg_popup::grab` không bị từ chối. Giải mã `IconPixmap` theo thứ tự byte native (ARGB32), applet art `2×` (`APPLET_SZ = 16`, `9×9` → `18×18`), popup applet qua `aligned_anchor` giữ `POPUP_GAP = 8 px` |
+| `8eef441` | Đồng bộ [AGENTS.md](../AGENTS.md), [README.md](../README.md), [docs/BAR-SPEC.md](BAR-SPEC.md), [config.example.json](../config.example.json): watcher eager + `tray_lazy`, `TrayMenu`/`TrayMenuEntry`, invariant `APPLET_SZ = 16`/`2×`, vòng lặp `calloop` và bảng nguồn `Tray` |
+
 ---
 
-## 3. Trạng thái kiểm thử & số liệu thực tế (tại `c088c39`)
+## 3. Trạng thái kiểm thử & số liệu thực tế (tại `2242b47`, tài liệu `8eef441`)
 
 ### Đã kiểm chứng tự động & live trên `niri`
 
 - **Format**: `cargo fmt --check` sạch (exit `0`).
 - **Unit tests**:
-  - Default (`pulse`, `ttf`, `tray`): **172 passed / 0 failed**.
+  - Default (`pulse`, `ttf`, `tray`): **186 passed / 0 failed**.
   - `--no-default-features`: **160 passed / 0 failed**.
 - **Clippy (`--all-targets -D warnings`)**: **0 warnings** cho cả default lẫn `--no-default-features`.
-- **Release build**: `cargo build --release` thành công; binary đã strip kích thước **`~3.2 MB`** (kèm `tray`, trong ngưỡng `<= 4.5 MB`).
+- **Release build**: `cargo build --release` thành công; binary đã strip kích thước **`~3.5 MB`** (`3,510,776` bytes, kèm `tray`, trong ngưỡng `<= 4.5 MB`).
 - **Render offline (`T9`)**: `HOME=/tmp/lintel-empty-home ./target/release/lintel --shot ...` đã kiểm tra trực quan cả bar (`1280`, scale 1) và `--popup cc` — căn chỉnh đúng lưới pixel Yami, không tràn/cắt.
 - **Chạy live trên `niri` (`T1` một phần, `T8`, `T11`, `T13`, `T14`, `T15`, `T16`)** với socket cách ly (`98a3526` full IPC suite + `c088c39` toggle notifications):
   - `niri msg layers`: `Namespace: "lintel"`, `Keyboard interactivity: none`.
   - IPC: `ping` → `pong`, `status` JSON, `popup cc` → `cc opened`, `popup close` → `popup closed`, `vol`/`bl`/`bar`/`tray`/`weather refresh`/`sunset-night`/`timer`/`toggle`.
-  - Bộ nhớ & threads (clean `HOME`):
-    - Khởi động: `Pss: 3614 kB` / `Threads: 3` (`lintel`, `lintel-vol`, `lintel-weather` tạm thời).
-    - Khi mở `cc`: `Pss: 4180 kB` / `Threads: 5` (gồm worker `lintel-cc` và `lintel-weather` tạm thời).
-    - Idle: **`Pss: 3638–4012 kB` (~3.6–3.9 MB, trong ngưỡng `<= 8 MB`)** / **`Threads: 2`** (`lintel`, `lintel-vol`).
+  - Bộ nhớ & threads (clean `HOME`, tray eager mặc định):
+    - Idle: **`Pss: ~4.9 MB` (trong ngưỡng `<= 8 MB`)** / **`Threads: 7`** — watcher SNI thường trực giữ `lintel-tray-ctl` + `lintel-tray-watch` (và các thread nội bộ `zbus`) sống khi drawer đóng.
+    - Với `"tray_lazy": true`: session D-Bus teardown khi đóng drawer, idle trở lại **`Threads: 2`** (`lintel`, `lintel-vol`), đổi lại phải chờ applet đăng ký lại khi mở.
+    - Mốc trước đợt tray (tray lazy): khởi động `Pss: 3614 kB` / `Threads: 3` (`lintel`, `lintel-vol`, `lintel-weather` tạm thời); mở `cc` `Pss: 4180 kB` / `Threads: 5`; idle `Pss: 3638–4012 kB` (~3.6–3.9 MB) / `Threads: 2`.
   - `kill -TERM`: **`EXIT=0`**, stderr `0` bytes, không sót tiến trình zombie.
 - **Kiểm tra tuân thủ invariant (`git diff 01f9757..7e5b3eb`)**: điểm gọi `Command::new` duy nhất còn lại trong `src/` là `src/spawn.rs:12`; không có `sh -c`; `Signals` được tạo trước worker threads.
 
@@ -116,8 +123,9 @@ Toàn bộ **8 bước nền tảng** trong [BAR-SPEC.md](BAR-SPEC.md), đợt *
 
 ## 4. Trạng thái đồng bộ tài liệu
 
-Cả [docs/BAR-SPEC.md](BAR-SPEC.md), [AGENTS.md](../AGENTS.md) và [README.md](../README.md) đã được cập nhật đồng bộ với commit `c088c39`:
+Cả [docs/BAR-SPEC.md](BAR-SPEC.md), [AGENTS.md](../AGENTS.md), [README.md](../README.md) và [config.example.json](../config.example.json) đã được cập nhật đồng bộ với commit `2242b47` (`8eef441`):
 - Cập nhật danh sách file layout (`src/app/`, `src/control_center/`, `src/modules/timer.rs`), dependencies (`default = ["pulse", "ttf", "tray"]`, `ab_glyph` optional, `zbus` features, `wayland-protocols` `unstable`), core types (`PopupKind`, `FocusTimer`/`TimerPhase`, `State::default()`, `dirty_mask: u32`, `WorkerMsg`, `Act`, `Surf`, `Module::measure`).
 - Đồng bộ vòng lặp `calloop`: `UeventWatch` netlink + fallback 30s/2s (`bat`) và 500ms (`backlight`), `weather.refresh_mins = 0`, `cc` (1s `read_into` + uptime theo phút, 5s concurrent probe `std::thread::scope`, 250ms debounce, 3s `PWR`), `sunset` reaper & `App::shutdown()`, focus `timer` (1s chỉ khi `Running`), thông báo đồng bộ `notify-send` cho `caffeine`/`sunset`, và Control Socket IPC mở rộng (`status`, `vol`, `bl`, `bar`, `tray`, `weather`, `sunset-night`, `timer`, `toggle`).
 - Đồng bộ popup opacity (`Xrgb8888` cho popup nền đặc), quy tắc `build_positioner` thống nhất (`POPUP_GAP = 8 px`, căn giữa cả `wx` và `cc`), giữ config cũ khi reload JSON lỗi, fallback `show_osd` khi bar ẩn, và chuẩn `spawn::command`/`spawn::detached`.
-- Đồng bộ JSON schema mẫu với [config.example.json](../config.example.json) (gồm `"timer"`) và bổ sung các acceptance test `T13`–`T16`.
+- Đồng bộ JSON schema mẫu với [config.example.json](../config.example.json) (gồm `"timer"`, `"tray_lazy"`) và bổ sung các acceptance test `T13`–`T16`.
+- Đợt tray (`2242b47`, tài liệu `8eef441`): watcher SNI eager mặc định và `tray_lazy` opt-out, `APPLET_SZ = 16` với art `2×` (`18×18`), `TrayMenu`/`TrayMenuEntry`, `Act::TrayMenuClick`/`TrayMenuSubmenu`/`TrayMenuBack`, `WorkerMsg::TrayMenu`, press-serial cho `xdg_popup::grab`, giải mã ARGB32 native, và bảng nguồn `Tray` với `Properties.GetAll` song song + `com.canonical.dbusmenu`.
