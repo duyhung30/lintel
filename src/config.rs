@@ -239,6 +239,23 @@ impl Default for TimerCfg {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct MediaCfg {
+    /// Maximum number of characters shown in the horizontal pill before it is cut with `..`.
+    pub max_chars: usize,
+    /// Prefix the title with `Artist - ` when the player reports an artist.
+    pub show_artist: bool,
+    /// Case-insensitive substrings matched against the bus name and identity to ignore.
+    pub ignore: Vec<String>,
+}
+
+impl Default for MediaCfg {
+    fn default() -> Self {
+        Self { max_chars: 28, show_artist: true, ignore: Vec::new() }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -274,6 +291,7 @@ pub struct Settings {
     pub weather: WeatherCfg,
     pub sunset: SunsetCfg,
     pub timer: TimerCfg,
+    pub media: MediaCfg,
 }
 
 impl Default for Settings {
@@ -335,6 +353,7 @@ impl Default for Settings {
             weather: WeatherCfg::default(),
             sunset: SunsetCfg::default(),
             timer: TimerCfg::default(),
+            media: MediaCfg::default(),
             popup,
         }
     }
@@ -410,6 +429,8 @@ impl Settings {
                     eprintln!("lintel: font_px must be > 0, falling back to 14");
                     s.font_px = 14;
                 }
+                // A 200-char pill would push every other module off the bar.
+                s.media.max_chars = s.media.max_chars.clamp(8, 80);
                 Some(s)
             }
             Err(err) => {
@@ -757,6 +778,28 @@ mod tests {
         assert_eq!(parsed.sunset.day_temp, 6500);
         assert_eq!(parsed.sunset.cmd, "wlsunset");
         assert_eq!(parsed.sunset.lat, None);
+    }
+
+    #[test]
+    fn media_defaults_and_overrides() {
+        let base = Settings::default();
+        assert_eq!(base.media.max_chars, 28);
+        assert!(base.media.show_artist);
+        assert!(base.media.ignore.is_empty());
+
+        let custom: Settings = serde_json::from_str(
+            r#"{"media":{"max_chars":12,"show_artist":false,"ignore":["firefox"]}}"#,
+        )
+        .unwrap();
+        assert_eq!(custom.media.max_chars, 12);
+        assert!(!custom.media.show_artist);
+        assert_eq!(custom.media.ignore, vec!["firefox".to_string()]);
+
+        // A silly cap is clamped instead of letting the pill eat the bar.
+        let clamped = Settings::from_json_str(r#"{"media":{"max_chars":400}}"#).unwrap();
+        assert_eq!(clamped.media.max_chars, 80);
+        let tiny = Settings::from_json_str(r#"{"media":{"max_chars":1}}"#).unwrap();
+        assert_eq!(tiny.media.max_chars, 8);
     }
 
     #[test]

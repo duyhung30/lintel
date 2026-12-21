@@ -1,3 +1,6 @@
+#[cfg(feature = "mpris")]
+use std::time::{Duration, Instant};
+
 use smithay_client_toolkit::seat::{
     pointer::{
         CursorIcon, PointerEvent, PointerEventKind, PointerHandler, ThemeSpec, ThemedPointer,
@@ -34,6 +37,9 @@ pub struct InputState {
     pub cc_drag: Option<CcAct>,
     pub last_cc_pct: Option<u8>,
     pub last_cursor: CursorIcon,
+    /// Wheel debounce for the media pill: one flick must not skip several tracks.
+    #[cfg(feature = "mpris")]
+    pub last_media_scroll: Option<Instant>,
 }
 
 impl InputState {
@@ -52,6 +58,8 @@ impl InputState {
             cc_drag: None,
             last_cc_pct: None,
             last_cursor: CursorIcon::Default,
+            #[cfg(feature = "mpris")]
+            last_media_scroll: None,
         }
     }
 }
@@ -161,6 +169,14 @@ impl App {
             Act::TimerToggle => self.timer_toggle(),
             Act::TimerReset => self.timer_reset(),
             Act::TimerStep(delta) => self.timer_step_preset(delta),
+            #[cfg(feature = "mpris")]
+            Act::MediaPlayPause => self.mpris_ctrl.play_pause(),
+            #[cfg(feature = "mpris")]
+            Act::MediaNext => self.mpris_ctrl.next(),
+            #[cfg(feature = "mpris")]
+            Act::MediaPrev => self.mpris_ctrl.previous(),
+            #[cfg(feature = "mpris")]
+            Act::MediaCyclePlayer => self.mpris_ctrl.cycle_player(),
             Act::BacklightStep(delta) => {
                 if delta != 0 {
                     crate::data::sysfs::adjust_backlight(delta);
@@ -309,6 +325,14 @@ impl PointerHandler for App {
                             }
                         }
                     }
+                    #[cfg(feature = "mpris")]
+                    if *button == BTN_RIGHT {
+                        if let Some((Act::MediaPlayPause, rect)) = hit.clone() {
+                            // The popup grab needs this press serial, and the panel opens on press.
+                            self.input.press_serial = *serial;
+                            self.media_right_click(&surf_id, rect);
+                        }
+                    }
                     if *button == BTN_LEFT {
                         self.input.press_serial = *serial;
                         self.input.pressed_surface = Some(surf_id.clone());
@@ -438,6 +462,21 @@ impl PointerHandler for App {
                             }
                             Act::TimerToggle => {
                                 self.timer_step_preset(if scroll_up { 1 } else { -1 });
+                            }
+                            #[cfg(feature = "mpris")]
+                            Act::MediaPlayPause => {
+                                let now = Instant::now();
+                                let ready = self.input.last_media_scroll.is_none_or(|t| {
+                                    now.duration_since(t) >= Duration::from_millis(250)
+                                });
+                                if ready {
+                                    self.input.last_media_scroll = Some(now);
+                                    self.execute_action(
+                                        if scroll_up { Act::MediaPrev } else { Act::MediaNext },
+                                        &surf_id,
+                                        rect,
+                                    );
+                                }
                             }
                             #[cfg(feature = "tray")]
                             Act::TrayActivate(idx) => {

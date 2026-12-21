@@ -270,6 +270,33 @@ pub enum WorkerMsg {
         title: String,
         entries: Vec<TrayMenuEntry>,
     },
+    /// The active MPRIS player changed (`None` when nothing is playing or paused).
+    #[cfg(feature = "mpris")]
+    Media(Option<MediaState>),
+}
+
+#[cfg(feature = "mpris")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PlaybackStatus {
+    #[default]
+    Stopped,
+    Paused,
+    Playing,
+}
+
+/// One active MPRIS player, already reduced to what the pill shows.
+#[cfg(feature = "mpris")]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct MediaState {
+    /// Well-known bus name, e.g. `"org.mpris.MediaPlayer2.spotify"`.
+    pub bus_name: String,
+    /// Human identity, e.g. `"Spotify"` or `"Chromium"`.
+    pub identity: String,
+    pub status: PlaybackStatus,
+    pub title: String,
+    pub artist: String,
+    /// Non-stopped, non-ignored players, so the right click knows when cycling makes sense.
+    pub player_count: u8,
 }
 
 #[allow(dead_code)]
@@ -350,6 +377,9 @@ pub enum PopupKind {
     Sound,
     Wx,
     Cc,
+    /// Player controls for the `media` pill (right click).
+    #[cfg(feature = "mpris")]
+    Media,
     /// The `com.canonical.dbusmenu` panel of one applet; never part of `ALL` because it is
     /// opened from an applet, not from the CLI or `--popup`.
     #[cfg(feature = "tray")]
@@ -358,7 +388,12 @@ pub enum PopupKind {
 
 impl PopupKind {
     /// Every panel, in the order the CLI hint lists them.
+    #[cfg(not(feature = "mpris"))]
     pub const ALL: [PopupKind; 5] = [Self::Cal, Self::Sys, Self::Sound, Self::Wx, Self::Cc];
+    /// Every panel, in the order the CLI hint lists them.
+    #[cfg(feature = "mpris")]
+    pub const ALL: [PopupKind; 6] =
+        [Self::Cal, Self::Sys, Self::Sound, Self::Wx, Self::Cc, Self::Media];
 
     pub fn as_str(self) -> &'static str {
         match self {
@@ -367,6 +402,8 @@ impl PopupKind {
             Self::Sound => "sound",
             Self::Wx => "wx",
             Self::Cc => "cc",
+            #[cfg(feature = "mpris")]
+            Self::Media => "media",
             #[cfg(feature = "tray")]
             Self::TrayMenu => "tray-menu",
         }
@@ -422,6 +459,14 @@ pub enum Act {
     TrayMenuSubmenu(i32),
     #[cfg(feature = "tray")]
     TrayMenuBack,
+    #[cfg(feature = "mpris")]
+    MediaPlayPause,
+    #[cfg(feature = "mpris")]
+    MediaNext,
+    #[cfg(feature = "mpris")]
+    MediaPrev,
+    #[cfg(feature = "mpris")]
+    MediaCyclePlayer,
     ClosePopup,
     Quit,
 }
@@ -487,6 +532,9 @@ pub struct State {
     /// The applet menu shown in `PopupKind::TrayMenu`; cleared when the panel closes.
     #[cfg(feature = "tray")]
     pub tray_menu: Option<TrayMenuState>,
+    /// The active MPRIS player; `None` collapses the `media` pill.
+    #[cfg(feature = "mpris")]
+    pub media: Option<MediaState>,
 }
 
 #[cfg(test)]

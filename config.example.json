@@ -48,6 +48,11 @@
     "dnd": false,
     "notify": true
   },
+  "media": {
+    "max_chars": 28,
+    "show_artist": true,
+    "ignore": []
+  },
   "theme": {
     "bg": "#0e0e0e",
     "panel": "#191717",

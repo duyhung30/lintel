@@ -54,6 +54,16 @@ pub enum TimerAction {
     Set(u8),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MediaAction {
+    PlayPause,
+    Next,
+    Prev,
+    Cycle,
+    /// Report the active player without touching it.
+    Status,
+}
+
 /// One request from the socket.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Cmd {
@@ -74,6 +84,7 @@ pub enum Cmd {
     Sunset(Option<bool>),
     SunsetNight(Option<bool>),
     Timer(TimerAction),
+    Media(MediaAction),
     Quit,
 }
 
@@ -117,6 +128,11 @@ impl Cmd {
             Cmd::Timer(TimerAction::Toggle) => "timer toggle".to_string(),
             Cmd::Timer(TimerAction::Reset) => "timer reset".to_string(),
             Cmd::Timer(TimerAction::Set(mins)) => format!("timer set {mins}"),
+            Cmd::Media(MediaAction::Status) => "media".to_string(),
+            Cmd::Media(MediaAction::PlayPause) => "media play-pause".to_string(),
+            Cmd::Media(MediaAction::Next) => "media next".to_string(),
+            Cmd::Media(MediaAction::Prev) => "media prev".to_string(),
+            Cmd::Media(MediaAction::Cycle) => "media cycle".to_string(),
         }
     }
 }
@@ -129,7 +145,7 @@ usage: lintel [command]
   reload                     re-read ~/.config/lintel/config.json now
   status                     print bar state as single-line JSON
   clock-date [on|off|toggle] switch a vertical clock between HH/MM and dd/mm/yy
-  popup <kind>               open cal | sys | sound | wx | cc (again to close)
+  popup <kind>               open cal | sys | sound | wx | cc | media (again to close)
   popup close                close the open panel
   vol up|down|mute|<0..=150> control audio volume (alias: volume)
   bl up|down|<1..=100>       control screen backlight (alias: backlight)
@@ -140,6 +156,7 @@ usage: lintel [command]
   sunset [on|off|toggle]     start, stop, or flip the gamma daemon
   sunset-night [on|off|toggle]  flip forced night ramp (alias: sunset night [on|off|toggle])
   timer [start|pause|toggle|reset|set <1..=99>]  control the focus timer
+  media [play-pause|next|prev|cycle]  control the active MPRIS player
   quit                       stop the bar
   lintel --shot ...          render a PNG offline (see docs/BAR-SPEC.md)
 ";
@@ -261,6 +278,16 @@ pub fn parse(line: &str) -> Result<Cmd, String> {
                 Some(other) => Err(format!("usage: weather [refresh], got `{other}`")),
             }
         }
+        "media" => match rest.first().map(String::as_str) {
+            None => max_args(1).map(|()| Cmd::Media(MediaAction::Status)),
+            Some("play-pause" | "play_pause" | "toggle" | "playpause") => {
+                max_args(1).map(|()| Cmd::Media(MediaAction::PlayPause))
+            }
+            Some("next") => max_args(1).map(|()| Cmd::Media(MediaAction::Next)),
+            Some("prev" | "previous") => max_args(1).map(|()| Cmd::Media(MediaAction::Prev)),
+            Some("cycle") => max_args(1).map(|()| Cmd::Media(MediaAction::Cycle)),
+            Some(other) => Err(format!("expected play-pause|next|prev|cycle, got `{other}`")),
+        },
         "timer" => match rest.first().map(String::as_str) {
             None | Some("toggle") => max_args(1).map(|()| Cmd::Timer(TimerAction::Toggle)),
             Some("start") => max_args(1).map(|()| Cmd::Timer(TimerAction::Start)),
@@ -317,6 +344,7 @@ pub trait Host {
     fn sunset(&mut self, want: Option<bool>) -> Result<String, String>;
     fn sunset_night(&mut self, want: Option<bool>) -> Result<String, String>;
     fn timer(&mut self, action: TimerAction) -> Result<String, String>;
+    fn media(&mut self, action: MediaAction) -> Result<String, String>;
     fn quit(&mut self) -> Result<String, String>;
 }
 
@@ -338,6 +366,7 @@ pub fn dispatch(host: &mut dyn Host, line: &str) -> String {
         Ok(Cmd::Sunset(want)) => host.sunset(want),
         Ok(Cmd::SunsetNight(want)) => host.sunset_night(want),
         Ok(Cmd::Timer(action)) => host.timer(action),
+        Ok(Cmd::Media(action)) => host.media(action),
         Ok(Cmd::Quit) => host.quit(),
         Err(err) => return format!("err {err}"),
     };
@@ -642,6 +671,9 @@ mod tests {
         fn timer(&mut self, action: TimerAction) -> Result<String, String> {
             self.record(format!("timer {action:?}"))
         }
+        fn media(&mut self, action: MediaAction) -> Result<String, String> {
+            self.record(format!("media {action:?}"))
+        }
         fn quit(&mut self) -> Result<String, String> {
             self.record("quit".to_string())
         }
@@ -718,6 +750,29 @@ mod tests {
         assert_eq!(parse("timer set 1"), Ok(Cmd::Timer(TimerAction::Set(1))));
         assert_eq!(parse("timer set 25"), Ok(Cmd::Timer(TimerAction::Set(25))));
         assert_eq!(parse("timer set 99"), Ok(Cmd::Timer(TimerAction::Set(99))));
+    }
+
+    #[test]
+    fn media_commands_parse_and_round_trip() {
+        assert_eq!(parse("media"), Ok(Cmd::Media(MediaAction::Status)));
+        assert_eq!(parse("media play-pause"), Ok(Cmd::Media(MediaAction::PlayPause)));
+        assert_eq!(parse("media toggle"), Ok(Cmd::Media(MediaAction::PlayPause)));
+        assert_eq!(parse("media next"), Ok(Cmd::Media(MediaAction::Next)));
+        assert_eq!(parse("media prev"), Ok(Cmd::Media(MediaAction::Prev)));
+        assert_eq!(parse("media previous"), Ok(Cmd::Media(MediaAction::Prev)));
+        assert_eq!(parse("media cycle"), Ok(Cmd::Media(MediaAction::Cycle)));
+        assert!(parse("media skip").is_err());
+        assert!(parse("media next extra").is_err());
+        for action in [
+            MediaAction::Status,
+            MediaAction::PlayPause,
+            MediaAction::Next,
+            MediaAction::Prev,
+            MediaAction::Cycle,
+        ] {
+            let cmd = Cmd::Media(action);
+            assert_eq!(parse(&cmd.to_line()), Ok(cmd), "{:?}", cmd.to_line());
+        }
     }
 
     #[test]

@@ -73,6 +73,9 @@ pub struct App {
     /// The bar surface and anchor a pending `com.canonical.dbusmenu` answer must open on.
     #[cfg(feature = "tray")]
     pub tray_menu_pending: Option<(u64, ObjectId, crate::msg::Rect)>,
+    /// Event-driven MPRIS worker behind the `media` pill.
+    #[cfg(feature = "mpris")]
+    pub mpris_ctrl: crate::data::mpris::MprisController,
     pub clock_token: Option<RegistrationToken>,
     pub timer_token: Option<RegistrationToken>,
     pub sys_token: Option<RegistrationToken>,
@@ -145,6 +148,8 @@ impl App {
     pub fn shutdown(&mut self) {
         #[cfg(feature = "tray")]
         self.tray_ctrl.close();
+        #[cfg(feature = "mpris")]
+        self.mpris_ctrl.stop();
         if let Some(tok) = self.timer_token.take() {
             self.loop_handle.remove(tok);
         }
@@ -185,6 +190,21 @@ impl App {
                 }
             }
             WorkerMsg::Weather(snap) => self.apply_weather(snap),
+            #[cfg(feature = "mpris")]
+            WorkerMsg::Media(next) => {
+                if next != self.st.media {
+                    let appeared = self.st.media.is_some() != next.is_some();
+                    self.st.media = next;
+                    self.mark_module_dirty(crate::layout::DIRTY_MEDIA);
+                    // The media panel mirrors the same state, so it repaints with the pill.
+                    self.mark_popup_dirty(PopupKind::Media);
+                    // The pill appears/disappears while it owns the cursor, so the hover state
+                    // has to be recomputed instead of pointing at a zone that no longer exists.
+                    if appeared {
+                        self.mark_all_dirty();
+                    }
+                }
+            }
             WorkerMsg::Cc(probe) => {
                 self.cc_inflight = false;
                 let had_media = self.st.cc.probe.media.is_some();
@@ -270,6 +290,32 @@ impl App {
         if self.st.set.has_module("tray") && !self.st.set.tray_lazy {
             self.tray_ctrl.open(self.tray_filter());
         }
+    }
+
+    /// Start the MPRIS session. Called from `main` after `Signals::new`, and only when the
+    /// `media` module is actually on the bar.
+    #[cfg(feature = "mpris")]
+    pub fn start_mpris(&mut self) {
+        if self.st.set.has_module("media") {
+            self.mpris_ctrl.start(self.st.set.media.ignore.clone());
+        }
+    }
+
+    /// Right click on the media pill opens the player panel (`popup.media` may remap it), which
+    /// also carries the player-cycling control.
+    #[cfg(feature = "mpris")]
+    pub fn media_right_click(&mut self, bar_wl_id: &ObjectId, anchor: crate::msg::Rect) {
+        // The pill is 22px tall inside a 34px bar; widen the anchor so the panel keeps the same
+        // 8px gap as every other chip instead of starting inside the bar.
+        let anchor = match self.bars.values().find(|s| s.wl_surface().id() == *bar_wl_id) {
+            Some(surf) => crate::popup::aligned_anchor(anchor, surf.w, surf.h, self.st.set.bar_pos),
+            None => anchor,
+        };
+        let kind = match crate::modules::popup_action_for(&self.st, "media") {
+            Some(crate::msg::Act::PopupToggle(kind)) => kind,
+            _ => PopupKind::Media,
+        };
+        self.toggle_popup(kind, bar_wl_id, anchor);
     }
 
     #[cfg(feature = "tray")]
@@ -556,6 +602,17 @@ impl App {
                 } else if tray_filter_changed {
                     self.tray_ctrl.set_drawer_open(false, self.tray_filter());
                 }
+            }
+        }
+        #[cfg(feature = "mpris")]
+        {
+            if !self.st.set.has_module("media") {
+                self.mpris_ctrl.stop();
+                self.st.media = None;
+            } else if self.mpris_ctrl.is_active() {
+                self.mpris_ctrl.update_ignore(self.st.set.media.ignore.clone());
+            } else {
+                self.mpris_ctrl.start(self.st.set.media.ignore.clone());
             }
         }
         self.mark_all_dirty();

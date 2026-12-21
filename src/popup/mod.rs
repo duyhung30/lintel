@@ -1,6 +1,6 @@
 //! Popup surfaces: shared placement for every panel and the per-kind draw dispatch.
 
-#[cfg(feature = "tray")]
+#[cfg(any(feature = "tray", feature = "mpris"))]
 use std::fmt::Write as _;
 
 use smithay_client_toolkit::shell::xdg::{XdgPositioner, XdgShell};
@@ -16,10 +16,12 @@ use crate::{
     zones::Zones,
 };
 
-#[cfg(feature = "tray")]
+#[cfg(any(feature = "tray", feature = "mpris"))]
 use crate::modules::StackStr;
 
 mod cal;
+#[cfg(feature = "mpris")]
+mod media;
 mod sound;
 mod sys;
 #[cfg(feature = "tray")]
@@ -29,6 +31,9 @@ mod wx;
 // Panel items keep their `popup::…` paths; a binary crate has no outside reader to count as a use.
 #[allow(unused_imports)]
 pub use cal::{days_in_month, first_weekday_mon0, is_leap_year, step_month, CAL_H, CAL_W};
+#[cfg(feature = "mpris")]
+#[allow(unused_imports)]
+pub use media::{MEDIA_H, MEDIA_W};
 #[allow(unused_imports)]
 pub use sound::{slider_pct_from_x, SOUND_W};
 #[allow(unused_imports)]
@@ -58,6 +63,8 @@ pub fn popup_size(kind: PopupKind, st: &State) -> (i32, i32) {
             crate::control_center::height(st.cc.probe.media.is_some()),
         ),
         PopupKind::Sound => sound::size(st),
+        #[cfg(feature = "mpris")]
+        PopupKind::Media => media::size(st),
         #[cfg(feature = "tray")]
         PopupKind::TrayMenu => tray_menu::size(st),
     }
@@ -94,7 +101,6 @@ pub(crate) fn placement(bar_pos: BarPos) -> (PosAnchor, Gravity) {
 
 /// Widen an applet's icon box to the bar's full cross-axis extent, so a panel opens with the same
 /// anchor as a chip's module rect: bar-aligned across, centred on the trigger along the bar.
-#[cfg(feature = "tray")]
 pub fn aligned_anchor(rect: Rect, surface_w: i32, surface_h: i32, bar_pos: BarPos) -> Rect {
     if bar_pos.is_vertical() {
         Rect { x: 0, y: rect.y, w: surface_w, h: rect.h }
@@ -149,6 +155,8 @@ pub fn draw_popup(
         PopupKind::Cal => draw_cal_popup(cv, fonts, zones, st, w),
         PopupKind::Sys => draw_sys_popup(cv, fonts, st, w),
         PopupKind::Sound => draw_sound_popup(cv, fonts, zones, st, w),
+        #[cfg(feature = "mpris")]
+        PopupKind::Media => media::draw(cv, fonts, zones, st, w),
         PopupKind::Wx => draw_wx_popup(cv, fonts, st, w),
         PopupKind::Cc => crate::control_center::draw(cv, fonts, zones, st),
         #[cfg(feature = "tray")]
@@ -158,7 +166,7 @@ pub fn draw_popup(
 
 /// Truncate to `max_w` with a `..` suffix. Labels come from the app, so the long ones must not
 /// escape the row; `StackStr` keeps this allocation-free on the draw path.
-#[cfg(feature = "tray")]
+#[cfg(any(feature = "tray", feature = "mpris"))]
 fn fit_label(
     label: &str,
     max_w: i32,
@@ -261,6 +269,8 @@ mod tests {
             PopupKind::Cal => (CAL_W, CAL_H),
             PopupKind::Sys => (SYS_W, SYS_H),
             PopupKind::Sound => (SOUND_W, 164),
+            #[cfg(feature = "mpris")]
+            PopupKind::Media => (MEDIA_W, MEDIA_H),
             #[cfg(feature = "tray")]
             PopupKind::TrayMenu => (TRAY_MENU_W, 64),
         }
@@ -285,12 +295,12 @@ mod tests {
         }
     }
 
-    const KINDS: [PopupKind; 5] = PopupKind::ALL;
+    const KINDS: &[PopupKind] = &PopupKind::ALL;
     const EDGES: [BarPos; 4] = [BarPos::Top, BarPos::Bottom, BarPos::Left, BarPos::Right];
 
     #[test]
     fn no_panel_covers_the_bar_on_any_edge() {
-        for kind in KINDS {
+        for &kind in KINDS {
             let (w, h) = panel_size(kind);
             for bar_pos in EDGES {
                 let bar = bar_rect(bar_pos);
@@ -312,7 +322,7 @@ mod tests {
 
     #[test]
     fn every_panel_is_centred_on_its_trigger() {
-        for kind in KINDS {
+        for &kind in KINDS {
             let (w, h) = panel_size(kind);
             for bar_pos in EDGES {
                 let m = module_rect(bar_pos);
@@ -469,7 +479,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "tray")]
+    #[cfg(any(feature = "tray", feature = "mpris"))]
     #[test]
     fn fit_label_truncates_with_a_suffix_and_never_exceeds_the_budget() {
         let fonts = Fonts::new();

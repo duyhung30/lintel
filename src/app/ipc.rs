@@ -6,7 +6,7 @@ use wayland_client::Proxy;
 use super::App;
 use crate::{
     config::{BarPos, Settings},
-    ipc::{BlAction, TimerAction, VolAction},
+    ipc::{BlAction, MediaAction, TimerAction, VolAction},
     msg::{PopupKind, Rect, TimerPhase, VolCmd},
 };
 
@@ -105,17 +105,30 @@ impl App {
             .and_then(|name| self.bars.values().find(|s| s.out_name == name))
             .or_else(|| self.bars.values().next());
         let Some((bar_wl_id, anchor)) = target_bar.map(|surf| {
-            let anchor = surf
-                .zones
-                .find_rect(&crate::msg::Act::PopupToggle(kind))
-                .unwrap_or_else(|| synthetic_anchor(pos, surf.w, surf.h));
-            (surf.wl_surface().id(), anchor)
+            (surf.wl_surface().id(), popup_anchor(&surf.zones, kind, pos, surf.w, surf.h))
         }) else {
             return Err("no bar surface to anchor to yet".to_string());
         };
         self.open_popup(kind, &bar_wl_id, anchor);
         Ok(format!("{kind} opened"))
     }
+}
+
+/// Anchor an IPC-opened panel on the chip that owns it, with the same widened cross-axis box a
+/// click uses; falls back to the middle of the inner edge when the module is not on the bar.
+fn popup_anchor(zones: &crate::zones::Zones, kind: PopupKind, pos: BarPos, w: i32, h: i32) -> Rect {
+    let found = zones.find_rect(&crate::msg::Act::PopupToggle(kind));
+    // The media pill's zone is a play/pause action, not a popup toggle, so it needs its own
+    // lookup or the panel would hang from the middle of the bar.
+    #[cfg(feature = "mpris")]
+    let found = match (found, kind == PopupKind::Media) {
+        (None, true) => zones.find_rect(&crate::msg::Act::MediaPlayPause),
+        (found, _) => found,
+    };
+    found.map_or_else(
+        || synthetic_anchor(pos, w, h),
+        |rect| crate::popup::aligned_anchor(rect, w, h, pos),
+    )
 }
 
 /// Where an IPC-opened panel attaches when its chip is not on the bar: the middle of the inner
@@ -175,6 +188,23 @@ impl crate::ipc::Host for App {
             TimerPhase::Paused => "paused",
             TimerPhase::Finished => "finished",
         };
+        #[cfg(feature = "mpris")]
+        let media = self.st.media.as_ref().map(|m| {
+            serde_json::json!({
+                "bus": m.bus_name,
+                "identity": m.identity,
+                "status": match m.status {
+                    crate::msg::PlaybackStatus::Playing => "playing",
+                    crate::msg::PlaybackStatus::Paused => "paused",
+                    crate::msg::PlaybackStatus::Stopped => "stopped",
+                },
+                "title": m.title,
+                "artist": m.artist,
+                "players": m.player_count,
+            })
+        });
+        #[cfg(not(feature = "mpris"))]
+        let media = serde_json::Value::Null;
         let payload = serde_json::json!({
             "visible": !self.bar_hidden,
             "output": output,
@@ -192,6 +222,7 @@ impl crate::ipc::Host for App {
                 "remaining_s": self.st.timer.remaining_s,
                 "preset_mins": self.st.timer.preset_mins,
             },
+            "media": media,
         });
         serde_json::to_string(&payload).map_err(|err| format!("status json: {err}"))
     }
@@ -321,6 +352,68 @@ impl crate::ipc::Host for App {
         Ok(format!("sunset-night {}", if self.st.toggles.sunset_night { "on" } else { "off" }))
     }
 
+    fn media(&mut self, action: MediaAction) -> Result<String, String> {
+        #[cfg(feature = "mpris")]
+        {
+            match action {
+                MediaAction::Status => Ok(match self.st.media.as_ref() {
+                    Some(m) => {
+                        let state = match m.status {
+                            crate::msg::PlaybackStatus::Playing => "playing",
+                            crate::msg::PlaybackStatus::Paused => "paused",
+                            crate::msg::PlaybackStatus::Stopped => "stopped",
+                        };
+                        let label = if !m.artist.is_empty() && !m.title.is_empty() {
+                            format!("{} - {}", m.artist, m.title)
+                        } else if !m.title.is_empty() {
+                            m.title.clone()
+                        } else if !m.artist.is_empty() {
+                            m.artist.clone()
+                        } else {
+                            m.identity.clone()
+                        };
+                        format!("media {state}: {label}")
+                    }
+                    None => "media none".to_string(),
+                }),
+                MediaAction::PlayPause => {
+                    if self.st.media.is_none() {
+                        return Err("no active media player".to_string());
+                    }
+                    self.mpris_ctrl.play_pause();
+                    Ok("media play-pause".to_string())
+                }
+                MediaAction::Next => {
+                    if self.st.media.is_none() {
+                        return Err("no active media player".to_string());
+                    }
+                    self.mpris_ctrl.next();
+                    Ok("media next".to_string())
+                }
+                MediaAction::Prev => {
+                    if self.st.media.is_none() {
+                        return Err("no active media player".to_string());
+                    }
+                    self.mpris_ctrl.previous();
+                    Ok("media prev".to_string())
+                }
+                MediaAction::Cycle => {
+                    if self.st.media.as_ref().is_some_and(|m| m.player_count > 1) {
+                        self.mpris_ctrl.cycle_player();
+                        Ok("media cycle".to_string())
+                    } else {
+                        Err("no other media player to cycle to".to_string())
+                    }
+                }
+            }
+        }
+        #[cfg(not(feature = "mpris"))]
+        {
+            let _ = action;
+            Err("mpris feature is not enabled".to_string())
+        }
+    }
+
     fn timer(&mut self, action: TimerAction) -> Result<String, String> {
         match action {
             TimerAction::Start => self.timer_start(),
@@ -353,5 +446,28 @@ mod tests {
         // Degenerate geometry (a surface that has not been configured yet) must not go negative.
         assert_eq!(synthetic_anchor(BarPos::Top, 0, 1), Rect { x: 0, y: 0, w: 2, h: 2 });
         assert_eq!(synthetic_anchor(BarPos::Left, 1, 0), Rect { x: 0, y: 0, w: 2, h: 2 });
+    }
+}
+
+#[cfg(test)]
+mod media_anchor_tests {
+    #[cfg(feature = "mpris")]
+    #[test]
+    fn media_panel_anchors_to_the_pill_zone_and_keeps_the_bar_gap() {
+        use super::popup_anchor;
+        use crate::{
+            config::BarPos,
+            msg::{Act, PopupKind, Rect},
+            zones::Zones,
+        };
+        let mut zones = Zones::new();
+        zones.push(0, Rect { x: 20, y: 8, w: 100, h: 18 }, Act::MediaPlayPause);
+        let anchor = popup_anchor(&zones, PopupKind::Media, BarPos::Top, 1280, 34);
+        assert_eq!(anchor, Rect { x: 20, y: 0, w: 100, h: 34 });
+
+        // Without the module on this bar the panel falls back to the inner edge, never to 0,0.
+        let empty = Zones::new();
+        let fallback = popup_anchor(&empty, PopupKind::Media, BarPos::Top, 1280, 34);
+        assert_eq!(fallback, Rect { x: 640, y: 32, w: 2, h: 2 });
     }
 }

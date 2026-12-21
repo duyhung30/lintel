@@ -117,6 +117,10 @@ pub fn render_shot(args: &ShotArgs) -> Result<(i32, i32), Box<dyn std::error::Er
 
     if args.no_media {
         st.cc.probe.media = None;
+        #[cfg(feature = "mpris")]
+        {
+            st.media = None;
+        }
     }
     st.clock_date = args.clock_date;
 
@@ -173,6 +177,15 @@ fn fixture_state(set: Settings) -> State {
         },
         vol_known: true,
         toggles: Toggles { caffeine: true, sunset: true, sunset_night: false },
+        #[cfg(feature = "mpris")]
+        media: Some(crate::msg::MediaState {
+            bus_name: "org.mpris.MediaPlayer2.spotify".to_string(),
+            identity: "Spotify".to_string(),
+            status: crate::msg::PlaybackStatus::Playing,
+            title: "Midnight City".to_string(),
+            artist: "M83".to_string(),
+            player_count: 2,
+        }),
         idle_inhibit: true,
         ws: vec![
             Workspace {

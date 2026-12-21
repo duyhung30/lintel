@@ -32,6 +32,7 @@ pub const DIRTY_EQ: u32 = 1 << 11;
 pub const DIRTY_CAFFEINE: u32 = 1 << 12;
 pub const DIRTY_SUNSET: u32 = 1 << 13;
 pub const DIRTY_TIMER: u32 = 1 << 14;
+pub const DIRTY_MEDIA: u32 = 1 << 15;
 pub const DIRTY_ALL: u32 = u32::MAX;
 
 pub fn module_dirty_bit(id: &str) -> u32 {
@@ -51,6 +52,7 @@ pub fn module_dirty_bit(id: &str) -> u32 {
         "caffeine" => DIRTY_CAFFEINE,
         "sunset" => DIRTY_SUNSET,
         "timer" => DIRTY_TIMER,
+        "media" => DIRTY_MEDIA,
         _ => 0,
     }
 }

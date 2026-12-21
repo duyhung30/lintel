@@ -152,6 +152,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let app_tx = worker_tx.clone();
     #[cfg(feature = "tray")]
     let tray_ctrl = crate::data::tray::TrayController::new(worker_tx.clone());
+    #[cfg(feature = "mpris")]
+    let mpris_ctrl = crate::data::mpris::MprisController::new(worker_tx.clone());
     let vol_ctrl = start_volume_worker(worker_tx);
 
     let uevent_watch = UeventWatch::new();
@@ -187,6 +189,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         tray_menu_req_id: 0,
         #[cfg(feature = "tray")]
         tray_menu_pending: None,
+        #[cfg(feature = "mpris")]
+        mpris_ctrl,
         idle_inhibit_mgr,
         idle_inhibitor: None,
         idle_inhibitor_surf: None,
@@ -235,6 +239,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     // After `Signals::new`, so the watcher thread inherits the blocked signal mask.
     #[cfg(feature = "tray")]
     app.start_tray_watcher();
+    #[cfg(feature = "mpris")]
+    app.start_mpris();
 
     if let Some(watch) = uevent_watch {
         let source = Generic::new(watch, Interest::READ, Mode::Level);

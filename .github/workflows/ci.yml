@@ -34,11 +34,17 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: default (pulse, ttf, tray)
+          - name: default (pulse, ttf, tray, mpris)
             flags: ""
             needs_pulse: true
           - name: no-default-features
             flags: "--no-default-features"
+            needs_pulse: false
+          - name: mpris only
+            flags: "--no-default-features --features mpris"
+            needs_pulse: false
+          - name: tray only
+            flags: "--no-default-features --features tray"
             needs_pulse: false
     steps:
       - uses: actions/checkout@v4

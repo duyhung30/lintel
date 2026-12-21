@@ -5,6 +5,8 @@ pub mod clock;
 pub mod cpu;
 pub mod eq;
 pub mod launcher;
+#[cfg(feature = "mpris")]
+pub mod media;
 pub mod ram;
 pub mod sep;
 pub mod sunset;
@@ -314,6 +316,10 @@ pub fn measure_module(
         tray::TrayMod::ID => tray::TrayMod::measure(st, out_name, f, scale, vertical),
         #[cfg(not(feature = "tray"))]
         "tray" => 0,
+        #[cfg(feature = "mpris")]
+        media::MediaMod::ID => media::MediaMod::measure(st, out_name, f, scale, vertical),
+        #[cfg(not(feature = "mpris"))]
+        "media" => 0,
         other => {
             log_unknown_once(other);
             0
@@ -351,6 +357,10 @@ pub fn draw_module(
         tray::TrayMod::ID => tray::TrayMod::draw(ui, st, out_name, r, vertical),
         #[cfg(not(feature = "tray"))]
         "tray" => {}
+        #[cfg(feature = "mpris")]
+        media::MediaMod::ID => media::MediaMod::draw(ui, st, out_name, r, vertical),
+        #[cfg(not(feature = "mpris"))]
+        "media" => {}
         other => {
             log_unknown_once(other);
         }

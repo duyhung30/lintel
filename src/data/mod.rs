@@ -1,4 +1,6 @@
 pub mod hyprland;
+#[cfg(feature = "mpris")]
+pub mod mpris;
 pub mod niri;
 pub mod sysfs;
 #[cfg(feature = "tray")]
