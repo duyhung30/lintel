@@ -14,6 +14,7 @@
   "launcher_cmd": ["anyrun"],
   "tray_apps_only": false,
   "tray_ignore": [],
+  "tray_lazy": false,
   "cc_wifi_tui": ["ghostty", "-e", "nmtui"],
   "cc_bt_tui": ["ghostty", "-e", "bluetoothctl"],
   "bar_left": ["launcher", "sep", "ws", "sep", "weather", "sep", "title"],

@@ -212,6 +212,8 @@ struct State {
     tray_open: bool,
     #[cfg(feature = "tray")]
     tray: Vec<TrayItem>,
+    #[cfg(feature = "tray")]
+    tray_menu: Option<TrayMenuState>, // open com.canonical.dbusmenu panel + nav_stack
 }
 
 struct PopupState {
@@ -241,6 +243,8 @@ enum WorkerMsg {
     Tray(Vec<TrayItem>),
     #[cfg(feature = "tray")]
     TrayItem(TrayItem),
+    #[cfg(feature = "tray")]
+    TrayMenu { req_id: u64, service: String, menu_path: String, title: String, entries: Vec<TrayMenuEntry> },
 }
 
 enum Act {
@@ -261,6 +265,8 @@ enum Act {
     TrayToggle,
     #[cfg(feature = "tray")]
     TrayActivate(usize),
+    #[cfg(feature = "tray")]
+    TrayMenuClick(i32), TrayMenuSubmenu(i32), TrayMenuBack,
     ClosePopup,
     Quit,
 }
@@ -301,7 +307,7 @@ pub trait Module {
 
 ## 4. Event Loop Contract (`calloop`)
 
-Single-threaded main loop for all non-blocking FD sources. Idle baseline is **2 threads** (`lintel` + `lintel-vol` worker); `tray` connects lazily only when opened, and short-lived one-shot workers serve `weather` (`lintel-weather`) and `cc` probes (`lintel-cc`, running 5 scoped threads via `std::thread::scope`). All communicate via `calloop::channel::Channel<WorkerMsg>`.
+Single-threaded main loop for all non-blocking FD sources. Idle baseline is **2 threads** (`lintel` + `lintel-vol` worker); with the tray module and the default eager watcher, `lintel-tray-ctl` + `lintel-tray-watch` keep the registration list alive (`tray_lazy: true` restores the open-only sessions and the 2-thread idle). Short-lived one-shot workers serve `weather` (`lintel-weather`) and `cc` probes (`lintel-cc`, running 5 scoped threads via `std::thread::scope`). All communicate via `calloop::channel::Channel<WorkerMsg>`.
 
 | Source | Mechanism | Wake frequency |
 | --- | --- | --- |
@@ -456,7 +462,7 @@ Open   --sound popup opens (if Volume) OR cc popup opens (if Backlight) OR Msg::
 | `Cpu` / `Ram` / `Temp` | `/proc/stat`, `/proc/meminfo`, `hwmon*/temp*_input` | Pre-opened FDs + `pread` into stack buffers (0 alloc) | 2 s timer (only if `"cpu"`, `"ram"`, `"temp"`, or `"eq"` enabled) | `None` → hide / drop bar |
 | `Backlight` | `/sys/class/backlight/*/brightness` | `UeventWatch` + pre-opened FD + `pread`; writes via `spawn::detached(&["brightnessctl", ...])` | Event-driven + 80 ms UI refresh (500 ms fallback without netlink) | `None` → hide module |
 | `Vol` | PipeWire / PulseAudio | `libpulse-binding` subscribe + introspector on worker thread (fallback: `pactl subscribe` + `wpctl` via `spawn::command`) | Pure push | Keep last value |
-| `Tray` *(optional)* | DBus (`zbus`) | Lazy `StatusNotifierWatcher` + `dbusmenu` on worker thread (starts only when drawer opens) | On signal | Hide module |
+| `Tray` *(optional)* | DBus (`zbus`) | `StatusNotifierWatcher` on a worker thread: registrations are tracked while the drawer is closed, one `GetAll` per applet (parallel) when it opens; `com.canonical.dbusmenu` panel for applet menus. `"tray_lazy": true` restores open-only sessions | On signal | Hide module |
 | `Weather` | Open-Meteo (`api.open-meteo.com`) | `Timer` every `weather.refresh_mins` (`0` disables timer) + right/middle click; one-shot worker runs `curl -fsS --max-time 8` via `spawn::command` (`LC_ALL=C`) | 15 min default | No cache + `refresh_mins > 0`: `--°`, retry 30s → 2m → 5m; stale cache kept as `OFFLINE` |
 | `CC` | `/proc/uptime`, `sysfs` battery, `nmcli` / `bluetoothctl` / `powerprofilesctl` / `playerctl` / `makoctl` | `CcReader::read_into` (in-place, minute-granularity uptime) + concurrent 5-thread `std::thread::scope` probe inside `lintel-cc` | 1 s local / 5 s probe / 250 ms debounce (only while open) | Graceful defaults / inert button with `eprintln` |
 | `Caffeine` | `zwp_idle_inhibit_manager_v1` | Holds `zwp_idle_inhibitor_v1` on a bar surface (auto-rebound on output loss); synchronous `notify-send` on toggle | On click / IPC | Global absent → hide chip |

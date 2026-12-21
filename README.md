@@ -18,6 +18,9 @@ performance budgets.
 - **Multi-output** bars with per-surface hit zones, horizontal or vertical, HiDPI.
 - **Hot reload**: saving `~/.config/lintel/config.json` applies without a restart; a file that does
   not parse is logged and ignored, so a half-written edit never resets the bar.
+- **Tray menu**: left click activates an applet, right click opens its `com.canonical.dbusmenu`
+  menu (middle click = secondary action, wheel = scroll); the drawer fetches all applets in
+  parallel, so reopening is instant.
 - **CLI / IPC**: every action is also a command (`lintel popup cc`, `lintel vol 50`,
   `lintel timer start`, …).
 - Idle cost: ~4 MB PSS and 2 threads with the tray closed; no subprocess polling.
@@ -89,9 +92,11 @@ cp config.example.json ~/.config/lintel/config.json
 - `theme`: hex colours `bg`, `panel`, `border`, `text`, `dim`, `accent`, `ok`, `warn`, `err`.
 - `popup`: module id → panel, one of `cal`, `sys`, `sound`, `wx`, `cc`.
 - Module settings: `weather` (`lat`, `lon`, `city`, `refresh_mins`, `0` disables polling),
-  `sunset` (`cmd`, `day_temp`, `night_temp`), `timer` (`default_mins`, `dnd`, `notify`).
-- Tray and launchers: `tray_apps_only`, `tray_ignore`, `launcher_cmd`, `launcher_logo`,
-  `cc_wifi_tui`, `cc_bt_tui`.
+  `sunset` (`cmd`, `day_temp`, `night_temp`), `timer` (`default_mins`, `dnd`, `notify`), plus
+  `tray_apps_only`, `tray_ignore`, and `tray_lazy` (keep the watcher alive while the drawer is
+  closed; set it to `true` to release D-Bus and keep the 2-thread idle).
+- Launchers and control-centre tools: `launcher_cmd`, `launcher_logo`, `cc_wifi_tui`,
+  `cc_bt_tui`.
 
 ## CLI / IPC
 

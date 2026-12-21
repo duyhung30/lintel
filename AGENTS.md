@@ -74,7 +74,8 @@ src/
 │   ├── hyprland.rs      .socket.sock init + non-blocking .socket2.sock stream
 │   ├── sysfs.rs         Pre-opened FDs + pread() (Bat, Cpu, Mem, Temp, Backlight) + netlink UeventWatch
 │   ├── vol.rs           libpulse-binding event client (or pactl subscribe + wpctl fallback)
-│   └── tray.rs          #[cfg(feature = "tray")] Lazy zbus SNI host/watcher + 16x16 ARGB downscale
+│   └── tray.rs          #[cfg(feature = "tray")] zbus SNI watcher (eager, `tray_lazy` opt-out) +
+│                        parallel `Properties.GetAll` + com.canonical.dbusmenu + 16x16 ARGB
 └── modules/
     ├── mod.rs           Module trait, StackStr<N>, segmented meter helpers, module dispatch table
     ├── launcher.rs      "launcher" — logo button (7x7 `[u8;7]` mark or 9x9/11x11 `[u16;N]` art), spawns launcher_cmd on click
@@ -126,7 +127,7 @@ src/
     `18px` icon + `PILL_GAP` + `MM:SS` at `pill_box` height), and the vertical bar stacks the icon
     over a `MM` (or `Ns` under a minute) readout via `STACK_GAP`.
   - Battery (`bat`/`power`): fixed `48×22` cell — `46×22` body with a 1px frame plus a `2×8` nub — and a `12×6@2x` bitmap is no longer used; the `44×20` inner track fills in whole pixels, so the cell never changes width.
-  - Tray applet icons (`nm-applet`, `blueman`, `fcitx5`): `9×9` / `13×7` bitmaps drawn at `3/2` of their `1x` geometry via `draw_bits_scaled` → `14×14px` / `20×11px` (`applet_px` in `src/modules/tray.rs`). `3/2` is the sweet spot: `2×` was bulky, `1×` too small next to the `16px` caret.
+  - Tray applet icons (`nm-applet`, `blueman`, `fcitx5`): `9×9` / `13×7` bitmaps drawn at `2×` of their `1x` geometry via `draw_bits_scaled` → `18×18px` / `26×14px` (`applet_px` in `src/modules/tray.rs`), matching the native `16×13` IME badges. `2×` still fits the `34px` bar; `APPLET_SZ = 16` is the floor for raster `IconPixmap`s, so the drawer reads as large as the bar chips without outgrowing the caret.
   - `fcitx5` IME badges (`ICON_IME_EN_BOX` = `EN`, `ICON_IME_VI_BOX` = `VI`): `16×13` (`[u16; 13]`) outlined boxes (1px frame, 5×7 letters) drawn natively `1:1` via `draw_bits_canvas` (`AppletBitmap::native`), so the frame stays crisp instead of being resampled.
   - Battery icons (`ICON_BAT_CRIT`, `ICON_BAT_1`..`4`, `ICON_BAT_CHG`): `12×7` (`[u16; 7]`) at `scale = 2` → `24×14px` via `draw_bits_canvas`; the charging bolt overlays cells and breaks both frame edges instead of sticking out.
   - Weather icons (`ICON_WX_CLEAR`, `ICON_WX_CLOUD`, `ICON_WX_RAIN`, `ICON_WX_STORM`, `ICON_WX_NIGHT`): `9×9` (`[u16; 9]`) drawn at `2×` on the pill and hourly columns, `3×` (`27×27px`) in the panel hero tile.
@@ -162,13 +163,41 @@ src/
 - Avoid uneven underscore groupings in binary literals (e.g., write `0b011111111100`, not `0b0111_11111_100`) to satisfy `clippy::unusual_byte_groupings`.
 - In unit tests, validate upper bounds with `row < (1u16 << w)` (NOT `row <= (1u16 << w) - 1`, which triggers `clippy::int_plus_one`).
 
-### Working on the Lazy System Tray (`#[cfg(feature = "tray")]`)
+### Working on the System Tray (`#[cfg(feature = "tray")]`)
 
-- `TrayController::new` must NOT spawn threads or connect to D-Bus. Connection and watcher/listener threads only start on `TrayToggle` → open (`ctrl.open(...)`), and stop + join cleanly on `TrayToggle` → close (`ctrl.close()`).
+- `TrayController::new` must NOT spawn threads or connect to D-Bus. The watcher session starts from
+  `App::start_tray_watcher()` in `main.rs` (after `Signals::new`) when `tray_lazy == false`, or on
+  the first drawer open when it is `true`. `tray_lazy = true` restores the old behaviour: complete
+  teardown on close, at the cost of waiting for applets to re-register (50 ms–1.9 s).
+- The session thread tracks the registration list only while the drawer is closed: no
+  `Properties.GetAll`, no pixmap decode, no `WorkerMsg::Tray*`. `TrayCmd::SetDrawerOpen` is the one
+  place that fetches, and it fetches **concurrently** (`std::thread::scope`, one scoped thread per
+  applet, `METHOD_TIMEOUT = 500 ms`), streaming `WorkerMsg::TrayItem` as each answer lands and
+  closing with the authoritative `WorkerMsg::Tray`.
+- One D-Bus round trip per applet: `query_sni_item` calls `org.freedesktop.DBus.Properties.GetAll`
+  (`org.kde` then `org.ayatana`) and decodes the map in `parse_sni_props`, which runs
+  `should_include_sni` **before** `IconPixmap` is downscaled. Hot signals map to
+  `TrayCmd::RefreshOne` for the matching slot (coalesced with `try_recv`), never to a full sweep.
+- `LocalWatcher` must never trigger `fetch_from_remote`: it reads a property from a watcher we own
+  on the same blocking connection, which deadlocks. `run_tray_session` picks `fetch_all` when it won
+  `org.kde.StatusNotifierWatcher` and `fetch_from_remote` only otherwise.
 - Custom crisp applets (`pick_applet_icon` in `src/modules/tray.rs`) take precedence over raster `IconPixmap` so `nm-applet`, `blueman-tray`, and `fcitx5` match the pixel bar aesthetic; keyword matching uses zero-alloc ASCII case-insensitive byte helpers (`eq_ci`, `starts_with_ci`, `ends_with_ci`, `contains_ci`). General background apps (e.g., Antigravity) render their downscaled `16×16` `IconPixmap` or a single-letter box fallback.
-- Applet slots are `APPLET_SZ = 12` wide (`16px` for the native `16×13` IME boxes) and also carry the hit zone; the `9×9` art is drawn at `3/2`. Anything wider/taller than the `u16` row pitch must be pre-drawn at final size and flagged `native: true`. Always use `tray_item_size(item, st)` in both `TrayMod::measure` and `TrayMod::draw`.
+- Applet slots are at least `APPLET_SZ = 16` wide (`16px` for the native `16×13` IME badges, `18px` for the `9×9` art at `2×`, `26px` for a `13×7` bitmap) and also carry the hit zone. Anything wider/taller than the `u16` row pitch must be pre-drawn at final size and flagged `native: true`. Always use `tray_item_size(item, st)` in both `TrayMod::measure` and `TrayMod::draw`.
 - The drawer caret stays `2×` (`8×8` at `CHEV_SCALE = 2` → `16×16` in a `TOGGLE_W = CHEV_SZ` slot), so the toggle remains the most clickable target in the drawer.
 - Icons are centred on their **ink band** (`ink_box`), not on the bitmap box: the `9×9` art carries empty padding rows (wifi's glyph starts on row 1), so box-centring made applets sit 1px off each other. `draw_tray_item` gets a cell rect that spans the bar on the centring axis and centres `(left, top, w, h)` of the lit pixels.
+- Applet interaction (`src/input.rs`): left click calls `Activate(x, y)` (menu-only applets open
+  `PopupKind::TrayMenu` instead), right click opens the `com.canonical.dbusmenu` panel (or calls
+  `ContextMenu` when the applet exports none), middle click calls `SecondaryActivate`, and the wheel
+  calls `Scroll(±1, "vertical")`. **Record `input.press_serial` on the right press before opening
+  the menu**: `xdg_popup::grab` rejects a stale serial and the compositor dismisses the popup
+  immediately.
+- `TrayMenu` is deliberately absent from `PopupKind::ALL` and `PopupKind::parse`: it is opened from
+  an applet, so `lintel popup tray-menu` and `--popup tray-menu` stay invalid. The panel is sized by
+  `tray_menu_size` (rows + optional header, capped at `TRAY_MENU_MAX_H = 420`) and re-sized through
+  `App::refresh_popup_geometry()` on every `nav_stack` push/pop. `close_popup()` clears
+  `State.tray_menu` and the pending request; stale answers are dropped by `req_id`.
+- `GetLayout` replies decode through `RawMenuNode`/`build_entries` (separator collapsing, mnemonic
+  stripping, `toggle-type`/`toggle-state`), so the drawing rules stay unit-testable without a bus.
 
 ### Working on the OSD (`src/osd.rs`)
 
