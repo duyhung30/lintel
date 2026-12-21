@@ -336,7 +336,7 @@ Single-threaded main loop for all non-blocking FD sources. Idle baseline is **2 
 | `Timer` (CC local + probe) | `CcReader::read_into` (uptime marks dirty only when `uptime / 60` flips) + `probe()` | 1 s local / 5 s concurrent probe / 250 ms action debounce / 3 s `PWR` confirm (only while `cc` is open) |
 | `Timer` (Sunset reaper) | `try_wait()` on managed `wlsunset` child | 1 s (only while `sunset_child` exists) |
 | `Timer` (Focus timer) | Decrements `remaining_s`; optional `makoctl` DND + `notify-send` on finish via `spawn::detached` | 1 s (only while `FocusTimer.phase == Running`; 0% idle) |
-| `Timer` (OSD) | One-shot `osd_timeout_ms` (default 1200 ms) | Rearmed on volume/backlight change; only while OSD is open |
+| `Timer` (OSD) | One-shot `osd_timeout_ms` (default 1500 ms) | Rearmed on volume/backlight change; only while OSD is open |
 | `Generic<InotifyFd>` | Watches `~/.config/lintel/` (`IN_CLOSE_WRITE \| IN_MOVED_TO \| IN_CREATE`), filters `config.json` | On file save / atomic rename |
 | `Generic<UnixListener>` / `Generic<Client>` | Non-blocking IPC control socket (max `16` live clients, answered in-place) | On `lintel <command>` |
 | `calloop::channel::Channel<WorkerMsg>` | Eventfd wakeup from worker threads | On Vol / Weather / CC / Tray update |
@@ -501,7 +501,8 @@ All subprocesses MUST go through `spawn::command` or `spawn::detached` (clearing
   "font": "pixel3x5",
   "font_px": 14,
   "font_fallbacks": [],
-  "osd_timeout_ms": 1200,
+  "osd_timeout_ms": 1500,
+  "osd_style": "micro_blade",
   "launcher_logo": "kai",
   "launcher_cmd": ["anyrun"],
   "tray_apps_only": false,
@@ -570,7 +571,7 @@ All subprocesses MUST go through `spawn::command` or `spawn::detached` (clearing
 | T7 | `scale=2` output & vertical bar (`left`/`right`) | Vector font crisp at `2x` physical res; pixel icons & `pixel_font` exact `2×2` blocks; vertical bar stacks cleanly without rotation or clipping |
 | T8 | Memory (`/proc/<pid>/smaps_rollup`) | `Pss <= 8 MB` at 1080p idle (no tray; audit `libpulse` PSS early at Step 5); `<= 12 MB` with popup open |
 | T9 | Headless render | `lintel --shot out.png --width 1920 --scale 2` renders exact bar layout offline without a compositor |
-| T10 | Volume + backlight OSD | Changing volume (media key/wheel) or brightness shows the 50x216 right-edge rail on the focused output, switching kind in place, auto-closing after `osd_timeout_ms` and dropping `SlotPool`; volume is suppressed if the `sound` popup is open |
+| T10 | Volume + backlight OSD | Changing volume (media key/wheel) or brightness shows the `osd_style` view on the focused output — `micro_blade` (39x252 right edge) by default, or `inline_fill` (276x42 bottom pill), both authored at 1x and drawn at 1.5x — switching kind in place, auto-closing after `osd_timeout_ms` and dropping `SlotPool`; volume is suppressed if the `sound` popup is open |
 | T11 | `kill -TERM` | Exits 0 within 100 ms; zero zombie processes |
 | T12 | Weather pill & `wx` panel | Pill shows the live temperature (`--°` with no network, no main-loop stall) and follows the workspace count; left click opens the centred panel `8px` off the bar, outside click / `Esc` closes it and drops the SHM buffer; `refresh_mins: 0` stops periodic polling |
 | T13 | Control centre (`cc`) | Clicking `bat`/`power` (or `lintel popup cc`) opens `296x425` (or `373` w/o MPRIS) opaque `Xrgb8888` panel; `1s` local tick uses `read_into` + minute uptime; `5s` concurrent probe & `250ms` action debounce reconcile toggles/profile/media; closing drops all timers and SHM buffer |

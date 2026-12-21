@@ -62,7 +62,10 @@ src/
 │   └── draw.rs          Geometry constants, compile-time layout assertions, zero-alloc sink_label, draw_*
 ├── weather.rs           Open-Meteo fetch (one short-lived `curl` worker thread) + fixed-size snapshot,
 │                        WMO weather_code -> WxIcon / condition label
-├── osd.rs               Edge-rail OSD (50x216 = 1.2x of a 42x180 grid, right edge): volume + backlight, 20-rung ladder, auto-hide via osd_timeout_ms
+├── osd.rs               Volume/backlight OSD, authored at 1x and drawn at 1.5x, two styles via
+│                        `osd_style`: 276x42 bottom `inline_fill` pill (fill splits ink at the
+│                        percentage) or 39x252 right-edge `micro_blade` (bottom-up fill +
+│                        25/50/75% notches); auto-hide via osd_timeout_ms
 ├── surface.rs           Surf wrapper (Bar / Popup / Osd), opaque_region, geometry helpers
 ├── input.rs             Pointer motion/press/release/wheel, cursor shape, popup slider drag, Esc
 ├── ipc.rs               Control socket: line protocol, `$XDG_RUNTIME_DIR` path, client transport
@@ -238,12 +241,26 @@ src/
 
 ### Working on the OSD (`src/osd.rs`)
 
-- Geometry is authored on a 42x180 grid and multiplied by `ZOOM_NUM / ZOOM_DEN` (`sc()` / `scu()` helpers) so `OSD_W = 50`, `OSD_H = 216` logical px at the current 1.2x zoom; anchored `Anchor::RIGHT` with margin `right = 16`, `Layer::Overlay`, `exclusive_zone = -1`, namespace `"lintel-osd"`. Bump `ZOOM_NUM`/`ZOOM_DEN` (e.g. 2/1) to resize the whole rail without touching layout numbers.
-- The whole buffer is opaque (`Xrgb8888`) because the outer halo fills every pixel; `wl_surface.set_input_region` is set to an **empty** region so clicks/scrolls pass through.
-- Layout slots are expressed on the 42x180 design grid and always wrapped in `sc()`: value readout `y = 12..22`, divider `(8, 28, 26, 1)`, ladder rung `i` at `y = 135 - i*5` (3px tall, `rw = 18` every 5th rung else `14`), 9x9 icon at `(12, 150)` at scale 2 -> 27x27 px after zoom. Never hardcode post-zoom pixels.
-- Colors come only from theme tokens: halo `bg`, panel `panel`, frame/divider/unlit rungs `border`, lit rungs `text`, cap + value + icon `accent`, mute swaps the `accent` roles to `err`, boosted volume (`> 100%`) to `warn`.
-- The four L-shaped corner notches are always `border` on every surface (OSD and `wx` panel): one shared dark grey that never brightens with mute/boost state and never outshines the frame.
-- `osd::osd_icon` must stay in sync with the bar: `vol::pick_vol_icon_pct` and `backlight::pick_bl_icon` (same thresholds as the modules), so the OSD icon always matches the bar icon.
+- Two designs, picked by `set.osd_style` (`osd_size(style)` owns the surface size):
+  - `inline_fill` — `276x42` (1.5x of 184x28), anchored `BOTTOM` with margin `33`; a 38px inner
+    track fills to `(272 * pct + 50) / 100` in `theme.accent` from `INLINE_FILL_X = 2`, and every
+    icon/text pixel left of `split_x = INLINE_FILL_X + fill_w` uses `theme.bg` ink while the rest
+    uses the normal text ink.
+  - `micro_blade` (default) — `39x252` (1.5x of 26x168), anchored `RIGHT` with margin `18`; trough
+    at `(6,6,27,192)`, fill column `(8, bottom-fill_h, 23, fill_h)` with `fill_h = (188 * pct +
+    50) / 100`, 6x2 notches at `y = bottom - (188*p + 50)/100` for `p = 25,50,75`, 9x9 icon at
+    `(6,213)` at scale `3`.
+- Every design constant goes through `sc(v) = v*3/2` (font size through `scu`), so bumping
+  `ZOOM_NUM`/`ZOOM_DEN` resizes the whole OSD without touching layout numbers.
+- `Surf::create_osd` sets the anchor/margin/size from the style; a reload that changes
+  `osd_style` closes the OSD so the next event recreates the surface at the right size.
+- Colours come only from theme tokens (`panel`/`accent`/`bg`/`border`/`text`/`dim`/`err`/`warn`);
+  the fill is `accent` with `bg` ink, mute tints icon/value `err`, boosted volume `warn`.
+- The whole surface is opaque (`Xrgb8888`) and `wl_surface.set_input_region` is empty so clicks
+  pass through. `osd_icon` must stay in sync with `vol::pick_vol_icon_pct` /
+  `backlight::pick_bl_icon`, so the OSD icon always matches the bar.
+- Both styles share the `osd_timeout_ms` timer (default `1500`) rearmed on every new event; the
+  bar keeps zero OSD timers while nothing is shown.
 
 ### Working on the Weather Pill & Panel (`src/weather.rs`, `src/modules/weather.rs`, `src/popup/wx.rs`)
 

@@ -89,7 +89,7 @@ cp config.example.json ~/.config/lintel/config.json
 ```
 
 - Layout: `bar_pos` (`top`/`bottom`/`left`/`right`), `bar_h`, `bar_margin`, `bar_float`, `opaque`,
-  `show_seconds`, `osd_timeout_ms`.
+  `show_seconds`, `osd_timeout_ms`, `osd_style` (`micro_blade` default, or `inline_fill`).
 - `bar_left`, `bar_center`, `bar_right`: module ids in draw order. `sep` only draws between two
   visible neighbours, so a collapsed module never leaves a dangling rule.
 - Fonts: `font` (`"pixel3x5"` for the built-in bitmap font, or a TTF name), `font_px`, `font_path`,

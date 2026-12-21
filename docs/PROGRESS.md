@@ -130,6 +130,21 @@ Kiểm chứng: `cargo test` **208** (default), **162** (`--no-default-features`
   - `kill -TERM`: **`EXIT=0`**, stderr `0` bytes, không sót tiến trình zombie.
 - **Kiểm tra tuân thủ invariant (`git diff 01f9757..7e5b3eb`)**: điểm gọi `Command::new` duy nhất còn lại trong `src/` là `src/spawn.rs:12`; không có `sh -c`; `Signals` được tạo trước worker threads.
 
+### Giai đoạn 10 — OSD hai kiểu (`inline_fill` / `micro_blade`, chưa commit)
+
+- `osd_style` mới trong `Settings`, mặc định `micro_blade`; `osd_timeout_ms` mặc định đổi `1200 → 1500`.
+- `src/osd.rs` viết lại, vẽ ở **1.5x** (`sc(v) = v*3/2`): `inline_fill` 276x42 (anchor `BOTTOM`,
+  margin 33) với track `accent` và mực `bg` đảo tại `split_x`; `micro_blade` 39x252 (anchor
+  `RIGHT`, margin 18) với rãnh `(6,6,27,192)`, cột fill đáy-lên và khấc 25/50/75%. Màu lấy từ theme
+  token; icon dùng lại tier của bar và vẽ ở scale 3.
+- `Surf::create_osd` nhận `OsdStyle` để đặt anchor/margin/size; reload đổi `osd_style` đóng OSD cũ.
+- Kiểm chứng: `cargo test` **212** (default), **165** (`--no-default-features`), **186** (`--features
+  mpris`), **189** (`--features tray`); clippy `-D warnings` sạch 4 bộ; `cargo build --release` OK.
+- Live (isolated `LINTEL_SOCKET`, chụp `grim`): blade ở cạnh phải đúng 40%/55%, notch sáng khi vượt
+  ngưỡng; pill đáy giữa đúng 70%/mute (san hô, không fill)/130% (fill đầy, icon `warn`); tự ẩn sau
+  1.5 s; đổi style qua inotify-reload đóng OSD cũ rồi mở đúng kiểu mới; bar thật của bạn chạy mặc
+  định `micro_blade`, `Pss 4882 kB` / `Threads 7`, log rỗng.
+
 ### Các hạng mục còn cần kiểm thử thủ công / E2E live
 
 | Test | Trạng thái | Ghi chú |
