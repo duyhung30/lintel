@@ -1,21 +1,23 @@
-//! Edge-rail OSD for volume and backlight: a tall panel pinned to the right screen edge with a
-//! 20-rung ladder, a value readout and a 9x9 icon, all drawn from theme tokens.
+//! Volume/backlight OSD with two designs selected by `osd_style`:
+//! * `inline_fill` — a 184x28 bottom pill whose light fill splits the icon and text ink.
+//! * `micro_blade` — a 26x168 right-edge blade with a bottom-up fill column and notch marks.
+//!
+//! Both are authored at 1x and drawn at `ZOOM_NUM / ZOOM_DEN` (1.5x) so every constant stays an
+//! integer; colours come from theme tokens and icons from the bar's own tiers.
 
 use std::fmt::Write as _;
 
 use crate::{
     canvas::Canvas,
-    config::Settings,
+    config::{mix, OsdStyle, Settings},
     font::Fonts,
     icons,
     modules::{backlight::pick_bl_icon, vol::pick_vol_icon_pct, StackStr},
     msg::{OsdKind, State},
 };
 
-/// The rail is authored on a 42x180 grid and multiplied by `ZOOM_NUM / ZOOM_DEN` (1.2x) so every
-/// constant stays an integer and the pixel art never lands on a half pixel.
-const ZOOM_NUM: i32 = 6;
-const ZOOM_DEN: i32 = 5;
+const ZOOM_NUM: i32 = 3;
+const ZOOM_DEN: i32 = 2;
 
 const fn sc(v: i32) -> i32 {
     (v * ZOOM_NUM + ZOOM_DEN / 2) / ZOOM_DEN
@@ -26,53 +28,54 @@ const fn scu(v: u32) -> u32 {
     (v * ZOOM_NUM as u32 + ZOOM_DEN as u32 / 2) / ZOOM_DEN as u32
 }
 
-pub const OSD_W: i32 = sc(42);
-pub const OSD_H: i32 = sc(180);
-
-/// Panel frame inside the outer halo.
-const FRAME_X: i32 = sc(2);
-const FRAME_Y: i32 = sc(2);
-// Derived from the surface size so the halo margin stays symmetric at any zoom.
-const FRAME_W: i32 = OSD_W - FRAME_X * 2;
-const FRAME_H: i32 = OSD_H - FRAME_Y * 2;
-const NOTCH: i32 = sc(3);
-
-/// Value readout band.
-const VALUE_TOP: i32 = sc(12);
-const VALUE_BAND_H: i32 = sc(10);
-
-/// Horizontal divider under the readout.
-const DIV_X: i32 = sc(8);
-const DIV_Y: i32 = sc(28);
-const DIV_W: i32 = sc(26);
-
-/// 20-step ladder: rung 0 at the bottom, bottom-up, every 5th rung wider.
-const RUNGS: usize = 20;
-const RUNG_H: i32 = sc(3);
-const RUNG_PITCH: i32 = sc(5);
-const RUNG_BASE_Y: i32 = sc(135);
-const RUNG_W: i32 = sc(14);
-const RUNG_W_MAJOR: i32 = sc(18);
-const RUNG_MAJOR_EVERY: usize = 5;
-
-/// 9x9 icon in the bottom slot.
+const FRAME: i32 = sc(1);
 const ICON_SCALE: i32 = sc(2);
-const ICON_X: i32 = sc(12);
-const ICON_Y: i32 = sc(150);
 
-// Compile-time layout guards: rungs never touch each other, the ladder clears the divider and
-// the icon slot stays inside the frame at the current zoom.
-const _: () = assert!(RUNG_PITCH > RUNG_H);
-const _: () = assert!(RUNG_PITCH - RUNG_H >= 2);
-const _: () = assert!(RUNG_BASE_Y - (RUNGS as i32 - 1) * RUNG_PITCH > DIV_Y);
-const _: () = assert!(ICON_Y > RUNG_BASE_Y + RUNG_H);
-const _: () = assert!(ICON_X * 2 + 9 * ICON_SCALE <= OSD_W);
+/// Inline pill, authored at 1x: 1px frame + 26px of inner track.
+pub const INLINE_W: i32 = sc(184);
+pub const INLINE_H: i32 = sc(28);
+const INLINE_FILL_X: i32 = FRAME;
+const INLINE_FILL_W: i32 = INLINE_W - FRAME * 2;
+const INLINE_ICON_X: i32 = sc(8);
+const INLINE_ICON_Y: i32 = sc(5);
+const INLINE_LABEL_X: i32 = sc(32);
+const VALUE_RIGHT_INSET: i32 = sc(10);
+
+/// Micro-blade, authored at 1x: trough at (4,4,18,128) with a 126px inner column.
+pub const BLADE_W: i32 = sc(26);
+pub const BLADE_H: i32 = sc(168);
+const BLADE_BOX_X: i32 = sc(4);
+const BLADE_BOX_Y: i32 = sc(4);
+const BLADE_BOX_W: i32 = sc(18);
+const BLADE_BOX_H: i32 = sc(128);
+const BLADE_FILL_X: i32 = BLADE_BOX_X + FRAME;
+const BLADE_FILL_W: i32 = BLADE_BOX_W - FRAME * 2;
+const BLADE_INNER_H: i32 = BLADE_BOX_H - FRAME * 2;
+const BLADE_BOTTOM: i32 = BLADE_BOX_Y + BLADE_BOX_H - FRAME;
+const BLADE_NOTCH_W: i32 = sc(4);
+const BLADE_NOTCHES: [i32; 3] = [25, 50, 75];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OsdView {
     pub kind: OsdKind,
     pub pct: u8,
     pub muted: bool,
+}
+
+/// Logical surface size for a style; the compositor adds the margins in `Surf::create_osd`.
+pub const fn osd_size(style: OsdStyle) -> (i32, i32) {
+    match style {
+        OsdStyle::InlineFill => (INLINE_W, INLINE_H),
+        OsdStyle::MicroBlade => (BLADE_W, BLADE_H),
+    }
+}
+
+/// Screen-edge margins `(top, right, bottom, left)` for a style.
+pub const fn osd_margin(style: OsdStyle) -> (i32, i32, i32, i32) {
+    match style {
+        OsdStyle::InlineFill => (0, 0, sc(22), 0),
+        OsdStyle::MicroBlade => (0, sc(12), 0, 0),
+    }
 }
 
 pub fn osd_icon(kind: OsdKind, pct: u8, muted: bool) -> &'static [u16; 9] {
@@ -101,92 +104,180 @@ pub fn draw_osd_view(
     w: i32,
     h: i32,
 ) {
+    match set.osd_style {
+        OsdStyle::InlineFill => draw_inline_fill(cv, fonts, set, view, w, h),
+        OsdStyle::MicroBlade => draw_micro_blade(cv, fonts, set, view, w, h),
+    }
+}
+
+fn draw_inline_fill(
+    cv: &mut Canvas<'_>,
+    fonts: &mut Fonts,
+    set: &Settings,
+    view: OsdView,
+    w: i32,
+    h: i32,
+) {
     let t = &set.theme;
     let OsdView { kind, pct, muted } = view;
     let pct = pct.min(100);
-    // Boosted volume (>100%) keeps its warning tint; mute takes over everything else.
-    let boosted = kind == OsdKind::Volume && !muted && view.pct > 100;
-    let accent = if muted {
+    let is_mute = kind == OsdKind::Volume && (muted || pct == 0);
+    let boosted = kind == OsdKind::Volume && !is_mute && view.pct > 100;
+    let fg = if is_mute {
         t.err
     } else if boosted {
         t.warn
     } else {
-        t.accent
+        t.text
     };
 
-    // 1. Outer halo covers the whole surface so the buffer can stay Xrgb8888.
-    cv.rect(0, 0, w, h, t.bg);
-
-    // 2. Panel background + 1px frame.
-    cv.rect(FRAME_X, FRAME_Y, FRAME_W, FRAME_H, t.panel);
-    cv.outline(FRAME_X, FRAME_Y, FRAME_W, FRAME_H, 1, t.border);
-
-    // 3. Four L-shaped corner notches. One dark neutral grey shared with the popup panels, so the
-    // corners never change with mute / boost state and never read brighter than the frame.
-    let notch = t.border;
-    let right = FRAME_X + FRAME_W - 1;
-    let bottom = FRAME_Y + FRAME_H - 1;
-    cv.rect(FRAME_X, FRAME_Y, NOTCH, 1, notch);
-    cv.rect(FRAME_X, FRAME_Y, 1, NOTCH, notch);
-    cv.rect(right - NOTCH + 1, FRAME_Y, NOTCH, 1, notch);
-    cv.rect(right, FRAME_Y, 1, NOTCH, notch);
-    cv.rect(FRAME_X, bottom, NOTCH, 1, notch);
-    cv.rect(FRAME_X, bottom - NOTCH + 1, 1, NOTCH, notch);
-    cv.rect(right - NOTCH + 1, bottom, NOTCH, 1, notch);
-    cv.rect(right, bottom - NOTCH + 1, 1, NOTCH, notch);
-
-    // 4. Value readout ("MT" while muted, otherwise the bare percentage).
-    let mut lbl = StackStr::<4>::new();
-    if muted {
-        let _ = lbl.write_str("MT");
-    } else {
-        let _ = write!(lbl, "{pct}");
+    // Light track: `accent` is the theme's brightest neutral, `bg` its darkest ink.
+    let fill_w = if is_mute { 0 } else { (INLINE_FILL_W * i32::from(pct) + 50) / 100 };
+    cv.rect(0, 0, w, h, t.panel);
+    if fill_w > 0 {
+        cv.rect(INLINE_FILL_X, FRAME, fill_w, h - FRAME * 2, t.accent);
     }
+    cv.outline(0, 0, w, h, FRAME, t.border);
+    let split_x = INLINE_FILL_X + fill_w;
+
+    let icon = osd_icon(kind, pct, muted);
+    // A boosted volume fills the whole pill, so keep the warn tint on both halves instead of
+    // letting the inversion hide it.
+    let (ink_left, ink_right) = if boosted { (t.warn, t.warn) } else { (t.bg, fg) };
+    draw_icon_split(cv, icon, INLINE_ICON_X, INLINE_ICON_Y, split_x, ink_left, ink_right);
+
     let font_px = scu(set.font_px);
     let (ascent, line_h) = fonts.line_metrics(font_px, cv.scale, set.pixel_font);
-    let tw = fonts.measure_text(lbl.as_str(), font_px, cv.scale, set.pixel_font);
-    let tx = FRAME_X + (FRAME_W - tw) / 2;
-    let ty = VALUE_TOP + (VALUE_BAND_H - line_h).max(0) / 2;
-    fonts.draw_text(cv, lbl.as_str(), tx, ty + ascent, font_px, set.pixel_font, accent);
+    let ty = (h - line_h).max(0) / 2 + ascent;
+    let label = if kind == OsdKind::Backlight { "BL" } else { "VOL" };
+    draw_text_split(
+        fonts,
+        cv,
+        label,
+        INLINE_LABEL_X,
+        ty,
+        font_px,
+        set.pixel_font,
+        split_x,
+        t.bg,
+        t.dim,
+    );
 
-    // 5. Divider rule.
-    cv.rect(DIV_X, DIV_Y, DIV_W, 1, t.border);
-
-    // 6. Ladder of 20 rungs, bottom-up; every 5th rung is wider.
-    let lit = if muted { 0 } else { usize::from((pct + 2) / 5) }.min(RUNGS);
-    for i in 0..RUNGS {
-        let rw = rung_w(i);
-        let rx = rung_x(i);
-        let ry = rung_y(i);
-        let col = if i + 1 == lit {
-            accent // cap highlight on the topmost lit rung
-        } else if i < lit {
-            t.text
-        } else {
-            t.border
-        };
-        cv.rect(rx, ry, rw, RUNG_H, col);
-    }
-
-    // 7. Icon slot: volume and backlight share the 9x9 grid used on the bar.
-    let icon = osd_icon(kind, pct, muted);
-    icons::draw_icon_9x9_canvas(cv, ICON_X, ICON_Y, icon, ICON_SCALE, accent);
-}
-
-fn rung_y(i: usize) -> i32 {
-    RUNG_BASE_Y - i as i32 * RUNG_PITCH
-}
-
-fn rung_w(i: usize) -> i32 {
-    if (i + 1).is_multiple_of(RUNG_MAJOR_EVERY) {
-        RUNG_W_MAJOR
+    let mut value = StackStr::<8>::new();
+    if is_mute {
+        let _ = value.write_str("MUTE");
     } else {
-        RUNG_W
+        let _ = write!(value, "{pct}%");
+    }
+    let vw = fonts.measure_text(value.as_str(), font_px, cv.scale, set.pixel_font);
+    draw_text_split(
+        fonts,
+        cv,
+        value.as_str(),
+        w - VALUE_RIGHT_INSET - vw,
+        ty,
+        font_px,
+        set.pixel_font,
+        split_x,
+        t.bg,
+        fg,
+    );
+}
+
+fn draw_micro_blade(
+    cv: &mut Canvas<'_>,
+    fonts: &mut Fonts,
+    set: &Settings,
+    view: OsdView,
+    w: i32,
+    h: i32,
+) {
+    let _ = fonts;
+    let t = &set.theme;
+    let OsdView { kind, pct, muted } = view;
+    let pct = pct.min(100);
+    let is_mute = kind == OsdKind::Volume && (muted || pct == 0);
+    let boosted = kind == OsdKind::Volume && !is_mute && view.pct > 100;
+
+    cv.rect(0, 0, w, h, t.panel);
+    cv.outline(0, 0, w, h, FRAME, t.border);
+
+    // Recessed trough, one shade darker than the panel.
+    cv.rect(BLADE_BOX_X, BLADE_BOX_Y, BLADE_BOX_W, BLADE_BOX_H, mix(t.panel, t.bg, 50));
+    cv.outline(BLADE_BOX_X, BLADE_BOX_Y, BLADE_BOX_W, BLADE_BOX_H, FRAME, t.border);
+
+    let fill_h = if is_mute { 0 } else { (BLADE_INNER_H * i32::from(pct) + 50) / 100 };
+    if fill_h > 0 {
+        cv.rect(BLADE_FILL_X, BLADE_BOTTOM - fill_h, BLADE_FILL_W, fill_h, t.accent);
+    }
+
+    // 25/50/75 marks brighten once the fill passes them.
+    let notch_inv = mix(t.accent, t.bg, 35);
+    for p in BLADE_NOTCHES {
+        let ny = BLADE_BOTTOM - (BLADE_INNER_H * p + 50) / 100;
+        let col = if !is_mute && i32::from(pct) > p { notch_inv } else { t.border };
+        cv.rect(BLADE_FILL_X, ny, BLADE_NOTCH_W, FRAME, col);
+        cv.rect(BLADE_BOX_X + BLADE_BOX_W - FRAME - BLADE_NOTCH_W, ny, BLADE_NOTCH_W, FRAME, col);
+    }
+
+    let ico_col = if is_mute {
+        t.err
+    } else if boosted {
+        t.warn
+    } else {
+        t.text
+    };
+    let icon = osd_icon(kind, pct, muted);
+    icons::draw_icon_9x9_canvas(cv, BLADE_BOX_X, h - sc(26), icon, ICON_SCALE, ico_col);
+}
+
+/// Draw a 9x9 icon with its ink flipping to `left` on the filled side of `split_x`.
+fn draw_icon_split(
+    cv: &mut Canvas<'_>,
+    icon: &[u16; 9],
+    x: i32,
+    y: i32,
+    split_x: i32,
+    left: u32,
+    right: u32,
+) {
+    for (r, &bits) in icon.iter().enumerate() {
+        for c in 0..9 {
+            if (bits & (1u16 << (8 - c))) == 0 {
+                continue;
+            }
+            for dx in 0..ICON_SCALE {
+                let px = x + c * ICON_SCALE + dx;
+                let col = if px < split_x { left } else { right };
+                cv.rect(px, y + r as i32 * ICON_SCALE, 1, ICON_SCALE, col);
+            }
+        }
     }
 }
 
-fn rung_x(i: usize) -> i32 {
-    FRAME_X + (FRAME_W - rung_w(i)) / 2
+/// Split text per character: the ink flips at `split_x`, like the battery label on the bar.
+#[allow(clippy::too_many_arguments)]
+fn draw_text_split(
+    fonts: &mut Fonts,
+    cv: &mut Canvas<'_>,
+    text: &str,
+    x: i32,
+    baseline: i32,
+    font_px: u32,
+    pixel_font: bool,
+    split_x: i32,
+    left: u32,
+    right: u32,
+) {
+    let mut cx = x;
+    let mut buf = [0u8; 4];
+    for ch in text.chars() {
+        let s = ch.encode_utf8(&mut buf);
+        let cw = fonts.measure_text(s, font_px, cv.scale, pixel_font);
+        let col = if cx + cw / 2 < split_x { left } else { right };
+        fonts.draw_text(cv, s, cx, baseline, font_px, pixel_font, col);
+        cx += cw;
+    }
 }
 
 #[cfg(test)]
@@ -194,19 +285,20 @@ mod tests {
     use super::*;
     use crate::config::Settings;
 
-    const W: i32 = OSD_W;
-    const H: i32 = OSD_H;
+    const ICON_BOX: i32 = 9 * ICON_SCALE;
 
-    fn render(set: &Settings, view: OsdView) -> Vec<u8> {
+    fn render(style: OsdStyle, view: OsdView) -> (Vec<u8>, i32, i32) {
+        let (w, h) = osd_size(style);
+        let set = Settings { osd_style: style, ..Settings::default() };
         let mut fonts = Fonts::new();
-        let mut buf = vec![0u8; (W * H * 4) as usize];
-        let mut cv = Canvas::new(&mut buf, W, H, 1, true).unwrap();
-        draw_osd_view(&mut cv, &mut fonts, set, view, W, H);
-        buf
+        let mut buf = vec![0u8; (w * h * 4) as usize];
+        let mut cv = Canvas::new(&mut buf, w, h, 1, true).unwrap();
+        draw_osd_view(&mut cv, &mut fonts, &set, view, w, h);
+        (buf, w, h)
     }
 
-    fn rgb(buf: &[u8], x: i32, y: i32) -> [u8; 3] {
-        let i = ((y * W + x) * 4) as usize;
+    fn rgb(buf: &[u8], w: i32, x: i32, y: i32) -> [u8; 3] {
+        let i = ((y * w + x) * 4) as usize;
         [buf[i + 2], buf[i + 1], buf[i]]
     }
 
@@ -214,83 +306,99 @@ mod tests {
         [((c >> 16) & 0xFF) as u8, ((c >> 8) & 0xFF) as u8, (c & 0xFF) as u8]
     }
 
+    fn has(buf: &[u8], w: i32, x0: i32, y0: i32, bw: i32, bh: i32, c: u32) -> bool {
+        let want = theme_rgb(c);
+        (y0..y0 + bh).any(|y| (x0..x0 + bw).any(|x| rgb(buf, w, x, y) == want))
+    }
+
     fn view(kind: OsdKind, pct: u8, muted: bool) -> OsdView {
         OsdView { kind, pct, muted }
     }
 
-    /// Midpoint of rung `i`, useful for colour probes.
-    fn rung_px(i: usize) -> (i32, i32) {
-        (rung_x(i) + rung_w(i) / 2, rung_y(i) + RUNG_H / 2)
+    #[test]
+    fn styles_use_the_spec_geometry_at_1_5x() {
+        assert_eq!(osd_size(OsdStyle::InlineFill), (276, 42));
+        assert_eq!(osd_size(OsdStyle::MicroBlade), (39, 252));
+        assert_eq!(osd_margin(OsdStyle::InlineFill), (0, 0, 33, 0));
+        assert_eq!(osd_margin(OsdStyle::MicroBlade), (0, 18, 0, 0));
+        // Frame, trough and icon keep their 1x proportions.
+        assert_eq!((FRAME, ICON_SCALE, ICON_BOX), (2, 3, 27));
+        assert_eq!(BLADE_BOX_X * 2 + BLADE_BOX_W, BLADE_W);
+        assert_eq!(BLADE_BOX_Y + BLADE_BOX_H, 198);
+        assert_eq!(BLADE_H - sc(26), 213);
     }
 
     #[test]
-    fn zoom_keeps_the_design_grid_integer() {
-        assert_eq!((OSD_W, OSD_H), (50, 216));
-        // Frame stays centred inside the halo with equal margins.
-        assert_eq!(FRAME_X * 2 + FRAME_W, OSD_W);
-        assert_eq!(FRAME_Y * 2 + FRAME_H, OSD_H);
-        // Ladder sits between the divider and the icon slot.
-        assert!(rung_y(RUNGS - 1) > DIV_Y);
-        // Zoomed steps stay integral and even: exactly one pitch per rung.
-        assert_eq!(rung_y(0) - rung_y(1), RUNG_PITCH);
-        // Zoomed steps follow the design proportions (3px*1.2 -> 4, 5px*1.2 -> 6, 3px*1.2 -> 4).
-        assert_eq!((RUNG_H, RUNG_PITCH, NOTCH), (4, 6, 4));
-    }
+    fn inline_fill_splits_the_ink_at_the_fill_edge() {
+        let (buf, w, h) = render(OsdStyle::InlineFill, view(OsdKind::Volume, 50, false));
+        let t = Settings::default().theme;
+        // fill_w = (272 * 50 + 50) / 100 = 136, starting after the 2px frame.
+        let split = INLINE_FILL_X + 136;
+        assert_eq!(rgb(&buf, w, INLINE_FILL_X, FRAME), theme_rgb(t.accent));
+        assert_eq!(rgb(&buf, w, split - 1, 20), theme_rgb(t.accent));
+        assert_eq!(rgb(&buf, w, split, 20), theme_rgb(t.panel));
+        assert_eq!(rgb(&buf, w, INLINE_FILL_X, h - 1), theme_rgb(t.border));
+        assert_eq!(rgb(&buf, w, 0, 0), theme_rgb(t.border));
+        // Icon sits on the filled side: dark `bg` ink, not the normal `text`.
+        assert!(has(&buf, w, INLINE_ICON_X, INLINE_ICON_Y, ICON_BOX, ICON_BOX, t.bg));
+        // At 50% the label is on the fill; the right-aligned value keeps the text colour.
+        assert!(has(&buf, w, INLINE_LABEL_X, 0, 60, h, t.bg));
+        assert!(has(&buf, w, w - 90, 0, 80, h, t.text));
 
-    #[test]
-    fn draws_rail_frame_ladder_and_icon() {
-        let set = Settings::default();
-        let t = &set.theme;
-        let buf = render(&set, view(OsdKind::Volume, 5, false));
-
-        // Halo, panel and notches.
-        assert_eq!(rgb(&buf, 0, 0), theme_rgb(t.bg));
-        assert_eq!(rgb(&buf, FRAME_X + 2, FRAME_Y + 40), theme_rgb(t.panel));
-        assert_eq!(rgb(&buf, FRAME_X, FRAME_Y), theme_rgb(t.border));
-        let (brx, bry) = (FRAME_X + FRAME_W - 1, FRAME_Y + FRAME_H - 1);
-        assert_eq!(rgb(&buf, brx, bry), theme_rgb(t.border));
-
-        // 5% -> exactly one lit rung, drawn as the bright cap at the bottom.
-        assert_eq!(rgb(&buf, rung_px(0).0, rung_px(0).1), theme_rgb(t.accent));
-        assert_eq!(rgb(&buf, rung_px(1).0, rung_px(1).1), theme_rgb(t.border));
-
-        // 100% -> all 20 rungs lit, top major rung is the cap.
-        let full = render(&set, view(OsdKind::Volume, 100, false));
-        assert_eq!(rgb(&full, rung_px(19).0, rung_px(19).1), theme_rgb(t.accent));
-        assert_eq!(rgb(&full, rung_px(18).0, rung_px(18).1), theme_rgb(t.text));
-        // Major rungs are wider: their left edge is filled, normal rungs are inset.
-        assert_eq!(rgb(&full, rung_x(19), rung_px(19).1), theme_rgb(t.accent));
-        assert_eq!(rgb(&full, rung_x(19), rung_px(18).1), theme_rgb(t.panel));
-
-        // Icon slot is painted.
-        let icon_col = theme_rgb(t.accent);
-        assert!((ICON_Y..ICON_Y + 9 * ICON_SCALE)
-            .any(|y| (ICON_X..ICON_X + 9 * ICON_SCALE).any(|x| rgb(&buf, x, y) == icon_col)));
-
-        // The rail ships as Xrgb8888, so no pixel may stay transparent.
+        // Low volumes put both label and value on the panel: dim label, text value.
+        let (low, w, h) = render(OsdStyle::InlineFill, view(OsdKind::Volume, 10, false));
+        assert!(has(&low, w, INLINE_LABEL_X, 0, 60, h, t.dim));
+        assert!(has(&low, w, w - 90, 0, 80, h, t.text));
         assert!(buf.as_chunks::<4>().0.iter().all(|px| px[3] == 0xFF), "OSD buffer not opaque");
     }
 
     #[test]
-    fn mute_tints_value_and_empties_the_ladder() {
-        let set = Settings::default();
-        let t = &set.theme;
-        let buf = render(&set, view(OsdKind::Volume, 80, true));
-        // Corners stay the shared dark grey even while muted.
-        assert_eq!(rgb(&buf, FRAME_X, FRAME_Y), theme_rgb(t.border));
-        let (brx, bry) = (FRAME_X + FRAME_W - 1, FRAME_Y + FRAME_H - 1);
-        assert_eq!(rgb(&buf, brx, bry), theme_rgb(t.border));
-        // The "MT" readout still carries the mute tint.
-        let err = theme_rgb(t.err);
-        assert!(
-            (FRAME_X..FRAME_X + FRAME_W)
-                .any(|x| (VALUE_TOP..VALUE_TOP + VALUE_BAND_H).any(|y| rgb(&buf, x, y) == err)),
-            "muted readout must be tinted err"
+    fn inline_full_fill_inverts_the_value_and_mute_empties_the_track() {
+        let t = Settings::default().theme;
+        let (full, w, h) = render(OsdStyle::InlineFill, view(OsdKind::Volume, 100, false));
+        assert_eq!(rgb(&full, w, w - FRAME - 1, h / 2), theme_rgb(t.accent));
+        // At 100% the whole pill is filled, so even the right-aligned value is dark ink.
+        assert!(has(&full, w, w - 90, 0, 80, h, t.bg));
+
+        let (mute, w, h) = render(OsdStyle::InlineFill, view(OsdKind::Volume, 80, true));
+        assert_eq!(rgb(&mute, w, INLINE_FILL_X + 2, FRAME + 2), theme_rgb(t.panel));
+        assert!(has(&mute, w, INLINE_ICON_X, INLINE_ICON_Y, ICON_BOX, ICON_BOX, t.err));
+        // "MUTE" carries the same coral tint as the icon.
+        assert!(has(&mute, w, w - 110, 0, 90, h, t.err));
+    }
+
+    #[test]
+    fn blade_fills_from_bottom_and_lights_passed_notches() {
+        let t = Settings::default().theme;
+        let (buf, w, h) = render(OsdStyle::MicroBlade, view(OsdKind::Volume, 40, false));
+        // fill_h = (188 * 40 + 50) / 100 = 75
+        assert_eq!(rgb(&buf, w, BLADE_FILL_X, BLADE_BOTTOM - 1), theme_rgb(t.accent));
+        assert_eq!(rgb(&buf, w, BLADE_FILL_X, BLADE_BOTTOM - 75), theme_rgb(t.accent));
+        assert_eq!(
+            rgb(&buf, w, BLADE_FILL_X, BLADE_BOTTOM - 76),
+            theme_rgb(mix(t.panel, t.bg, 50))
         );
-        // No lit rung anywhere in the ladder band.
-        for i in 0..RUNGS {
-            let (x, y) = rung_px(i);
-            assert_eq!(rgb(&buf, x, y), theme_rgb(t.border), "rung {i} must stay unlit");
+        // 25% is passed and stays bright inside the fill; 50% and 75% stay dark.
+        let notch_y = |p: i32| BLADE_BOTTOM - (BLADE_INNER_H * p + 50) / 100;
+        assert_eq!(rgb(&buf, w, BLADE_FILL_X, notch_y(25)), theme_rgb(mix(t.accent, t.bg, 35)));
+        assert_eq!(rgb(&buf, w, BLADE_FILL_X, notch_y(50)), theme_rgb(t.border));
+        assert_eq!(rgb(&buf, w, BLADE_FILL_X, notch_y(75)), theme_rgb(t.border));
+        // Frame, trough border and the icon at the foot.
+        assert_eq!(rgb(&buf, w, 0, 0), theme_rgb(t.border));
+        assert_eq!(rgb(&buf, w, BLADE_BOX_X, BLADE_BOX_Y), theme_rgb(t.border));
+        assert!(has(&buf, w, BLADE_BOX_X, h - sc(26), ICON_BOX, ICON_BOX, t.text));
+        assert!(buf.as_chunks::<4>().0.iter().all(|px| px[3] == 0xFF), "OSD buffer not opaque");
+    }
+
+    #[test]
+    fn blade_mute_empties_the_column_and_tints_the_icon() {
+        let t = Settings::default().theme;
+        let (buf, w, h) = render(OsdStyle::MicroBlade, view(OsdKind::Volume, 60, true));
+        assert!(!has(&buf, w, BLADE_FILL_X, BLADE_BOX_Y, BLADE_FILL_W, BLADE_INNER_H, t.accent));
+        assert!(has(&buf, w, BLADE_BOX_X, h - sc(26), ICON_BOX, ICON_BOX, t.err));
+        for p in BLADE_NOTCHES {
+            let ny = BLADE_BOTTOM - (BLADE_INNER_H * p + 50) / 100;
+            assert_eq!(rgb(&buf, w, BLADE_FILL_X, ny), theme_rgb(t.border));
         }
     }
 
@@ -307,13 +415,13 @@ mod tests {
     }
 
     #[test]
-    fn pumped_volume_keeps_the_warn_tint_and_clamps_the_ladder() {
-        let set = Settings::default();
-        let t = &set.theme;
-        let buf = render(&set, view(OsdKind::Volume, 150, false));
-        assert_eq!(rgb(&buf, FRAME_X, FRAME_Y), theme_rgb(t.border));
-        // Ladder clamps at 20 lit rungs.
-        assert_eq!(rgb(&buf, rung_px(19).0, rung_px(19).1), theme_rgb(t.warn));
-        assert_eq!(rgb(&buf, rung_px(18).0, rung_px(18).1), theme_rgb(t.text));
+    fn boosted_volume_warns_and_clamps_the_fill() {
+        let t = Settings::default().theme;
+        let (buf, w, _) = render(OsdStyle::InlineFill, view(OsdKind::Volume, 150, false));
+        assert_eq!(rgb(&buf, w, w - FRAME - 1, FRAME), theme_rgb(t.accent));
+        assert!(has(&buf, w, INLINE_ICON_X, INLINE_ICON_Y, ICON_BOX, ICON_BOX, t.warn));
+
+        let (blade, w, h) = render(OsdStyle::MicroBlade, view(OsdKind::Volume, 150, false));
+        assert!(has(&blade, w, BLADE_BOX_X, h - sc(26), ICON_BOX, ICON_BOX, t.warn));
     }
 }

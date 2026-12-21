@@ -536,6 +536,8 @@ impl App {
             || new_set.bar_margin != self.st.set.bar_margin
             || new_set.bar_float != self.st.set.bar_float;
         let sec_changed = new_set.show_seconds != self.st.set.show_seconds;
+        // The OSD surface size is fixed when it is created, so a style swap reopens it.
+        let osd_style_changed = new_set.osd_style != self.st.set.osd_style;
         let sys_changed = new_set.has_module("cpu") != self.st.set.has_module("cpu")
             || new_set.has_module("ram") != self.st.set.has_module("ram")
             || new_set.has_module("temp") != self.st.set.has_module("temp")
@@ -551,6 +553,9 @@ impl App {
 
         if fonts_changed {
             self.fonts = Fonts::load_from_settings(&self.st.set);
+        }
+        if osd_style_changed {
+            self.close_osd();
         }
         if geom_changed {
             for surf in self.bars.values() {

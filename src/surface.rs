@@ -12,7 +12,13 @@ use wayland_client::{
     QueueHandle,
 };
 
-use crate::{app::App, config::Settings, layout::DIRTY_ALL, msg::Rect, zones::Zones};
+use crate::{
+    app::App,
+    config::{OsdStyle, Settings},
+    layout::DIRTY_ALL,
+    msg::Rect,
+    zones::Zones,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SKind {
@@ -157,6 +163,7 @@ impl Surf {
         scale: i32,
         w: i32,
         h: i32,
+        style: OsdStyle,
     ) -> Self {
         let scale = scale.max(1);
         let wl_surface = compositor.create_surface(qh);
@@ -169,10 +176,15 @@ impl Surf {
             Some("lintel-osd"),
             output,
         );
-        // Rail pinned to the right edge, vertically centred by the compositor.
-        layer.set_anchor(Anchor::RIGHT);
+        // One edge only: the compositor centres the OSD on the other axis.
+        let anchor = match style {
+            OsdStyle::InlineFill => Anchor::BOTTOM,
+            OsdStyle::MicroBlade => Anchor::RIGHT,
+        };
+        layer.set_anchor(anchor);
+        let (top, right, bottom, left) = crate::osd::osd_margin(style);
+        layer.set_margin(top, right, bottom, left);
         layer.set_size(w.max(1) as u32, h.max(1) as u32);
-        layer.set_margin(0, 16, 0, 0);
         layer.set_exclusive_zone(-1);
         layer.set_keyboard_interactivity(KeyboardInteractivity::None);
 

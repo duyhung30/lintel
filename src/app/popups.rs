@@ -7,7 +7,7 @@ use super::App;
 use crate::{
     layout,
     msg::{OsdKind, OsdState, PopupKind, PopupState, Rect},
-    osd::{OSD_H, OSD_W},
+    osd::osd_size,
     popup,
     surface::{Surf, SurfaceRole},
 };
@@ -259,6 +259,8 @@ impl App {
             osd.full_redraw = true;
         } else {
             let wl_output = self.output_state.outputs().find(|o| o.id() == out_obj_id);
+            let style = self.st.set.osd_style;
+            let (w, h) = osd_size(style);
             let surf = Surf::create_osd(
                 &self.qh,
                 &self.compositor_state,
@@ -267,8 +269,9 @@ impl App {
                 out_id,
                 out_name,
                 scale,
-                OSD_W,
-                OSD_H,
+                w,
+                h,
+                style,
             );
             self.osd_surf = Some(surf);
         }

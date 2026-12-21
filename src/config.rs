@@ -23,6 +23,17 @@ pub enum BarPos {
     Right,
 }
 
+/// Which volume/backlight OSD to draw. Both share theme tokens and the auto-hide timer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OsdStyle {
+    /// 184x28 bottom pill whose light fill splits icon and text ink at the percentage.
+    InlineFill,
+    /// 26x168 right-edge blade with a bottom-up fill column and 25/50/75% notches.
+    #[default]
+    MicroBlade,
+}
+
 impl BarPos {
     pub fn is_vertical(self) -> bool {
         matches!(self, Self::Left | Self::Right)
@@ -267,6 +278,7 @@ pub struct Settings {
     pub show_seconds: bool,
     pub pixel_font: bool,
     pub osd_timeout_ms: u64,
+    pub osd_style: OsdStyle,
     pub bar_left: Vec<String>,
     pub bar_center: Vec<String>,
     pub bar_right: Vec<String>,
@@ -314,7 +326,8 @@ impl Default for Settings {
             opaque: true,
             show_seconds: false,
             pixel_font: true,
-            osd_timeout_ms: 1200,
+            osd_timeout_ms: 1500,
+            osd_style: OsdStyle::default(),
             bar_left: vec![
                 "launcher".to_string(),
                 "sep".to_string(),
@@ -803,10 +816,23 @@ mod tests {
     }
 
     #[test]
+    fn osd_style_parses_both_designs_and_defaults_to_the_blade() {
+        let s = Settings::from_json_str(r#"{"osd_style":"inline_fill"}"#).unwrap();
+        assert_eq!(s.osd_style, OsdStyle::InlineFill);
+        let s = Settings::from_json_str(r#"{"osd_style":"micro_blade"}"#).unwrap();
+        assert_eq!(s.osd_style, OsdStyle::MicroBlade);
+        let s = Settings::from_json_str("{}").unwrap();
+        assert_eq!(s.osd_style, OsdStyle::MicroBlade);
+        assert_eq!(s.osd_timeout_ms, 1500);
+    }
+
+    #[test]
     fn deserializes_example_config() {
         let raw = include_str!("../config.example.json");
         let s = Settings::from_json_str(raw).unwrap();
         assert_eq!(s.bar_pos, BarPos::Top);
+        assert_eq!(s.osd_style, OsdStyle::MicroBlade);
+        assert_eq!(s.osd_timeout_ms, 1500);
         assert_eq!(s.bar_h, 34);
         assert_eq!(s.bar_margin, 0);
         assert!(!s.bar_float);
