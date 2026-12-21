@@ -1,0 +1,69 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  fmt:
+    name: Format
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - run: cargo fmt --all -- --check
+
+  check:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: default (pulse, ttf, tray)
+            flags: ""
+            needs_pulse: true
+          - name: no-default-features
+            flags: "--no-default-features"
+            needs_pulse: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install libpulse dev headers
+        if: matrix.needs_pulse
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libpulse-dev pkg-config
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.name }}
+
+      - name: Clippy
+        run: cargo clippy --all-targets ${{ matrix.flags }} -- -D warnings
+
+      - name: Test
+        run: cargo test ${{ matrix.flags }}
+
+      - name: Headless --shot smoke test
+        run: |
+          cargo build ${{ matrix.flags }}
+          env -u XDG_CONFIG_HOME HOME=/tmp/lintel-ci-home ./target/debug/lintel --shot /tmp/lintel-ci.png --width 1280 --scale 1
+          test -s /tmp/lintel-ci.png
+          rm -f /tmp/lintel-ci.png
