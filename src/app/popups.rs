@@ -261,6 +261,7 @@ impl App {
             let wl_output = self.output_state.outputs().find(|o| o.id() == out_obj_id);
             let style = self.st.set.osd_style;
             let (w, h) = osd_size(style);
+            let edge = crate::osd::osd_edge(style, self.st.set.bar_pos);
             let surf = Surf::create_osd(
                 &self.qh,
                 &self.compositor_state,
@@ -272,6 +273,7 @@ impl App {
                 w,
                 h,
                 style,
+                edge,
             );
             self.osd_surf = Some(surf);
         }

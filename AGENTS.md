@@ -254,6 +254,9 @@ src/
   `ZOOM_NUM`/`ZOOM_DEN` resizes the whole OSD without touching layout numbers.
 - `Surf::create_osd` sets the anchor/margin/size from the style; a reload that changes
   `osd_style` closes the OSD so the next event recreates the surface at the right size.
+- `osd_edge(style, bar_pos)` flips the OSD to the opposite edge when the bar already owns it
+  (`micro_blade` on a right bar sits on the left; `inline_fill` on a bottom bar sits on the top),
+  so the OSD never covers the bar. The compositor centres it on the other axis.
 - Colours come only from theme tokens (`panel`/`accent`/`bg`/`border`/`text`/`dim`/`err`/`warn`);
   the fill is `accent` with `bg` ink, mute tints icon/value `err`, boosted volume `warn`.
 - The whole surface is opaque (`Xrgb8888`) and `wl_surface.set_input_region` is empty so clicks

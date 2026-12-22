@@ -9,7 +9,7 @@ use std::fmt::Write as _;
 
 use crate::{
     canvas::Canvas,
-    config::{mix, OsdStyle, Settings},
+    config::{mix, BarPos, OsdStyle, Settings},
     font::Fonts,
     icons,
     modules::{backlight::pick_bl_icon, vol::pick_vol_icon_pct, StackStr},
@@ -38,7 +38,6 @@ const INLINE_FILL_X: i32 = FRAME;
 const INLINE_FILL_W: i32 = INLINE_W - FRAME * 2;
 const INLINE_ICON_X: i32 = sc(8);
 const INLINE_ICON_Y: i32 = sc(5);
-const INLINE_LABEL_X: i32 = sc(32);
 const VALUE_RIGHT_INSET: i32 = sc(10);
 
 /// Micro-blade, authored at 1x: trough at (4,4,18,128) with a 126px inner column.
@@ -70,11 +69,42 @@ pub const fn osd_size(style: OsdStyle) -> (i32, i32) {
     }
 }
 
-/// Screen-edge margins `(top, right, bottom, left)` for a style.
-pub const fn osd_margin(style: OsdStyle) -> (i32, i32, i32, i32) {
+/// Screen edge the OSD hugs. It moves to the opposite edge when the bar already owns it, so the
+/// OSD never covers the bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OsdEdge {
+    Top,
+    Right,
+    Bottom,
+    Left,
+}
+
+pub const fn osd_edge(style: OsdStyle, bar_pos: BarPos) -> OsdEdge {
     match style {
-        OsdStyle::InlineFill => (0, 0, sc(22), 0),
-        OsdStyle::MicroBlade => (0, sc(12), 0, 0),
+        OsdStyle::InlineFill => {
+            if matches!(bar_pos, BarPos::Bottom) {
+                OsdEdge::Top
+            } else {
+                OsdEdge::Bottom
+            }
+        }
+        OsdStyle::MicroBlade => {
+            if matches!(bar_pos, BarPos::Right) {
+                OsdEdge::Left
+            } else {
+                OsdEdge::Right
+            }
+        }
+    }
+}
+
+/// Screen-edge margins `(top, right, bottom, left)` for a style on an edge.
+pub const fn osd_margin(style: OsdStyle, edge: OsdEdge) -> (i32, i32, i32, i32) {
+    match (style, edge) {
+        (OsdStyle::InlineFill, OsdEdge::Top) => (sc(22), 0, 0, 0),
+        (OsdStyle::InlineFill, _) => (0, 0, sc(22), 0),
+        (OsdStyle::MicroBlade, OsdEdge::Left) => (0, 0, 0, sc(12)),
+        (OsdStyle::MicroBlade, _) => (0, sc(12), 0, 0),
     }
 }
 
@@ -149,20 +179,6 @@ fn draw_inline_fill(
     let font_px = scu(set.font_px);
     let (ascent, line_h) = fonts.line_metrics(font_px, cv.scale, set.pixel_font);
     let ty = (h - line_h).max(0) / 2 + ascent;
-    let label = if kind == OsdKind::Backlight { "BL" } else { "VOL" };
-    draw_text_split(
-        fonts,
-        cv,
-        label,
-        INLINE_LABEL_X,
-        ty,
-        font_px,
-        set.pixel_font,
-        split_x,
-        t.bg,
-        t.dim,
-    );
-
     let mut value = StackStr::<8>::new();
     if is_mute {
         let _ = value.write_str("MUTE");
@@ -269,14 +285,18 @@ fn draw_text_split(
     left: u32,
     right: u32,
 ) {
-    let mut cx = x;
+    // Track the font's pen position so the inter-glyph gap survives: `measure_text` returns the
+    // ink width, which would glue `72%` together.
+    let mut prefix = StackStr::<32>::new();
     let mut buf = [0u8; 4];
+    let mut before = 0;
     for ch in text.chars() {
         let s = ch.encode_utf8(&mut buf);
-        let cw = fonts.measure_text(s, font_px, cv.scale, pixel_font);
-        let col = if cx + cw / 2 < split_x { left } else { right };
-        fonts.draw_text(cv, s, cx, baseline, font_px, pixel_font, col);
-        cx += cw;
+        let _ = prefix.write_str(s);
+        let after = fonts.pen_x(prefix.as_str(), font_px, cv.scale, pixel_font);
+        let col = if x + before + (after - before) / 2 < split_x { left } else { right };
+        fonts.draw_text(cv, s, x + before, baseline, font_px, pixel_font, col);
+        before = after;
     }
 }
 
@@ -319,13 +339,60 @@ mod tests {
     fn styles_use_the_spec_geometry_at_1_5x() {
         assert_eq!(osd_size(OsdStyle::InlineFill), (276, 42));
         assert_eq!(osd_size(OsdStyle::MicroBlade), (39, 252));
-        assert_eq!(osd_margin(OsdStyle::InlineFill), (0, 0, 33, 0));
-        assert_eq!(osd_margin(OsdStyle::MicroBlade), (0, 18, 0, 0));
+        assert_eq!(osd_margin(OsdStyle::InlineFill, OsdEdge::Bottom), (0, 0, 33, 0));
+        assert_eq!(osd_margin(OsdStyle::MicroBlade, OsdEdge::Right), (0, 18, 0, 0));
         // Frame, trough and icon keep their 1x proportions.
         assert_eq!((FRAME, ICON_SCALE, ICON_BOX), (2, 3, 27));
         assert_eq!(BLADE_BOX_X * 2 + BLADE_BOX_W, BLADE_W);
         assert_eq!(BLADE_BOX_Y + BLADE_BOX_H, 198);
         assert_eq!(BLADE_H - sc(26), 213);
+    }
+
+    #[test]
+    fn split_text_matches_the_native_glyph_advance() {
+        let mut fonts = Fonts::new();
+        let mut split_buf = vec![0u8; (140 * 20 * 4) as usize];
+        let mut native_buf = split_buf.clone();
+        {
+            let mut cv = Canvas::new(&mut split_buf, 140, 20, 1, true).unwrap();
+            // One ink colour on both sides: only the advances can differ.
+            draw_text_split(
+                &mut fonts,
+                &mut cv,
+                "11 72%",
+                2,
+                18,
+                14,
+                true,
+                0,
+                0xFFFF_FFFF,
+                0xFFFF_FFFF,
+            );
+        }
+        {
+            let mut cv = Canvas::new(&mut native_buf, 140, 20, 1, true).unwrap();
+            fonts.draw_text(&mut cv, "11 72%", 2, 18, 14, true, 0xFFFF_FFFF);
+        }
+        let lit = |buf: &[u8]| {
+            (0..140)
+                .filter(|&x| (0..20).any(|y| rgb(buf, 140, x, y) == [255, 255, 255]))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(lit(&split_buf), lit(&native_buf), "split text drifted from the native advance");
+    }
+
+    #[test]
+    fn the_osd_edge_moves_away_from_the_bar() {
+        use crate::config::BarPos;
+        assert_eq!(osd_edge(OsdStyle::MicroBlade, BarPos::Right), OsdEdge::Left);
+        assert_eq!(osd_edge(OsdStyle::MicroBlade, BarPos::Left), OsdEdge::Right);
+        assert_eq!(osd_edge(OsdStyle::MicroBlade, BarPos::Top), OsdEdge::Right);
+        assert_eq!(osd_edge(OsdStyle::MicroBlade, BarPos::Bottom), OsdEdge::Right);
+        assert_eq!(osd_edge(OsdStyle::InlineFill, BarPos::Bottom), OsdEdge::Top);
+        assert_eq!(osd_edge(OsdStyle::InlineFill, BarPos::Top), OsdEdge::Bottom);
+        assert_eq!(osd_edge(OsdStyle::InlineFill, BarPos::Right), OsdEdge::Bottom);
+        assert_eq!(osd_margin(OsdStyle::MicroBlade, OsdEdge::Left), (0, 0, 0, 18));
+        assert_eq!(osd_margin(OsdStyle::InlineFill, OsdEdge::Top), (33, 0, 0, 0));
     }
 
     #[test]
@@ -341,13 +408,12 @@ mod tests {
         assert_eq!(rgb(&buf, w, 0, 0), theme_rgb(t.border));
         // Icon sits on the filled side: dark `bg` ink, not the normal `text`.
         assert!(has(&buf, w, INLINE_ICON_X, INLINE_ICON_Y, ICON_BOX, ICON_BOX, t.bg));
-        // At 50% the label is on the fill; the right-aligned value keeps the text colour.
-        assert!(has(&buf, w, INLINE_LABEL_X, 0, 60, h, t.bg));
+        // The pill shows the icon plus the right-aligned value, no label text.
         assert!(has(&buf, w, w - 90, 0, 80, h, t.text));
+        assert!(!has(&buf, w, sc(32), 0, sc(30), h, t.dim), "no VOL/BL label");
 
-        // Low volumes put both label and value on the panel: dim label, text value.
+        // Low volumes keep the value on the panel in the normal text colour.
         let (low, w, h) = render(OsdStyle::InlineFill, view(OsdKind::Volume, 10, false));
-        assert!(has(&low, w, INLINE_LABEL_X, 0, 60, h, t.dim));
         assert!(has(&low, w, w - 90, 0, 80, h, t.text));
         assert!(buf.as_chunks::<4>().0.iter().all(|px| px[3] == 0xFF), "OSD buffer not opaque");
     }

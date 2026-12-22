@@ -332,6 +332,22 @@ impl Fonts {
         }
     }
 
+    /// Pen position after `text`, i.e. the x offset the next glyph starts at. `measure_text`
+    /// returns the ink width, which drops the builtin font's inter-glyph gap.
+    pub fn pen_x(&self, text: &str, font_px: u32, scale: i32, pixel_font: bool) -> i32 {
+        if text.is_empty() {
+            return 0;
+        }
+        match &self.backend {
+            FontBackend::Builtin3x5 => {
+                let _ = (font_px, scale, pixel_font);
+                measure(text, pixel_scale(font_px)) + pixel_scale(font_px)
+            }
+            #[cfg(feature = "ttf")]
+            FontBackend::Ttf(ttf) => ttf.measure_text(text, font_px, scale, pixel_font),
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn draw_text(
         &mut self,

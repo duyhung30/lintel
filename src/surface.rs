@@ -164,6 +164,7 @@ impl Surf {
         w: i32,
         h: i32,
         style: OsdStyle,
+        edge: crate::osd::OsdEdge,
     ) -> Self {
         let scale = scale.max(1);
         let wl_surface = compositor.create_surface(qh);
@@ -176,13 +177,15 @@ impl Surf {
             Some("lintel-osd"),
             output,
         );
-        // One edge only: the compositor centres the OSD on the other axis.
-        let anchor = match style {
-            OsdStyle::InlineFill => Anchor::BOTTOM,
-            OsdStyle::MicroBlade => Anchor::RIGHT,
-        };
-        layer.set_anchor(anchor);
-        let (top, right, bottom, left) = crate::osd::osd_margin(style);
+        // One edge only: the compositor centres the OSD on the other axis. The edge flips away
+        // from the bar so the two never overlap.
+        layer.set_anchor(match edge {
+            crate::osd::OsdEdge::Top => Anchor::TOP,
+            crate::osd::OsdEdge::Right => Anchor::RIGHT,
+            crate::osd::OsdEdge::Bottom => Anchor::BOTTOM,
+            crate::osd::OsdEdge::Left => Anchor::LEFT,
+        });
+        let (top, right, bottom, left) = crate::osd::osd_margin(style, edge);
         layer.set_margin(top, right, bottom, left);
         layer.set_size(w.max(1) as u32, h.max(1) as u32);
         layer.set_exclusive_zone(-1);
