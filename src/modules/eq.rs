@@ -146,8 +146,8 @@ impl Module for EqMod {
                 };
                 let off = BASE - rung * RISE;
                 if vertical {
-                    // Rotated 90deg: bands run down the box, rungs grow rightwards.
-                    ui.cv.rect(bx + off, by + band, RUNG, COL_W, col);
+                    // Rotated 90deg: bands run down the box and the lit rungs grow left-to-right.
+                    ui.cv.rect(bx + bw - off - RUNG, by + band, RUNG, COL_W, col);
                 } else {
                     ui.cv.rect(bx + band, by + off, COL_W, RUNG, col);
                 }
@@ -379,9 +379,10 @@ mod tests {
         assert_eq!(cv.pixel_at_phys(6, 5), rgba(border));
         assert_eq!(cv.pixel_at_phys(27, 50), rgba(border));
         let (lit, body, cap) = cols[0];
-        // Band 0 starts at y = 5 + 6; rung r sits at x = 6 + 16 - r * 3.
+        // Band 0 starts at y = 5 + 6; rung r sits at x = 6 + 4 + r * 3, so the lit
+        // rungs grow left-to-right.
         for rung in 0..5i32 {
-            let x = 6 + 16 - rung * 3;
+            let x = 6 + 4 + rung * 3;
             let want = if rung < i32::from(lit) {
                 if rung + 1 == i32::from(lit) {
                     cap
@@ -394,7 +395,7 @@ mod tests {
             assert_eq!(cv.pixel_at_phys(x, 11), rgba(want), "rung {rung}");
             assert_eq!(cv.pixel_at_phys(x + 1, 18), rgba(want), "rung {rung} bottom");
         }
-        // 1px air between two rungs along the long axis.
-        assert_eq!(cv.pixel_at_phys(6 + 15, 11), rgba(t.panel));
+        // 1px air between two rungs along the long axis (rung 0 covers x = 10..11).
+        assert_eq!(cv.pixel_at_phys(6 + 6, 11), rgba(t.panel));
     }
 }
