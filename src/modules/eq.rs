@@ -6,7 +6,7 @@
 //! the box inside the palette instead of hardcoding hexes.
 
 use crate::{
-    config::{mix, Theme},
+    config::{mix, BarPos, Theme},
     font::Fonts,
     modules::{popup_action_for, popup_open_for, Module, Ui},
     msg::{Rect, State},
@@ -146,8 +146,14 @@ impl Module for EqMod {
                 };
                 let off = BASE - rung * RISE;
                 if vertical {
-                    // Rotated 90deg: bands run down the box and the lit rungs grow left-to-right.
-                    ui.cv.rect(bx + bw - off - RUNG, by + band, RUNG, COL_W, col);
+                    // Rotated 90deg: bands run down the box. On a left bar the lit rungs grow
+                    // left-to-right; a right bar keeps the mirrored (right-to-left) fill.
+                    let x = if st.set.bar_pos == BarPos::Left {
+                        bx + bw - off - RUNG
+                    } else {
+                        bx + off
+                    };
+                    ui.cv.rect(x, by + band, RUNG, COL_W, col);
                 } else {
                     ui.cv.rect(bx + band, by + off, COL_W, RUNG, col);
                 }
@@ -168,6 +174,7 @@ mod tests {
 
     fn state() -> State {
         State {
+            set: Settings { bar_pos: BarPos::Left, ..Settings::default() },
             cpu: Some(Cpu { pct: 50 }),
             ram: Some(Ram { pct: 50, used_mb: 8000, total_mb: 16000 }),
             temp: Some(Temp { celsius: 50 }),
@@ -287,6 +294,42 @@ mod tests {
     }
 
     #[test]
+    fn vertical_box_keeps_the_mirrored_fill_on_a_right_bar() {
+        let mut fonts = Fonts::new();
+        let mut st = state();
+        st.set.bar_pos = BarPos::Right;
+        let mut buf = vec![0u8; (34 * 60 * 4) as usize];
+        let mut cv = Canvas::new(&mut buf, 34, 60, 1, true).unwrap();
+        let mut zones = Zones::new();
+        let r = Rect { x: 0, y: 5, w: 34, h: 46 };
+        {
+            let mut ui =
+                Ui { cv: &mut cv, fonts: &mut fonts, zones: &mut zones, slot: 0, scale: 1 };
+            EqMod::draw(&mut ui, &st, "eDP-1", r, true);
+        }
+        let t = &st.set.theme;
+        let (cols, _) = eq_palette(t, 50, 50, 50);
+        let unlit = mix(t.border, t.panel, 55);
+        let (lit, body, cap) = cols[0];
+        // Right bar: rung r sits at x = 6 + 16 - r * 3, so 0% is at the right edge.
+        for rung in 0..5i32 {
+            let x = 6 + 16 - rung * 3;
+            let want = if rung < i32::from(lit) {
+                if rung + 1 == i32::from(lit) {
+                    cap
+                } else {
+                    body
+                }
+            } else {
+                unlit
+            };
+            assert_eq!(cv.pixel_at_phys(x, 11), rgba(want), "rung {rung}");
+        }
+        // The leftmost rung stays unlit for anything under 90%.
+        assert_eq!(cv.pixel_at_phys(6 + 4, 11), rgba(unlit));
+    }
+
+    #[test]
     fn three_columns_fade_left_to_right_with_caps_on_top() {
         let t = &Settings::default().theme;
         let (cols, _) = eq_palette(t, 100, 100, 70);
@@ -360,7 +403,7 @@ mod tests {
     }
 
     #[test]
-    fn vertical_box_is_rotated() {
+    fn vertical_box_is_rotated_on_a_left_bar() {
         let mut fonts = Fonts::new();
         let st = state();
         let mut buf = vec![0u8; (34 * 60 * 4) as usize];
@@ -380,7 +423,7 @@ mod tests {
         assert_eq!(cv.pixel_at_phys(27, 50), rgba(border));
         let (lit, body, cap) = cols[0];
         // Band 0 starts at y = 5 + 6; rung r sits at x = 6 + 4 + r * 3, so the lit
-        // rungs grow left-to-right.
+        // rungs grow left-to-right on a left bar.
         for rung in 0..5i32 {
             let x = 6 + 4 + rung * 3;
             let want = if rung < i32::from(lit) {
