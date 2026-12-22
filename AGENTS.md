@@ -135,7 +135,8 @@ src/
     `ICON_POMO_TIMER_ON` filled (running/finished) — at `scale = 2` → `16×16px`. Idle reuses the
     shared `22×22` `draw_toggle_chip`; running/paused/finished expand to a framed pill (`PILL_PAD_X` +
     `18px` icon + `PILL_GAP` + `MM:SS` at `pill_box` height), and the vertical bar stacks the icon
-    over a `MM` (or `Ns` under a minute) readout via `STACK_GAP`.
+    over `MM` and `SS` rows (`V_LINE_GAP` between them) via `STACK_GAP`: a one-line `MM:SS` does
+    not fit the `34px` vertical bar at the glyph scale, so the seconds get their own row.
   - Media pill (`media`): framed `22px` pill — `8x8` playback glyph at `2×` (`16px`) + label;
     `Playing` frames `theme.accent` with the glyph lit, `Paused` keeps `theme.border`/`theme.dim`.
     The vertical bar reuses the shared `22×22` toggle chip (`draw_toggle_chip`). Collapses to
@@ -318,7 +319,13 @@ src/
 
 - `FocusTimer` (`src/msg.rs`) is `{ phase, remaining_s, preset_mins }`, all `Copy`/`Eq`. The chip
   changes size with `phase`: `22x22` (`TOGGLE_BOX`) while `Idle`, a framed `MM:SS` pill otherwise,
-  so `measure` and `draw` must branch together or the bar reflows on every start/pause.
+  so `measure` and `draw` must branch together or the bar reflows on every start/pause. The
+  vertical pill is taller: icon + `STACK_GAP` + two time rows (`MM` over `SS`, `V_LINE_GAP`
+  between), while `Finished` keeps one `DONE` row.
+- The icon alone carries the mode: `Running` paints it `theme.err` (focus), `Finished` (the break
+  rest window) paints it `theme.ok`; frame and text keep their phase palette. A theme whose `ok`
+  is not green (the Yami default is warm grey) shows a grey break icon — set `"ok"` to a green to
+  match the classic red/green Pomodoro cue.
 - The 1s `calloop` timer is armed **only** while `Running` (`sync_focus_timer`) and removed on
   pause, reset, set, finish and `App::shutdown()`: the idle bar keeps waking once a minute for the
   clock, never once a second. Never replace this with an always-on 1s tick.

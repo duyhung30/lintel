@@ -27,6 +27,8 @@ pub const PRESETS_MINS: [u8; 6] = [5, 10, 15, 25, 45, 50];
 const ICON_BOX: i32 = TOGGLE_ICON_W as i32 * TOGGLE_ICON_SCALE;
 const V_PILL_PAD: i32 = 2;
 const V_PILL_W: i32 = ICON_BOX + 2 * V_PILL_PAD + 2;
+/// Air between the `MM` and `SS` rows of the vertical readout.
+const V_LINE_GAP: i32 = 2;
 
 /// Step to the next (`delta > 0`) or previous (`delta < 0`) preset in [`PRESETS_MINS`], clamping
 /// at both ends. Non-preset durations snap to the nearest preset in the requested direction.
@@ -60,29 +62,31 @@ fn format_h(timer: FocusTimer) -> StackStr<8> {
     s
 }
 
-fn format_v(timer: FocusTimer) -> StackStr<8> {
-    let mut s = StackStr::<8>::new();
+/// Vertical bar stacks the rolling clock as `MM` over `SS`; `DONE` keeps a single line. The bar is
+/// only `34px` wide, so a one-line `MM:SS` would not fit at the current glyph scale.
+fn format_v(timer: FocusTimer) -> (StackStr<8>, StackStr<8>) {
+    let mut top = StackStr::<8>::new();
+    let mut bottom = StackStr::<8>::new();
     match timer.phase {
         TimerPhase::Finished => {
-            let _ = s.write_str("DONE");
-        }
-        _ if timer.remaining_s < 60 => {
-            let _ = write!(s, "{}s", timer.remaining_s);
+            let _ = top.write_str("DONE");
         }
         _ => {
-            let mins = timer.remaining_s / 60;
-            let _ = write!(s, "{mins:02}");
+            let _ = write!(top, "{:02}", timer.remaining_s / 60);
+            let _ = write!(bottom, "{:02}", timer.remaining_s % 60);
         }
     }
-    s
+    (top, bottom)
 }
 
 fn style(st: &State, phase: TimerPhase) -> (u32, u32, u32, &'static [u8; TOGGLE_ICON_W as usize]) {
     let t = &st.set.theme;
     match phase {
-        TimerPhase::Running => (t.accent, t.accent, t.text, &icons::ICON_POMO_TIMER_ON),
+        // Icon alone carries the mode: red while a focus session runs, green once it is over and
+        // the break is on. Frame and text keep their phase palette.
+        TimerPhase::Running => (t.accent, t.err, t.text, &icons::ICON_POMO_TIMER_ON),
         TimerPhase::Paused => (t.border, t.dim, t.dim, &icons::ICON_POMO_TIMER_OFF),
-        TimerPhase::Finished => (t.err, t.err, t.err, &icons::ICON_POMO_TIMER_ON),
+        TimerPhase::Finished => (t.err, t.ok, t.err, &icons::ICON_POMO_TIMER_ON),
         TimerPhase::Idle => (t.border, toggle_off_ink(st), t.dim, &icons::ICON_POMO_TIMER_OFF),
     }
 }
@@ -96,7 +100,9 @@ impl Module for TimerMod {
         }
         if vertical {
             let (_, line_h) = f.line_metrics(st.set.font_px, scale, st.set.pixel_font);
-            return ICON_BOX + STACK_GAP + line_h + 2 * V_PILL_PAD + 2;
+            let rows = if st.timer.phase == TimerPhase::Finished { 1 } else { 2 };
+            let gap = if rows == 2 { V_LINE_GAP } else { 0 };
+            return ICON_BOX + STACK_GAP + rows * line_h + gap + 2 * V_PILL_PAD + 2;
         }
         let label = format_h(st.timer);
         let tw = f.measure_text(label.as_str(), st.set.font_px, scale, st.set.pixel_font);
@@ -116,11 +122,15 @@ impl Module for TimerMod {
         let (ascent, line_h) = ui.fonts.line_metrics(st.set.font_px, ui.scale, st.set.pixel_font);
 
         if vertical {
-            let label = format_v(st.timer);
-            let tw =
-                ui.fonts.measure_text(label.as_str(), st.set.font_px, ui.scale, st.set.pixel_font);
-            let pw = V_PILL_W.max(tw + 2 * V_PILL_PAD + 2).min(r.w);
-            let ph = ICON_BOX + STACK_GAP + line_h + 2 * V_PILL_PAD + 2;
+            let (top, bottom) = format_v(st.timer);
+            let tw_top =
+                ui.fonts.measure_text(top.as_str(), st.set.font_px, ui.scale, st.set.pixel_font);
+            let tw_bottom =
+                ui.fonts.measure_text(bottom.as_str(), st.set.font_px, ui.scale, st.set.pixel_font);
+            let rows = if bottom.as_str().is_empty() { 1 } else { 2 };
+            let gap = if rows == 2 { V_LINE_GAP } else { 0 };
+            let pw = V_PILL_W.max(tw_top.max(tw_bottom) + 2 * V_PILL_PAD + 2).min(r.w);
+            let ph = ICON_BOX + STACK_GAP + rows * line_h + gap + 2 * V_PILL_PAD + 2;
             let px = r.x + (r.w - pw) / 2;
             let py = r.y + (r.h - ph) / 2;
             ui.cv.rect(px, py, pw, ph, t.panel);
@@ -137,15 +147,27 @@ impl Module for TimerMod {
                 TOGGLE_ICON_SCALE,
                 icon_col,
             );
+            let ty = iy + ICON_BOX + STACK_GAP;
             ui.fonts.draw_text(
                 ui.cv,
-                label.as_str(),
-                px + (pw - tw) / 2,
-                iy + ICON_BOX + STACK_GAP + ascent,
+                top.as_str(),
+                px + (pw - tw_top) / 2,
+                ty + ascent,
                 st.set.font_px,
                 st.set.pixel_font,
                 text_col,
             );
+            if rows == 2 {
+                ui.fonts.draw_text(
+                    ui.cv,
+                    bottom.as_str(),
+                    px + (pw - tw_bottom) / 2,
+                    ty + line_h + gap + ascent,
+                    st.set.font_px,
+                    st.set.pixel_font,
+                    text_col,
+                );
+            }
             return;
         }
 
@@ -247,7 +269,12 @@ mod tests {
 
     #[test]
     fn horizontal_and_vertical_frames_match_phase_colors_and_measure() {
-        type Case = (FocusTimer, &'static str, &'static str, fn(&crate::config::Theme) -> u32);
+        type Case = (
+            FocusTimer,
+            &'static str,
+            (&'static str, &'static str),
+            fn(&crate::config::Theme) -> u32,
+        );
         let cases: [Case; 3] = [
             (
                 FocusTimer {
@@ -256,26 +283,29 @@ mod tests {
                     preset_mins: 25,
                 },
                 "24:05",
-                "24",
+                ("24", "05"),
                 |t: &crate::config::Theme| t.accent,
             ),
             (
                 FocusTimer { phase: TimerPhase::Paused, remaining_s: 42, preset_mins: 5 },
                 "00:42",
-                "42s",
+                ("00", "42"),
                 |t: &crate::config::Theme| t.border,
             ),
             (
                 FocusTimer { phase: TimerPhase::Finished, remaining_s: 0, preset_mins: 25 },
                 "DONE",
-                "DONE",
+                ("DONE", ""),
                 |t: &crate::config::Theme| t.err,
             ),
         ];
 
         for (timer, want_h, want_v, frame_fn) in cases {
             assert_eq!(format_h(timer).as_str(), want_h);
-            assert_eq!(format_v(timer).as_str(), want_v);
+            let (want_v_top, want_v_bottom) = want_v;
+            let (v_top, v_bottom) = format_v(timer);
+            assert_eq!(v_top.as_str(), want_v_top);
+            assert_eq!(v_bottom.as_str(), want_v_bottom);
 
             let st = state(timer);
             let want_frame = rgb(frame_fn(&st.set.theme));
@@ -292,14 +322,34 @@ mod tests {
             let (vbuf, vw, vh, vzones) = render_v(&st);
             let fonts = Fonts::new();
             let (_, line_h) = fonts.line_metrics(st.set.font_px, 1, st.set.pixel_font);
-            assert_eq!(vh, ICON_BOX + STACK_GAP + line_h + 2 * V_PILL_PAD + 2);
-            let tw = fonts.measure_text(want_v, st.set.font_px, 1, st.set.pixel_font);
+            let rows = if want_v_bottom.is_empty() { 1 } else { 2 };
+            let gap = if rows == 2 { V_LINE_GAP } else { 0 };
+            assert_eq!(vh, ICON_BOX + STACK_GAP + rows * line_h + gap + 2 * V_PILL_PAD + 2);
+            let tw = fonts
+                .measure_text(want_v_top, st.set.font_px, 1, st.set.pixel_font)
+                .max(fonts.measure_text(want_v_bottom, st.set.font_px, 1, st.set.pixel_font));
             let pw = V_PILL_W.max(tw + 2 * V_PILL_PAD + 2).min(vw);
             let px0 = (vw - pw) / 2;
             assert_eq!(px(&vbuf, vw, px0, 0), want_frame);
             assert_eq!(px(&vbuf, vw, px0 + pw - 1, vh - 1), want_frame);
             assert_eq!(vzones.hit((vw as f64 / 2.0, 2.0)), Some(&Act::TimerToggle));
         }
+    }
+
+    #[test]
+    fn icon_is_red_while_focus_runs_and_green_once_the_break_starts() {
+        let running = FocusTimer { phase: TimerPhase::Running, remaining_s: 60, preset_mins: 25 };
+        let (buf, w, _) = render_h(&state(running));
+        let (py, ph) = pill_box(Rect { x: 0, y: 0, w, h: BAR_H });
+        let icon_y = py + (ph - ICON_BOX) / 2;
+        // First lit pixel of ICON_POMO_TIMER_ON row 0 (`0b00111100`) at 2x.
+        assert_eq!(px(&buf, w, PILL_PAD_X + 4, icon_y), rgb(State::default().set.theme.err));
+
+        let rest = FocusTimer { phase: TimerPhase::Finished, remaining_s: 0, preset_mins: 25 };
+        let (buf, w, _) = render_h(&state(rest));
+        let (py, ph) = pill_box(Rect { x: 0, y: 0, w, h: BAR_H });
+        let icon_y = py + (ph - ICON_BOX) / 2;
+        assert_eq!(px(&buf, w, PILL_PAD_X + 4, icon_y), rgb(State::default().set.theme.ok));
     }
 
     #[test]

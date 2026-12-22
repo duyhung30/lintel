@@ -6,8 +6,8 @@ use crate::{
     font::Fonts,
     layout,
     msg::{
-        AudioSink, Backlight, Bat, Clock, Cpu, PopupKind, PopupState, Ram, Rect, State, SysHistory,
-        Temp, Toggles, Vol, Workspace,
+        AudioSink, Backlight, Bat, Clock, Cpu, FocusTimer, PopupKind, PopupState, Ram, Rect, State,
+        SysHistory, Temp, TimerPhase, Toggles, Vol, Workspace,
     },
     popup,
     zones::Zones,
@@ -165,6 +165,7 @@ fn fixture_state(set: Settings) -> State {
         temp: Some(Temp { celsius: 35 }),
         backlight: Some(Backlight { pct: 100 }),
         sys_hist,
+        timer: FocusTimer { phase: TimerPhase::Running, remaining_s: 24 * 60 + 5, preset_mins: 25 },
         vol: Vol {
             value: 100,
             muted: false,
