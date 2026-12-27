@@ -70,6 +70,7 @@
     "cpu": "sys",
     "ram": "sys",
     "temp": "sys",
+    "eq": "sys",
     "vol": "sound",
     "bat": "cc",
     "power": "cc"

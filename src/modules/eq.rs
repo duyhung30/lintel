@@ -441,4 +441,60 @@ mod tests {
         // 1px air between two rungs along the long axis (rung 0 covers x = 10..11).
         assert_eq!(cv.pixel_at_phys(6 + 6, 11), rgba(t.panel));
     }
+
+    #[test]
+    fn vertical_eq_opens_sys_even_when_popup_map_omits_eq() {
+        use crate::msg::Act;
+
+        let mut st = state();
+        st.set.popup = [
+            ("clock", "cal"),
+            ("cpu", "sys"),
+            ("ram", "sys"),
+            ("temp", "sys"),
+            ("vol", "sound"),
+            ("bat", "cc"),
+            ("power", "cc"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+
+        let mut fonts = Fonts::new();
+        let mut zones = Zones::new();
+        let mut buf = vec![0u8; (34 * 60 * 4) as usize];
+        let mut cv = Canvas::new(&mut buf, 34, 60, 1, true).unwrap();
+        let r = Rect { x: 0, y: 5, w: 34, h: 46 };
+        {
+            let mut ui =
+                Ui { cv: &mut cv, fonts: &mut fonts, zones: &mut zones, slot: 0, scale: 1 };
+            EqMod::draw(&mut ui, &st, "eDP-1", r, true);
+        }
+        assert_eq!(zones.hit((17.0, 28.0)), Some(&Act::PopupToggle(PopupKind::Sys)));
+
+        // Lighting follows the fallback too when the `sys` popup is open.
+        st.popup = Some(crate::modules::test_popup(PopupKind::Sys));
+        assert!(popup_open_for(&st, EqMod::ID));
+        let mut buf2 = vec![0u8; (34 * 60 * 4) as usize];
+        let mut cv2 = Canvas::new(&mut buf2, 34, 60, 1, true).unwrap();
+        {
+            let mut ui =
+                Ui { cv: &mut cv2, fonts: &mut fonts, zones: &mut zones, slot: 0, scale: 1 };
+            EqMod::draw(&mut ui, &st, "eDP-1", r, true);
+        }
+        assert_eq!(cv2.pixel_at_phys(6, 5), rgba(st.set.theme.accent));
+
+        // Explicit empty mapping disables the click zone.
+        st.set.popup.insert("eq".to_string(), String::new());
+        zones.clear_all();
+        zones.begin_slot(0);
+        let mut buf3 = vec![0u8; (34 * 60 * 4) as usize];
+        let mut cv3 = Canvas::new(&mut buf3, 34, 60, 1, true).unwrap();
+        {
+            let mut ui =
+                Ui { cv: &mut cv3, fonts: &mut fonts, zones: &mut zones, slot: 0, scale: 1 };
+            EqMod::draw(&mut ui, &st, "eDP-1", r, true);
+        }
+        assert_eq!(zones.hit((17.0, 28.0)), None);
+    }
 }

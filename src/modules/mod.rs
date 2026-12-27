@@ -170,9 +170,9 @@ pub fn popup_action_for(st: &State, mod_id: &str) -> Option<Act> {
         // An unknown name (a typo in `config.json`) keeps the chip inert instead of guessing.
         Some(name) => PopupKind::parse(name)?,
         // A `popup` map in `config.json` replaces the defaults wholesale, so a config written
-        // before the control centre existed would leave the battery click dead. The battery is
-        // the panel's only trigger, so it keeps working without editing the file by hand.
+        // before the control centre or EQ existed would leave those clicks dead.
         None if matches!(mod_id, "bat" | "power") => PopupKind::Cc,
+        None if mod_id == "eq" => PopupKind::Sys,
         None => return None,
     };
     Some(Act::PopupToggle(kind))

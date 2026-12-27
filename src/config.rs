@@ -866,6 +866,7 @@ mod tests {
         assert!(s.has_module("caffeine"));
         assert!(s.has_module("sunset"));
         assert!(s.has_module("timer"));
+        assert_eq!(s.popup.get("eq").map(String::as_str), Some("sys"));
         assert_eq!(s.popup.get("vol").map(String::as_str), Some("sound"));
         assert_eq!(s.popup.get("bat").map(String::as_str), Some("cc"));
         assert_eq!(s.popup.get("power").map(String::as_str), Some("cc"));
