@@ -1,17 +1,18 @@
+mod theme;
+mod watch;
+
 use std::{
     collections::HashMap,
-    env,
-    ffi::CString,
-    fs,
-    os::{
-        fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd},
-        unix::ffi::OsStrExt,
-    },
+    env, fs,
     path::{Path, PathBuf},
 };
 
-use serde::{Deserialize, Deserializer};
+use serde::Deserialize;
 use smithay_client_toolkit::shell::wlr_layer::Anchor;
+
+use theme::de_theme;
+pub use theme::{argb_to_premul_bytes, argb_to_xrgb_bytes, mix, Theme};
+pub use watch::InotifyWatch;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -47,162 +48,6 @@ impl BarPos {
             Self::Right => Anchor::RIGHT | Anchor::TOP | Anchor::BOTTOM,
         }
     }
-}
-
-const DEFAULT_BG: u32 = 0xFF0E_0E0E;
-const DEFAULT_PANEL: u32 = 0xFF19_1717;
-const DEFAULT_BORDER: u32 = 0xFF3A_3634;
-const DEFAULT_TEXT: u32 = 0xFFC4_BFBB;
-const DEFAULT_DIM: u32 = 0xFF87_7F7C;
-const DEFAULT_ACCENT: u32 = 0xFFCF_C9C4;
-const DEFAULT_OK: u32 = 0xFFBD_B6B2;
-const DEFAULT_WARN: u32 = 0xFFD6_BE8C;
-const DEFAULT_ERR: u32 = 0xFFCF_8A9E;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(default)]
-pub struct Theme {
-    #[serde(deserialize_with = "de_color_bg")]
-    pub bg: u32,
-    #[serde(deserialize_with = "de_color_panel")]
-    pub panel: u32,
-    #[serde(deserialize_with = "de_color_border")]
-    pub border: u32,
-    #[serde(deserialize_with = "de_color_text")]
-    pub text: u32,
-    #[serde(deserialize_with = "de_color_dim")]
-    pub dim: u32,
-    #[serde(deserialize_with = "de_color_accent")]
-    pub accent: u32,
-    #[serde(deserialize_with = "de_color_ok")]
-    pub ok: u32,
-    #[serde(deserialize_with = "de_color_warn")]
-    pub warn: u32,
-    #[serde(deserialize_with = "de_color_err")]
-    pub err: u32,
-}
-
-impl Theme {
-    /// Default monochrome Yami palette.
-    pub const fn yami() -> Self {
-        Self {
-            bg: DEFAULT_BG,
-            panel: DEFAULT_PANEL,
-            border: DEFAULT_BORDER,
-            text: DEFAULT_TEXT,
-            dim: DEFAULT_DIM,
-            accent: DEFAULT_ACCENT,
-            ok: DEFAULT_OK,
-            warn: DEFAULT_WARN,
-            err: DEFAULT_ERR,
-        }
-    }
-
-    /// Vesper dark obsidian palette with warm sand/peach accents.
-    pub const fn vesper() -> Self {
-        Self {
-            bg: 0xFF10_1010,
-            panel: 0xFF1B_1B1B,
-            border: 0xFF36_3636,
-            text: 0xFFD6_D6D6,
-            dim: 0xFF84_8484,
-            accent: 0xFFD6_C2B3,
-            ok: 0xFF6A_9FCB,
-            warn: 0xFFFF_C798,
-            err: 0xFFD4_7A7A,
-        }
-    }
-
-    /// Look up a built-in theme preset by name (case-insensitive).
-    pub fn preset(name: &str) -> Option<Self> {
-        if name.eq_ignore_ascii_case("yami") || name.eq_ignore_ascii_case("default") {
-            Some(Self::yami())
-        } else if name.eq_ignore_ascii_case("vesper") {
-            Some(Self::vesper())
-        } else {
-            None
-        }
-    }
-}
-
-impl Default for Theme {
-    fn default() -> Self {
-        Self::yami()
-    }
-}
-
-fn de_theme<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Theme, D::Error> {
-    let val = serde_json::Value::deserialize(deserializer)?;
-    if let Some(name) = val.as_str() {
-        let trimmed = name.trim();
-        if let Some(theme) = Theme::preset(trimmed) {
-            return Ok(theme);
-        }
-        eprintln!("lintel: unknown theme preset '{trimmed}', falling back to default");
-        return Ok(Theme::default());
-    }
-    serde_json::from_value(val).map_err(serde::de::Error::custom)
-}
-
-fn parse_hex_color(raw: &str) -> Option<u32> {
-    let hex = raw.trim().strip_prefix('#')?;
-    match hex.len() {
-        6 => {
-            let rgb = u32::from_str_radix(hex, 16).ok()?;
-            Some(0xFF00_0000 | rgb)
-        }
-        8 => {
-            let rgba = u32::from_str_radix(hex, 16).ok()?;
-            let rgb = rgba >> 8;
-            let a = rgba & 0xFF;
-            Some((a << 24) | rgb)
-        }
-        _ => None,
-    }
-}
-
-fn de_hex_or<'de, D>(deserializer: D, fallback: u32) -> Result<u32, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    let val = serde_json::Value::deserialize(deserializer)?;
-    if let Some(s) = val.as_str() {
-        if let Some(c) = parse_hex_color(s) {
-            return Ok(c);
-        }
-        eprintln!("lintel: invalid color '{s}', falling back to default");
-        return Ok(fallback);
-    }
-    eprintln!("lintel: expected hex color string, falling back to default");
-    Ok(fallback)
-}
-
-fn de_color_bg<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
-    de_hex_or(d, DEFAULT_BG)
-}
-fn de_color_panel<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
-    de_hex_or(d, DEFAULT_PANEL)
-}
-fn de_color_border<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
-    de_hex_or(d, DEFAULT_BORDER)
-}
-fn de_color_text<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
-    de_hex_or(d, DEFAULT_TEXT)
-}
-fn de_color_dim<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
-    de_hex_or(d, DEFAULT_DIM)
-}
-fn de_color_accent<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
-    de_hex_or(d, DEFAULT_ACCENT)
-}
-fn de_color_ok<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
-    de_hex_or(d, DEFAULT_OK)
-}
-fn de_color_warn<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
-    de_hex_or(d, DEFAULT_WARN)
-}
-fn de_color_err<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
-    de_hex_or(d, DEFAULT_ERR)
 }
 
 #[cfg(feature = "ttf")]
@@ -635,188 +480,9 @@ fn consider_font_file(path: &Path, needle: &str, best: &mut Option<(u8, PathBuf)
     }
 }
 
-/// Linear blend of `fg` over `bg` at `pct` percent; alpha stays fully opaque.
-///
-/// Modules derive their softer tints (frames, unlit rungs, muted warnings) from the two or three
-/// theme tokens they own instead of hardcoding hexes, so a `config.json` palette change carries.
-#[inline]
-pub fn mix(fg: u32, bg: u32, pct: u32) -> u32 {
-    let p = pct.min(100);
-    let ch = |shift: u32| {
-        let f = (fg >> shift) & 0xFF;
-        let b = (bg >> shift) & 0xFF;
-        ((f * p + b * (100 - p)) / 100) & 0xFF
-    };
-    0xFF00_0000 | (ch(16) << 16) | (ch(8) << 8) | ch(0)
-}
-
-pub fn argb_to_xrgb_bytes(argb: u32) -> [u8; 4] {
-    let r = ((argb >> 16) & 0xFF) as u8;
-    let g = ((argb >> 8) & 0xFF) as u8;
-    let b = (argb & 0xFF) as u8;
-    [b, g, r, 0xFF]
-}
-
-pub fn argb_to_premul_bytes(argb: u32) -> [u8; 4] {
-    let a = (argb >> 24) & 0xFF;
-    let r = (((argb >> 16) & 0xFF) * a + 127) / 255;
-    let g = (((argb >> 8) & 0xFF) * a + 127) / 255;
-    let b = ((argb & 0xFF) * a + 127) / 255;
-    [b as u8, g as u8, r as u8, a as u8]
-}
-
-pub struct InotifyWatch {
-    fd: OwnedFd,
-    wd: i32,
-    watching_parent: bool,
-    dir: PathBuf,
-}
-
-impl AsFd for InotifyWatch {
-    fn as_fd(&self) -> BorrowedFd<'_> {
-        self.fd.as_fd()
-    }
-}
-
-impl InotifyWatch {
-    pub fn new(dir: PathBuf) -> Option<Self> {
-        // SAFETY: `inotify_init1` takes integer flags and returns a new fd or -1.
-        let raw_fd = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
-        if raw_fd < 0 {
-            return None;
-        }
-        // SAFETY: `raw_fd` was just returned as a valid owned fd by `inotify_init1`.
-        let fd = unsafe { OwnedFd::from_raw_fd(raw_fd) };
-
-        if dir.is_dir() {
-            let wd = add_watch(
-                fd.as_raw_fd(),
-                &dir,
-                libc::IN_CLOSE_WRITE | libc::IN_MOVED_TO | libc::IN_CREATE,
-            );
-            if wd < 0 {
-                return None;
-            }
-            return Some(Self { fd, wd, watching_parent: false, dir });
-        }
-
-        if let Some(parent) = dir.parent() {
-            if parent.is_dir() {
-                let wd = add_watch(fd.as_raw_fd(), parent, libc::IN_CREATE | libc::IN_MOVED_TO);
-                if wd >= 0 {
-                    return Some(Self { fd, wd, watching_parent: true, dir });
-                }
-            }
-        }
-        None
-    }
-
-    pub fn poll_config_changed(&mut self, target_file: &str) -> bool {
-        let mut buf = [0u8; 4096];
-        let mut changed = false;
-
-        loop {
-            // SAFETY: reading into valid stack buffer from valid owned inotify fd.
-            let n = unsafe { libc::read(self.fd.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len()) };
-            if n < 0 {
-                let err = std::io::Error::last_os_error();
-                if err.kind() == std::io::ErrorKind::Interrupted {
-                    continue;
-                }
-                break;
-            }
-            if n == 0 {
-                break;
-            }
-
-            let total = n as usize;
-            let mut offset = 0usize;
-            let header_size = std::mem::size_of::<libc::inotify_event>();
-
-            while offset + header_size <= total {
-                // SAFETY: `offset + header_size <= total` guarantees bounds for unaligned read.
-                let ev = unsafe {
-                    std::ptr::read_unaligned(buf.as_ptr().add(offset).cast::<libc::inotify_event>())
-                };
-                let name_start = offset + header_size;
-                let name_len = ev.len as usize;
-                let next_offset = name_start.saturating_add(name_len).min(total);
-                let name_slice = &buf[name_start..next_offset];
-                let end = name_slice.iter().position(|&b| b == 0).unwrap_or(name_slice.len());
-                let name = &name_slice[..end];
-
-                if self.watching_parent {
-                    if self.dir.is_dir() {
-                        let new_wd = add_watch(
-                            self.fd.as_raw_fd(),
-                            &self.dir,
-                            libc::IN_CLOSE_WRITE | libc::IN_MOVED_TO | libc::IN_CREATE,
-                        );
-                        if new_wd >= 0 {
-                            // SAFETY: removing old watch descriptor on valid inotify fd.
-                            unsafe { libc::inotify_rm_watch(self.fd.as_raw_fd(), self.wd) };
-                            self.wd = new_wd;
-                            self.watching_parent = false;
-                            if self.dir.join(target_file).exists() {
-                                changed = true;
-                            }
-                        }
-                    }
-                } else if name == target_file.as_bytes() {
-                    changed = true;
-                }
-
-                offset = next_offset;
-                if name_len == 0 && offset == name_start {
-                    offset = name_start;
-                }
-            }
-        }
-
-        changed
-    }
-}
-
-fn add_watch(inotify_fd: i32, path: &Path, mask: u32) -> i32 {
-    let Ok(c_path) = CString::new(path.as_os_str().as_bytes()) else {
-        return -1;
-    };
-    // SAFETY: `c_path` is NUL-terminated and `inotify_fd` is valid.
-    unsafe { libc::inotify_add_watch(inotify_fd, c_path.as_ptr(), mask) }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn hex_parsing_and_fallback() {
-        assert_eq!(parse_hex_color("#181825"), Some(0xFF18_1825));
-        assert_eq!(parse_hex_color("#18182580"), Some(0x8018_1825));
-        assert_eq!(parse_hex_color("invalid"), None);
-        assert_eq!(parse_hex_color("#12345"), None);
-
-        let s =
-            Settings::from_json_str(r##"{"theme":{"bg":"bad","accent":"#11223344"}}"##).unwrap();
-        assert_eq!(s.theme.bg, DEFAULT_BG);
-        assert_eq!(s.theme.accent, 0x4411_2233);
-    }
-
-    #[test]
-    fn theme_presets_and_object_overrides() {
-        let vesper = Settings::from_json_str(r#"{"theme":"vesper"}"#).unwrap();
-        assert_eq!(vesper.theme, Theme::vesper());
-        let vesper_ci = Settings::from_json_str(r#"{"theme":"Vesper"}"#).unwrap();
-        assert_eq!(vesper_ci.theme, Theme::vesper());
-        let yami = Settings::from_json_str(r#"{"theme":"yami"}"#).unwrap();
-        assert_eq!(yami.theme, Theme::default());
-        let unknown = Settings::from_json_str(r#"{"theme":"does-not-exist"}"#).unwrap();
-        assert_eq!(unknown.theme, Theme::default());
-        let custom =
-            Settings::from_json_str(r##"{"theme":{"bg":"bad","accent":"#11223344"}}"##).unwrap();
-        assert_eq!(custom.theme.bg, DEFAULT_BG);
-        assert_eq!(custom.theme.accent, 0x4411_2233);
-    }
 
     #[test]
     fn exclusive_zone_and_opaque() {
@@ -891,7 +557,7 @@ mod tests {
 
     #[test]
     fn deserializes_example_config() {
-        let raw = include_str!("../config.example.json");
+        let raw = include_str!("../../config.example.json");
         let s = Settings::from_json_str(raw).unwrap();
         assert_eq!(s.bar_pos, BarPos::Top);
         assert_eq!(s.osd_style, OsdStyle::MicroBlade);
@@ -962,34 +628,5 @@ mod tests {
         assert!(Settings::from_json_str(r#"{"bar_h":"34"}"#).is_none());
         // An empty document is a valid config: it just takes every default.
         assert_eq!(Settings::from_json_str("{}"), Some(Settings::default()));
-    }
-
-    #[test]
-    fn inotify_detects_atomic_rename_saves() {
-        let dir = std::env::temp_dir().join(format!("lintel-inotify-test-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-
-        let mut watch = InotifyWatch::new(dir.clone()).unwrap();
-        let tmp = dir.join("config.json.tmp");
-        let target = dir.join("config.json");
-
-        fs::write(&tmp, br#"{"bar_h":36}"#).unwrap();
-        fs::rename(&tmp, &target).unwrap();
-        assert!(watch.poll_config_changed("config.json"));
-        assert!(!watch.poll_config_changed("config.json"));
-
-        fs::write(&tmp, br#"{"bar_h":40}"#).unwrap();
-        fs::rename(&tmp, &target).unwrap();
-        assert!(watch.poll_config_changed("config.json"));
-
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn color_byte_conversion() {
-        assert_eq!(argb_to_xrgb_bytes(0x8011_2233), [0x33, 0x22, 0x11, 0xFF]);
-        assert_eq!(argb_to_premul_bytes(0xFF11_2233), [0x33, 0x22, 0x11, 0xFF]);
-        assert_eq!(argb_to_premul_bytes(0x00FF_FFFF), [0x00, 0x00, 0x00, 0x00]);
     }
 }
