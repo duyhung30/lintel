@@ -51,14 +51,14 @@ impl Module for LauncherMod {
         let iy = box_r.y + (box_r.h - ih) / 2;
         match logo {
             LauncherLogo::Mark(mark) => {
-                icons::draw_icon_7x7_canvas(ui.cv, ix, iy, mark, ICON_SCALE, t.text);
+                icons::draw_icon_7x7_canvas(ui.cv, ix, iy, mark, ICON_SCALE, t.accent);
             }
             LauncherLogo::Bytes(rows) => {
                 let widened = icons::widen_u8_rows(rows);
-                icons::draw_bits_canvas(ui.cv, ix, iy, 8, &widened, ICON_SCALE, t.text);
+                icons::draw_bits_canvas(ui.cv, ix, iy, 8, &widened, ICON_SCALE, t.accent);
             }
             LauncherLogo::Bits { w, rows } => {
-                icons::draw_bits_canvas(ui.cv, ix, iy, w, rows, ICON_SCALE, t.text);
+                icons::draw_bits_canvas(ui.cv, ix, iy, w, rows, ICON_SCALE, t.accent);
             }
         }
         ui.zones.push(ui.slot, box_r, Act::Launch);
@@ -71,7 +71,11 @@ mod tests {
     use crate::{canvas::Canvas, config::Settings, zones::Zones};
 
     fn state(logo: &str) -> State {
-        let set = Settings { launcher_logo: logo.to_string(), ..Settings::default() };
+        let set = Settings {
+            launcher_logo: logo.to_string(),
+            theme: crate::config::Theme::vesper(),
+            ..Settings::default()
+        };
         State { set, idle_inhibit: true, ..State::default() }
     }
 
@@ -109,9 +113,9 @@ mod tests {
             [buf[i + 2], buf[i + 1], buf[i]]
         };
         let text = [
-            (st.set.theme.text >> 16) as u8,
-            (st.set.theme.text >> 8) as u8,
-            st.set.theme.text as u8,
+            (st.set.theme.accent >> 16) as u8,
+            (st.set.theme.accent >> 8) as u8,
+            st.set.theme.accent as u8,
         ];
         let bg =
             [(st.set.theme.bg >> 16) as u8, (st.set.theme.bg >> 8) as u8, st.set.theme.bg as u8];
@@ -143,9 +147,9 @@ mod tests {
             [buf[i + 2], buf[i + 1], buf[i]]
         };
         let text = [
-            (st.set.theme.text >> 16) as u8,
-            (st.set.theme.text >> 8) as u8,
-            st.set.theme.text as u8,
+            (st.set.theme.accent >> 16) as u8,
+            (st.set.theme.accent >> 8) as u8,
+            st.set.theme.accent as u8,
         ];
         // Box is 22x22 at y = 6, the 18x18 art starts at (2, 8). The kanji's top row is a solid
         // bar from x = 2..8 in art space, so the box pixel at (4, 8) is lit and (2, 8) is not.
@@ -181,9 +185,9 @@ mod tests {
             [buf[i + 2], buf[i + 1], buf[i]]
         };
         let text = [
-            (st.set.theme.text >> 16) as u8,
-            (st.set.theme.text >> 8) as u8,
-            st.set.theme.text as u8,
+            (st.set.theme.accent >> 16) as u8,
+            (st.set.theme.accent >> 8) as u8,
+            st.set.theme.accent as u8,
         ];
         let border = [
             (st.set.theme.border >> 16) as u8,
@@ -246,9 +250,9 @@ mod tests {
 
         // At least one lit pixel of the 22x22 art: it starts at (2, 6) inside the box.
         let text = [
-            (st.set.theme.text >> 16) as u8,
-            (st.set.theme.text >> 8) as u8,
-            st.set.theme.text as u8,
+            (st.set.theme.accent >> 16) as u8,
+            (st.set.theme.accent >> 8) as u8,
+            st.set.theme.accent as u8,
         ];
         let mut lit = 0;
         for y in 0..34 {

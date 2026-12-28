@@ -33,7 +33,15 @@ fn draw_sys_card(cv: &mut Canvas<'_>, fonts: &mut Fonts, st: &State, c: &SysCard
     let ty = c.y + 9 + ascent;
     fonts.draw_text(cv, c.title, c.x + 10, ty, st.set.font_px, st.set.pixel_font, t.dim);
     let vw = fonts.measure_text(c.val, st.set.font_px, cv.scale, st.set.pixel_font);
-    fonts.draw_text(cv, c.val, c.x + c.w - 10 - vw, ty, st.set.font_px, st.set.pixel_font, t.text);
+    fonts.draw_text(
+        cv,
+        c.val,
+        c.x + c.w - 10 - vw,
+        ty,
+        st.set.font_px,
+        st.set.pixel_font,
+        t.accent,
+    );
 
     let bar_w = 7;
     let gap = 5;
@@ -123,7 +131,7 @@ pub(super) fn draw_sys_popup(cv: &mut Canvas<'_>, fonts: &mut Fonts, st: &State,
             } else if tp.celsius >= 75 {
                 t.warn
             } else {
-                t.text
+                t.accent
             }
         }
         None => {

@@ -59,7 +59,7 @@ impl Module for VolMod {
         } else if st.vol.value > 100 {
             (t.warn, t.warn)
         } else {
-            (t.text, t.dim)
+            (t.accent, t.dim)
         };
 
         let s = format_vol(&st.vol);

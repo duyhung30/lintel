@@ -72,14 +72,14 @@ pub(super) fn draw_wx_popup(cv: &mut Canvas<'_>, fonts: &mut Fonts, st: &State, 
     let t = &st.set.theme;
     let wx = st.wx;
 
-    // Shell: halo + panel + frame + notches.
+    // Shell: halo + background + frame + notches.
     cv.rect(0, 0, w, WX_H, t.bg);
-    cv.rect(2, 2, WX_W - 4, WX_H - 4, t.panel);
+    cv.rect(2, 2, WX_W - 4, WX_H - 4, t.bg);
     cv.outline(2, 2, WX_W - 4, WX_H - 4, 1, t.border);
     draw_l_notches(cv, 2, 2, WX_W - 4, WX_H - 4, t.border);
 
     // Header: city on the left, freshness on the right.
-    cv.rect(3, 3, WX_W - 6, 22, t.panel);
+    cv.rect(3, 3, WX_W - 6, 22, t.bg);
     cv.rect(3, 25, WX_W - 6, 1, t.border);
     let city_raw = crate::weather::city_label(&st.set.weather.city);
     let end = city_raw.iter().rposition(|&b| b != b' ').map_or(0, |i| i + 1);
@@ -141,8 +141,7 @@ pub(super) fn draw_wx_popup(cv: &mut Canvas<'_>, fonts: &mut Fonts, st: &State, 
             (1, None) => write!(v, "-- KM"),
             _ => write!(v, "--%"),
         };
-        let col = if hot { t.accent } else { t.text };
-        wx_text_center(cv, fonts, v.as_str(), x + 40, 96, WX_PX, col);
+        wx_text_center(cv, fonts, v.as_str(), x + 40, 96, WX_PX, t.accent);
     }
 
     cv.rect(WX_INNER_X, 114, WX_INNER_W, 1, t.border);
@@ -168,7 +167,7 @@ pub(super) fn draw_wx_popup(cv: &mut Canvas<'_>, fonts: &mut Fonts, st: &State, 
         }
         wx_text_center(cv, fonts, h.as_str(), cx, 123, WX_PX, t.dim);
         let icon = crate::modules::weather::wx_icon_bitmap(slot.map(|s| s.icon));
-        icons::draw_icon_9x9_canvas(cv, cx - 9, 135, icon, 2, t.text);
+        icons::draw_icon_9x9_canvas(cv, cx - 9, 135, icon, 2, t.accent);
         let mut tp = StackStr::<6>::new();
         match slot {
             Some(s) => {
@@ -178,7 +177,7 @@ pub(super) fn draw_wx_popup(cv: &mut Canvas<'_>, fonts: &mut Fonts, st: &State, 
                 let _ = write!(tp, "--°");
             }
         }
-        wx_text_center(cv, fonts, tp.as_str(), cx, 155, WX_PX, t.text);
+        wx_text_center(cv, fonts, tp.as_str(), cx, 155, WX_PX, t.accent);
     }
 
     cv.rect(WX_INNER_X, 171, WX_INNER_W, 1, t.border);
@@ -197,10 +196,10 @@ pub(super) fn draw_wx_popup(cv: &mut Canvas<'_>, fonts: &mut Fonts, st: &State, 
         cv.outline(WX_INNER_X, ry, WX_INNER_W, 24, 1, t.border);
 
         let name = weekday_label(day.map_or(6, |d| d.weekday));
-        wx_text(cv, fonts, name, 20, ry + 7, WX_PX, t.text);
+        wx_text(cv, fonts, name, 20, ry + 7, WX_PX, t.accent);
 
         let icon = crate::modules::weather::wx_icon_bitmap(day.map(|d| d.icon));
-        icons::draw_icon_9x9_canvas(cv, 46, ry + 3, icon, 2, t.text);
+        icons::draw_icon_9x9_canvas(cv, 46, ry + 3, icon, 2, t.accent);
 
         let mut lo = StackStr::<6>::new();
         let mut hi = StackStr::<6>::new();
@@ -304,8 +303,8 @@ mod tests {
         assert_eq!(cv.pixel_at_phys(0, 0), rgba(t.bg));
         assert_eq!(cv.pixel_at_phys(2, 100), rgba(t.border));
         assert_eq!(cv.pixel_at_phys(2, 2), rgba(t.border));
-        // Body stays panel-coloured between the hero and the daily rows.
-        assert_eq!(cv.pixel_at_phys(250, 40), rgba(t.panel));
+        // Body matches the bar background; inner daily rows keep their panel fill.
+        assert_eq!(cv.pixel_at_phys(250, 40), rgba(t.bg));
         assert_eq!(cv.pixel_at_phys(105, 182), rgba(t.panel));
         // The "now" hourly column is boxed.
         assert_eq!(cv.pixel_at_phys(13, 119), rgba(t.border));

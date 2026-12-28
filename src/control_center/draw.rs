@@ -272,7 +272,7 @@ pub fn draw(cv: &mut Canvas<'_>, fonts: &mut Fonts, zones: &mut Zones, st: &Stat
 
 fn draw_header(cv: &mut Canvas<'_>, fonts: &mut Fonts, st: &State, zones: &mut Zones, cc: &CcData) {
     let t = &st.set.theme;
-    text(cv, fonts, st, "CONTROL", CC_PAD, HEADER_Y + HEADER_TEXT_DY, t.text);
+    text(cv, fonts, st, "CONTROL", CC_PAD, HEADER_Y + HEADER_TEXT_DY, t.accent);
     let w = text_w(fonts, cv, st, "CONTROL");
     let dot_x = CC_PAD + w + 6;
     text(cv, fonts, st, "·", dot_x, HEADER_Y + HEADER_TEXT_DY, t.dim);
@@ -285,8 +285,11 @@ fn draw_header(cv: &mut Canvas<'_>, fonts: &mut Fonts, st: &State, zones: &mut Z
         let r = Rect { x: BTN_X[i], y: HEADER_Y, w: BTN_W, h: BTN_H };
         // Second press of `PWR` inside the 3s window: coral, `OK?`.
         let confirm = *act == CcAct::Power && cc.pwr_confirm;
-        let (fill, frame, ink, label) =
-            if confirm { (t.err, t.err, t.bg, "OK?") } else { (t.bg, t.border, t.text, labels[i]) };
+        let (fill, frame, ink, label) = if confirm {
+            (t.err, t.err, t.bg, "OK?")
+        } else {
+            (t.bg, t.border, t.accent, labels[i])
+        };
         cv.rect(r.x, r.y, r.w, r.h, fill);
         cv.outline(r.x, r.y, r.w, r.h, 1, frame);
         text_center(cv, fonts, st, label, r, r.y + (r.h - 10) / 2, ink);
@@ -312,7 +315,7 @@ fn draw_tile(cv: &mut Canvas<'_>, fonts: &mut Fonts, st: &State, r: Rect, tile: 
     let Tile { name, sub, art, on } = *tile;
     let t = &st.set.theme;
     let (fill, frame) = if on { (t.accent, t.accent) } else { (t.bg, t.border) };
-    let ink = if on { t.bg } else { t.text };
+    let ink = if on { t.bg } else { t.accent };
     let sub_ink = if on { t.bg } else { t.dim };
     cv.rect(r.x, r.y, r.w, r.h, fill);
     cv.outline(r.x, r.y, r.w, r.h, 1, frame);
@@ -447,7 +450,7 @@ fn draw_sliders(cv: &mut Canvas<'_>, fonts: &mut Fonts, st: &State, zones: &mut 
         pct_s.as_str(),
         SLD_VAL_X + SLD_VAL_W,
         vy + 6,
-        if st.vol.muted { t.err } else { t.text },
+        if st.vol.muted { t.err } else { t.accent },
     );
 
     let sink_r = Rect { x: SINK_X, y: vy, w: SINK_W, h: SLD_ROW_H };
@@ -469,7 +472,7 @@ fn draw_sliders(cv: &mut Canvas<'_>, fonts: &mut Fonts, st: &State, zones: &mut 
     } else {
         let _ = bl_s.write_str("--");
     }
-    text_right(cv, fonts, st, bl_s.as_str(), SLD_VAL_X + SLD_VAL_W, by + 6, t.text);
+    text_right(cv, fonts, st, bl_s.as_str(), SLD_VAL_X + SLD_VAL_W, by + 6, t.accent);
 }
 
 fn draw_profile(
@@ -497,7 +500,7 @@ fn draw_profile(
             cv.rect(r.x, r.y, r.w, r.h, t.accent);
             t.bg
         } else if cc.probe.profile_ok {
-            t.text
+            t.accent
         } else {
             t.dim
         };
@@ -565,7 +568,7 @@ fn draw_battery(cv: &mut Canvas<'_>, fonts: &mut Fonts, st: &State, cc: &CcData)
         cv.rect(r.x, r.y, r.w, r.h, t.panel);
         cv.outline(r.x, r.y, r.w, r.h, 1, t.border);
         text(cv, fonts, st, labels[i], r.x + 6, r.y + 4, t.dim);
-        text(cv, fonts, st, values[i], r.x + 6, r.y + 17, t.text);
+        text(cv, fonts, st, values[i], r.x + 6, r.y + 17, t.accent);
     }
 }
 
@@ -585,7 +588,7 @@ fn draw_media(
     let max_px = MEDIA_BTN_X[0] - text_x - 6;
     let title = clip(fonts, st, scale, &media.title, 18, max_px);
     let artist = clip(fonts, st, scale, &media.artist, 20, max_px);
-    text(cv, fonts, st, title, text_x, MEDIA_Y + 10, t.text);
+    text(cv, fonts, st, title, text_x, MEDIA_Y + 10, t.accent);
     text(cv, fonts, st, artist, text_x, MEDIA_Y + 24, t.dim);
 
     let btn_y = MEDIA_Y + (MEDIA_H - MEDIA_BTN_W) / 2;
@@ -612,7 +615,7 @@ fn draw_media(
             8,
             &rows,
             2,
-            t.text,
+            t.accent,
         );
         zones.push(0, r, Act::Cc(*act));
     }
@@ -696,7 +699,7 @@ mod tests {
         let mut fonts = Fonts::new();
         {
             let mut cv = Canvas::new(&mut buf, CC_W, h, 1, false).unwrap();
-            cv.fill(st.set.theme.panel);
+            cv.fill(st.set.theme.bg);
             cv.outline(0, 0, CC_W, h, 1, st.set.theme.border);
             draw(&mut cv, &mut fonts, &mut zones, st);
         }

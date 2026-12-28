@@ -71,8 +71,8 @@ impl Module for WeatherMod {
         let open = st.popup.as_ref().is_some_and(|p| p.kind == PopupKind::Wx);
         // Icon keeps the pill's foreground; the temperature sits one step darker so the glyphs
         // never compete with the icon.
-        let (frame, icon_col, temp_col) =
-            if open { (t.accent, t.accent, t.dim) } else { (t.border, t.text, t.dim) };
+        let frame = if open { t.accent } else { t.border };
+        let (icon_col, temp_col) = (t.accent, t.dim);
         let label = temp_label(st);
         let icon = wx_icon_bitmap(st.wx.map(|w| w.icon));
         let (ascent, line_h) = ui.fonts.line_metrics(st.set.font_px, ui.scale, st.set.pixel_font);
@@ -168,7 +168,8 @@ mod tests {
     #[test]
     fn icon_keeps_the_foreground_and_the_temperature_is_darker() {
         let mut fonts = Fonts::new();
-        let st = state();
+        let mut st = state();
+        st.set.theme = crate::config::Theme::vesper();
         let t = &st.set.theme;
         let mut buf = vec![0u8; (200 * 34 * 4) as usize];
         let mut cv = Canvas::new(&mut buf, 200, 34, 1, true).unwrap();
@@ -183,10 +184,11 @@ mod tests {
             (x0..x1).any(|x| (6..28).any(|y| cv.pixel_at_phys(x, y) == want))
         };
         // Icon slot: 18x18 at x + 5.
-        assert!(hit(&cv, 15, 33, rgba(t.text)), "icon must stay text-coloured");
+        assert!(hit(&cv, 15, 33, rgba(t.accent)), "icon must follow theme accent");
+        assert!(!hit(&cv, 15, 33, rgba(t.text)), "icon must not stay plain text");
         // Temperature glyphs: from x + 27 rightwards, one step darker.
         assert!(hit(&cv, 37, 60, rgba(t.dim)), "temperature must be dim");
-        assert!(!hit(&cv, 37, 60, rgba(t.text)), "temperature must not use text colour");
+        assert!(!hit(&cv, 37, 60, rgba(t.accent)), "temperature must not use accent colour");
     }
 
     #[test]

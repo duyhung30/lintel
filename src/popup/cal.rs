@@ -92,7 +92,7 @@ pub(super) fn draw_cal_popup(
     let mut header = StackStr::<24>::new();
     let _ = write!(header, "{} {}", month_name(month), year);
     let hy = 12 + (20 - line_h) / 2 + ascent;
-    fonts.draw_text(cv, header.as_str(), 16, hy, st.set.font_px, st.set.pixel_font, t.text);
+    fonts.draw_text(cv, header.as_str(), 16, hy, st.set.font_px, st.set.pixel_font, t.accent);
 
     // Subtle month step controls on the right side of header
     let prev_r = Rect { x: w - 48, y: 12, w: 18, h: 20 };
@@ -130,7 +130,7 @@ pub(super) fn draw_cal_popup(
         } else if col >= 5 {
             t.dim
         } else {
-            t.text
+            t.accent
         };
 
         let mut dstr = StackStr::<4>::new();

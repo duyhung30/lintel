@@ -186,7 +186,7 @@ fn draw_toggle(ui: &mut Ui<'_, '_>, st: &State, r: Rect, vertical: bool, open: b
         (true, false) => &icons::ICON_TRAY_UP_SOLID,
         (true, true) => &icons::ICON_TRAY_DOWN_SOLID,
     };
-    let color = if open { t.accent } else { t.text };
+    let color = t.accent;
     let (ink_t, ink_h) = bits_ink(icon, CHEV_SZ);
     icons::draw_bits_canvas(
         ui.cv,
@@ -617,15 +617,19 @@ mod tests {
 
     #[test]
     fn closed_vertical_caret_points_up_so_it_opens_the_way_the_drawer_grows() {
-        let st = caret_state(false);
+        let mut st = caret_state(false);
+        st.set.theme = crate::config::Theme::vesper();
         let (buf, w, h) = render_vertical(&st);
         assert_eq!((w, h), (34, TOGGLE_W));
 
-        let widths = row_widths(&buf, w, h, rgb(st.set.theme.bg));
+        let bg = rgb(st.set.theme.bg);
+        let widths = row_widths(&buf, w, h, bg);
         let first = widths.iter().position(|&c| c > 0).expect("caret has ink");
         let last = widths.iter().rposition(|&c| c > 0).expect("caret has ink");
         // A triangle pointing up is narrow at the top and widest at the bottom.
         assert!(widths[first] < widths[last], "wide end must sit at the bottom: {widths:?}");
+        let x = (0..w).find(|&x| px(&buf, w, x, first as i32) != bg).unwrap();
+        assert_eq!(px(&buf, w, x, first as i32), rgb(st.set.theme.accent));
     }
 
     #[test]

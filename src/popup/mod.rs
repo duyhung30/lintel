@@ -147,7 +147,7 @@ pub fn draw_popup(
     zones.begin_slot(0);
 
     let t = &st.set.theme;
-    cv.fill(t.panel);
+    cv.fill(t.bg);
     cv.outline(0, 0, w, h, 1, t.border);
 
     let kind = st.popup.as_ref().map(|p| p.kind).unwrap_or(PopupKind::Cal);
@@ -456,6 +456,16 @@ mod tests {
         let mut cv = Canvas::new(&mut buf, cw, ch, 1, false).unwrap();
         let mut zones = Zones::new();
         draw_popup(&mut cv, &mut fonts, &mut zones, &mut st, cw, ch);
+        let bg = st.set.theme.bg;
+        assert_eq!(
+            cv.pixel_at_phys(2, 2),
+            [
+                (bg & 0xFF) as u8,
+                ((bg >> 8) & 0xFF) as u8,
+                ((bg >> 16) & 0xFF) as u8,
+                ((bg >> 24) & 0xFF) as u8,
+            ]
+        );
         assert_eq!(zones.hit((f64::from(cw - 40), 20.0)), Some(&Act::CalPrevMonth));
         assert_eq!(zones.hit((f64::from(cw - 18), 20.0)), Some(&Act::CalNextMonth));
 

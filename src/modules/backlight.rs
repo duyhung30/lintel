@@ -70,7 +70,7 @@ impl Module for BacklightMod {
                 r.y + STACK_PAD,
                 icon,
                 ICON_SCALE,
-                t.text,
+                t.accent,
             );
             let tw = ui.fonts.measure_text(s.as_str(), st.set.font_px, ui.scale, st.set.pixel_font);
             ui.fonts.draw_text(
@@ -99,7 +99,7 @@ impl Module for BacklightMod {
             py + (ph - ICON_H) / 2,
             icon,
             ICON_SCALE,
-            t.text,
+            t.accent,
         );
         ui.fonts.draw_text(
             ui.cv,

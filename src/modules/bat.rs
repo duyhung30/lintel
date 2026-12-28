@@ -77,9 +77,9 @@ pub fn bat_palette(t: &Theme, bat: Bat) -> BatPalette {
         BatPalette {
             empty: t.panel,
             border: t.border,
-            fill: t.text,
+            fill: t.accent,
             on_fill: t.bg,
-            on_empty: t.text,
+            on_empty: t.accent,
         }
     }
 }
@@ -380,6 +380,12 @@ mod tests {
         let (chg_buf, w, _) = render(&chg, false);
         assert_eq!(px(&chg_buf, w, 1, 1), [0x7F, 0xA5, 0x63], "charger fill is #7FA563");
         assert_eq!(px(&chg_buf, w, 0, 0), rgb(chg_pal.border), "frame is a dimmed green");
+        // Normal discharging borrows `theme.accent` so swaps like `vesper` carry cleanly.
+        let vesper = Theme::vesper();
+        let norm_pal = bat_palette(&vesper, Bat { pct: 50, charging: false });
+        assert_eq!(norm_pal.fill, vesper.accent);
+        assert_eq!(norm_pal.on_empty, vesper.accent);
+
         // The label never changes shape: charging is a colour cue only.
         assert_eq!(bat_label(0).as_str(), "0%");
         assert_eq!(bat_label(15).as_str(), "15%");
