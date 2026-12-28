@@ -91,8 +91,11 @@ src/
 ├── surface.rs         SurfaceRole (Layer/Popup), SKind, create_bar/popup/osd, opaque_region
 ├── render.rs          draw_surf(), dirty gating, per-slot partial damage, opaque popups, HiDPI scale
 ├── canvas.rs          Canvas { px: &mut [u8] }: fill, rect, rounded_rect, outline, blend, blit
-├── icons.rs           1-bit monochrome pixel bitmaps in .rodata (7x7/8x8/9x9/11x11/12x7/16x13)
-├── font.rs            Built-in 3x5 pixel ASCII font + optional ab_glyph TTF flat-arena LRU (<= 1 MB)
+├── icons.rs           1-bit monochrome pixel bitmaps in .rodata (7x7/8x8/9x9/11x11/13x7/16x13; dead icons pruned)
+├── font/              Built-in 3x5 pixel ASCII font + optional ab_glyph TTF flat-arena LRU (<= 1 MB)
+│   ├── mod.rs         Fonts facade & dispatch
+│   ├── pixel3x5.rs    Built-in 3x5 font, SplitAxis/SplitText, draw_split, measure, height
+│   └── ttf.rs         #[cfg(feature = "ttf")] TtfFonts LRU arena
 ├── layout.rs          horizontal & vertical two-pass measure & draw, separator pruning, DIRTY_* bits
 ├── zones.rs           Zones: per-surface slot-indexed Vec<(usize, Rect, Act)>, hit(x, y), find_rect
 ├── popup/             xdg_popup sizing, uniform xdg_positioner, aligned_anchor;
@@ -105,10 +108,16 @@ src/
 │   └── draw.rs        geometry constants, compile-time assertions, zero-alloc sink_label, draw_*
 ├── osd.rs             Overlay OSD lifecycle (open/update/timeout/close), edge-rail render (volume/backlight)
 ├── input.rs           pointer_frame (press_serial, slider drag), keyboard (Esc), wheel, cursor shape
-├── ipc.rs             Control socket protocol (parse, Cmd, USAGE), path rule, non-blocking Client
+├── ipc/               Control socket (split from former ipc.rs)
+│   ├── mod.rs         Public re-exports
+│   ├── proto.rs       Control socket protocol (parse, Cmd, USAGE, dispatch, Host)
+│   └── transport.rs   Path rule, bind, SocketFile, Slots, non-blocking Client & request
 ├── cli.rs             `lintel <command>` argv -> canonical request line -> reply -> exit code
 ├── msg.rs             State, WorkerMsg, VolCmd, Act, PopupKind, Clock, FocusTimer/TimerPhase, MediaState/PlaybackStatus, Bat/Cpu/Ram/Temp/Backlight/Vol/Toggles
-├── config.rs          Settings & Theme (JSON), Settings::try_load/from_json_str (bad reload keeps running config), font finder, directory inotify hot-reload, mix()
+├── config/            Settings & Theme (split from former config.rs)
+│   ├── mod.rs         BarPos, OsdStyle, Settings (JSON), try_load/from_json_str, font finder
+│   ├── theme.rs       Theme, yami/vesper presets, hex parsing, de_theme, mix()
+│   └── watch.rs       Raw libc directory inotify hot-reload (InotifyWatch)
 ├── weather.rs         Open-Meteo fixed-size snapshot, `curl` worker thread, WMO code mapping
 ├── shot.rs            --shot offline fixture renderer + minimal zero-dep PNG writer
 ├── spawn.rs           command() & detached() clearing inherited SIGTERM/SIGINT mask before exec
@@ -260,9 +269,8 @@ enum WorkerMsg {
 }
 
 enum Act {
-    Popup(PopupKind),
     PopupToggle(PopupKind),
-    VolUp, VolDown, VolMute, VolChip, VolSet(u8), SinkSelect(String),
+    VolMute, VolChip, VolSet(u8), SinkSelect(String),
     CalPrevMonth, CalNextMonth,
     WsGo(i64), WsStep(i8),
     Launch,
@@ -270,8 +278,6 @@ enum Act {
     CaffeineToggle,
     SunsetToggle,
     TimerToggle,
-    TimerReset,
-    TimerStep(i8),
     Cc(CcAct),
     #[cfg(feature = "tray")]
     TrayToggle,
@@ -281,8 +287,6 @@ enum Act {
     TrayMenuClick(i32), TrayMenuSubmenu(i32), TrayMenuBack,
     #[cfg(feature = "mpris")]
     MediaPlayPause, MediaNext, MediaPrev, MediaCyclePlayer,
-    ClosePopup,
-    Quit,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

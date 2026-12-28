@@ -20,7 +20,7 @@ Any change violating these rules is a bug:
 8. **Configure & `exclusive_zone`**: Set `exclusive_zone` before the first `commit()`. Never draw inside `configure`.
 9. **No shell strings & spawn hygiene**: Never spawn `sh -c`; always use `spawn::command(bin).args(...)` or `spawn::detached(&[...])` (never raw `Command::new` directly — `src/main.rs` blocks `SIGTERM`/`SIGINT` before workers start, so children must clear the inherited mask before `exec`). Any subprocess fallback must set `LC_ALL=C` and avoid idle polling.
 10. **Strict resource & feature discipline**:
-    - Glyph cache capped at `<= 1 MB` and `<= 512` glyphs (`src/font.rs`).
+    - Glyph cache capped at `<= 1 MB` and `<= 512` glyphs (`src/font/`).
     - Popups drop `Surf` and `SlotPool` (`memfd` unmap) immediately on close.
     - Idle targets (1080p, no tray session): `Pss <= 8 MB` (`<= 12 MB` with popup), CPU idle `<= 0.05%`, `Threads: 2` (`lintel` + `vol` worker).
     - Keep every supported feature set (`default = ["pulse", "ttf", "tray", "mpris"]`, `--no-default-features`, and `--no-default-features --features mpris|tray`) compiling with **zero warnings** under `-D warnings`.
@@ -47,8 +47,11 @@ src/
 │   └── wayland.rs       Idle-inhibit, compositor, output, layer, xdg_popup, shm & registry handlers
 ├── render.rs            draw_surf(): SlotPool buffer management, partial vs full damage, frame cb, opaque popups
 ├── canvas.rs            Canvas { px: &mut [u8] } software renderer (fill, rect, outline, blit)
-├── font.rs              Built-in 3x5 pixel ASCII font + optional ab_glyph TTF LRU arena
-├── icons.rs             1-bit pixel bitmaps (12x12 Icon1Bit, 7x7 logos, 9x9 WMO weather/12x7 battery/13x7 IME u16 rows)
+├── font/                Built-in 3x5 pixel ASCII font + optional ab_glyph TTF LRU arena
+│   ├── mod.rs           Fonts facade & dispatch (keeps draw_split / draw_text public shims)
+│   ├── pixel3x5.rs      Built-in 3x5 font, SplitAxis/SplitText, draw_split, measure, height
+│   └── ttf.rs           #[cfg(feature = "ttf")] TtfFonts (<= 1 MB / <= 512 glyphs LRU arena)
+├── icons.rs             1-bit pixel bitmaps (12x12 Icon1Bit, 7x7/8x8 logos, 9x9/11x11/13x7/16x13 u16 rows; dead icons pruned, no crate-level dead_code allow)
 ├── layout.rs            Two-pass bar layout, group clamping, DIRTY_* bits, try_partial_redraw()
 ├── zones.rs             Per-surface slot-indexed click/hover hit rects (Vec<(usize, Rect, Act)>)
 ├── popup/               xdg_popup sizing, xdg_positioner, aligned_anchor; one file per panel —
@@ -68,10 +71,16 @@ src/
 │                        25/50/75% notches); auto-hide via osd_timeout_ms
 ├── surface.rs           Surf wrapper (Bar / Popup / Osd), opaque_region, geometry helpers
 ├── input.rs             Pointer motion/press/release/wheel, cursor shape, popup slider drag, Esc
-├── ipc.rs               Control socket: line protocol, `$XDG_RUNTIME_DIR` path, client transport
+├── ipc/                 Control socket (split from former ipc.rs)
+│   ├── mod.rs           Public re-exports
+│   ├── proto.rs         Cmd, actions, USAGE, parse, dispatch, Host & protocol tests
+│   └── transport.rs     `$XDG_RUNTIME_DIR` path, bind, SocketFile, Slots, non-blocking Client & request
 ├── cli.rs               `lintel <command>`: argv -> canonical request line -> reply -> exit code
 ├── msg.rs               State, WorkerMsg/VolCmd, Act, Clock, FocusTimer/TimerPhase, Bat/Cpu/Ram/Temp/Backlight/Vol/Toggles/TrayItem
-├── config.rs            Settings JSON loader (bad reload keeps the running config), hex colors, font finder, raw libc InotifyWatch
+├── config/              Configuration & theme presets (split from former config.rs)
+│   ├── mod.rs           BarPos, OsdStyle, Settings JSON loader (bad reload keeps running config), font finder
+│   ├── theme.rs         Theme, yami/vesper presets, hex parsing, de_theme, mix(), byte conversions
+│   └── watch.rs         Raw libc InotifyWatch (directory watch for atomic rename saves)
 ├── shot.rs              Offline PNG renderer (--shot) + fixture_state() + unit test helper
 ├── spawn.rs             Command wrapper & detached() helper clearing inherited SIGTERM/SIGINT mask before exec
 ├── data/
@@ -117,9 +126,9 @@ src/
 
 ## 3. Visual & Pixel-Grid Conventions (Yami Monochrome)
 
-- **Bar geometry**: `bar_h: 34`, `0px` corners (unless `bar_float: true`), 1px `#3A3634` divider along the inner bar edge, `#0E0E0E` bg, `#191717` panels, `#C4BFBB` text, `#877F7C` dim labels, `#CFC9C4` accent (focused chip, popup highlight, clock time).
+- **Bar geometry**: `bar_h: 34`, `0px` corners (unless `bar_float: true`), 1px `#3A3634` divider along the inner bar edge, `#0E0E0E` bg, `#191717` panels, `#C4BFBB` text, `#877F7C` dim labels, `#CFC9C4` accent (focused chip, active icons, discharging battery, popup/OSD primary ink & highlights, clock time; presets `yami`, `vesper`).
 - **Unified `2×2` pixel block grid**:
-  - Built-in font (`"font": "pixel3x5"`, `"font_px": 14`): `scale = 2` → `10px` tall glyphs (`src/font.rs`). Note `"pixel3x5"` glyphs are case-insensitive ASCII (rendered uppercase).
+  - Built-in font (`"font": "pixel3x5"`, `"font_px": 14`): `scale = 2` → `10px` tall glyphs (`src/font/pixel3x5.rs`). Note `"pixel3x5"` glyphs are case-insensitive ASCII (rendered uppercase).
   - Launcher logos (`src/icons.rs`) come in five shapes, all painted at `scale = 2` through
     `LauncherLogo`: `7×7` `[u8; 7]` marks (`lintel`, `niri`, …) → `14×14px` via
     `draw_icon_7x7_canvas`, the two `8×8` `[u8; 8]` marks — `ICON_AI_CHIP` (`"chip"`, alias `"ai"`)
@@ -141,10 +150,10 @@ src/
     `Playing` frames `theme.accent` with the glyph lit, `Paused` keeps `theme.border`/`theme.dim`.
     The vertical bar reuses the shared `22×22` toggle chip (`draw_toggle_chip`). Collapses to
     `0px` without an active player.
-  - Battery (`bat`/`power`): fixed `48×22` cell — `46×22` body with a 1px frame plus a `2×8` nub — and a `12×6@2x` bitmap is no longer used; the `44×20` inner track fills in whole pixels, so the cell never changes width.
+  - Battery (`bat`/`power`): fixed `48×22` cell — `46×22` body with a 1px frame plus a `2×8` nub — the `44×20` inner track fills in whole pixels, so the cell never changes width. (`ICON_BAT_*` bitmaps were pruned from `src/icons.rs`.)
   - Tray applet icons (`nm-applet`, `blueman`, `fcitx5`): `9×9` / `13×7` bitmaps drawn at `2×` of their `1x` geometry via `draw_bits_scaled` → `18×18px` / `26×14px` (`applet_px` in `src/modules/tray.rs`), matching the native `16×13` IME badges. `2×` still fits the `34px` bar; `APPLET_SZ = 16` is the floor for raster `IconPixmap`s, so the drawer reads as large as the bar chips without outgrowing the caret.
   - `fcitx5` IME badges (`ICON_IME_EN_BOX` = `EN`, `ICON_IME_VI_BOX` = `VI`): `16×13` (`[u16; 13]`) outlined boxes (1px frame, 5×7 letters) drawn natively `1:1` via `draw_bits_canvas` (`AppletBitmap::native`), so the frame stays crisp instead of being resampled.
-  - Battery icons (`ICON_BAT_CRIT`, `ICON_BAT_1`..`4`, `ICON_BAT_CHG`): `12×7` (`[u16; 7]`) at `scale = 2` → `24×14px` via `draw_bits_canvas`; the charging bolt overlays cells and breaks both frame edges instead of sticking out.
+  - Battery icons: pruned (replaced by the inline-fill `48×22` battery bar in `src/modules/bat.rs`).
   - Weather icons (`ICON_WX_CLEAR`, `ICON_WX_CLOUD`, `ICON_WX_RAIN`, `ICON_WX_STORM`, `ICON_WX_NIGHT`): `9×9` (`[u16; 9]`) drawn at `2×` on the pill and hourly columns, `3×` (`27×27px`) in the panel hero tile.
 - **Bitmap bit order**: Rows in `u16` icons (`w` columns wide, `1..=16`) are packed MSB-first: column `c` (`0..w`) tests `(row & (1u16 << (w - 1 - c))) != 0`.
 
@@ -170,7 +179,7 @@ src/
    - Add synthetic demo data in `src/shot.rs::fixture_state` so `--shot` previews the module.
    - `State` derives `Default`: build fixtures as `State { <only the non-default fields>, ..State::default() }`,
      so a new field needs no fixture edit unless a test actually sets it.
-4. If enabled by default, add to `Settings::default()` (`src/config.rs`), `config.example.json`, and `config::tests::deserializes_example_config`.
+4. If enabled by default, add to `Settings::default()` (`src/config/mod.rs`), `config.example.json`, and `config::tests::deserializes_example_config`.
 
 ### Adding or Editing Pixel Icons (`src/icons.rs`)
 
@@ -381,7 +390,7 @@ src/
 - The label is always `"{pct}%"` — no `+` while charging, which is a palette cue only; a vertical bar drops the `%` because the 22px cell cannot fit `100%`.
 - Redraws are already gated on `Bat` equality in `main.rs` (both netlink `power_supply` uevents via `UeventWatch` and the 30s safety-net timer — 2s fallback without netlink — only mark `DIRTY_BAT` when `pct` or `charging` changed).
 
-### Working on the Control Socket (`src/ipc.rs`, `src/cli.rs`)
+### Working on the Control Socket (`src/ipc/`, `src/cli.rs`)
 
 - One line in, one line out over `$XDG_RUNTIME_DIR/lintel-$WAYLAND_DISPLAY.sock` (`LINTEL_SOCKET`
   overrides it; no runtime dir falls back to `/tmp/lintel-<uid>-…sock`, bound `0600`). A stale

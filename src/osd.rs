@@ -308,7 +308,10 @@ fn draw_text_split(fonts: &mut Fonts, cv: &mut Canvas<'_>, spec: &SplitText<'_>)
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::Settings;
+    use crate::{
+        canvas::test_util::{argb_to_rgb as theme_rgb, px_rgb as rgb},
+        config::Settings,
+    };
 
     const ICON_BOX: i32 = 9 * ICON_SCALE;
 
@@ -328,15 +331,6 @@ mod tests {
 
     fn render(style: OsdStyle, view: OsdView) -> (Vec<u8>, i32, i32) {
         render_with_theme(style, view, Settings::default().theme)
-    }
-
-    fn rgb(buf: &[u8], w: i32, x: i32, y: i32) -> [u8; 3] {
-        let i = ((y * w + x) * 4) as usize;
-        [buf[i + 2], buf[i + 1], buf[i]]
-    }
-
-    fn theme_rgb(c: u32) -> [u8; 3] {
-        [((c >> 16) & 0xFF) as u8, ((c >> 8) & 0xFF) as u8, (c & 0xFF) as u8]
     }
 
     fn has(buf: &[u8], w: i32, x0: i32, y0: i32, bw: i32, bh: i32, c: u32) -> bool {
