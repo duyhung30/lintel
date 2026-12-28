@@ -82,8 +82,9 @@ pub struct Theme {
     pub err: u32,
 }
 
-impl Default for Theme {
-    fn default() -> Self {
+impl Theme {
+    /// Default monochrome Yami palette.
+    pub const fn yami() -> Self {
         Self {
             bg: DEFAULT_BG,
             panel: DEFAULT_PANEL,
@@ -96,6 +97,51 @@ impl Default for Theme {
             err: DEFAULT_ERR,
         }
     }
+
+    /// Vesper dark obsidian palette with warm sand/peach accents.
+    pub const fn vesper() -> Self {
+        Self {
+            bg: 0xFF10_1010,
+            panel: 0xFF1B_1B1B,
+            border: 0xFF36_3636,
+            text: 0xFFD6_D6D6,
+            dim: 0xFF84_8484,
+            accent: 0xFFD6_C2B3,
+            ok: 0xFF6A_9FCB,
+            warn: 0xFFFF_C798,
+            err: 0xFFD4_7A7A,
+        }
+    }
+
+    /// Look up a built-in theme preset by name (case-insensitive).
+    pub fn preset(name: &str) -> Option<Self> {
+        if name.eq_ignore_ascii_case("yami") || name.eq_ignore_ascii_case("default") {
+            Some(Self::yami())
+        } else if name.eq_ignore_ascii_case("vesper") {
+            Some(Self::vesper())
+        } else {
+            None
+        }
+    }
+}
+
+impl Default for Theme {
+    fn default() -> Self {
+        Self::yami()
+    }
+}
+
+fn de_theme<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Theme, D::Error> {
+    let val = serde_json::Value::deserialize(deserializer)?;
+    if let Some(name) = val.as_str() {
+        let trimmed = name.trim();
+        if let Some(theme) = Theme::preset(trimmed) {
+            return Ok(theme);
+        }
+        eprintln!("lintel: unknown theme preset '{trimmed}', falling back to default");
+        return Ok(Theme::default());
+    }
+    serde_json::from_value(val).map_err(serde::de::Error::custom)
 }
 
 fn parse_hex_color(raw: &str) -> Option<u32> {
@@ -298,6 +344,7 @@ pub struct Settings {
     pub cc_wifi_tui: Vec<String>,
     /// Terminal command that opens the Bluetooth manager.
     pub cc_bt_tui: Vec<String>,
+    #[serde(deserialize_with = "de_theme")]
     pub theme: Theme,
     pub popup: HashMap<String, String>,
     pub weather: WeatherCfg,
@@ -753,6 +800,22 @@ mod tests {
             Settings::from_json_str(r##"{"theme":{"bg":"bad","accent":"#11223344"}}"##).unwrap();
         assert_eq!(s.theme.bg, DEFAULT_BG);
         assert_eq!(s.theme.accent, 0x4411_2233);
+    }
+
+    #[test]
+    fn theme_presets_and_object_overrides() {
+        let vesper = Settings::from_json_str(r#"{"theme":"vesper"}"#).unwrap();
+        assert_eq!(vesper.theme, Theme::vesper());
+        let vesper_ci = Settings::from_json_str(r#"{"theme":"Vesper"}"#).unwrap();
+        assert_eq!(vesper_ci.theme, Theme::vesper());
+        let yami = Settings::from_json_str(r#"{"theme":"yami"}"#).unwrap();
+        assert_eq!(yami.theme, Theme::default());
+        let unknown = Settings::from_json_str(r#"{"theme":"does-not-exist"}"#).unwrap();
+        assert_eq!(unknown.theme, Theme::default());
+        let custom =
+            Settings::from_json_str(r##"{"theme":{"bg":"bad","accent":"#11223344"}}"##).unwrap();
+        assert_eq!(custom.theme.bg, DEFAULT_BG);
+        assert_eq!(custom.theme.accent, 0x4411_2233);
     }
 
     #[test]
