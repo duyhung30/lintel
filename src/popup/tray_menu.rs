@@ -157,7 +157,7 @@ fn draw_tray_menu_entry(
         cv.scale,
         st.set.pixel_font,
     );
-    let color = if entry.enabled { t.text } else { t.dim };
+    let color = if entry.enabled { t.accent } else { t.dim };
     fonts.draw_text(cv, label.as_str(), label_x, text_y, st.set.font_px, st.set.pixel_font, color);
 
     if !entry.children.is_empty() {

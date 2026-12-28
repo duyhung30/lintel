@@ -53,9 +53,17 @@ pub(super) fn draw_sound_popup(
         mute_r.y + (mute_r.h - line_h) / 2 + ascent,
         st.set.font_px,
         st.set.pixel_font,
-        if st.vol.muted { t.err } else { t.text },
+        if st.vol.muted { t.err } else { t.accent },
     );
     zones.push(0, mute_r, Act::VolMute);
+
+    let vol_col = if st.vol.muted {
+        t.dim
+    } else if st.vol.value > 100 {
+        t.warn
+    } else {
+        t.accent
+    };
 
     // Volume % label
     let mut pct_s = StackStr::<8>::new();
@@ -68,7 +76,7 @@ pub(super) fn draw_sound_popup(
         12 + (24 - line_h) / 2 + ascent,
         st.set.font_px,
         st.set.pixel_font,
-        t.text,
+        vol_col,
     );
 
     // Slider track
@@ -81,18 +89,11 @@ pub(super) fn draw_sound_popup(
     cv.outline(track_r.x, track_r.y, track_r.w, track_r.h, 1, t.border);
     let fill_pct = i32::from(st.vol.value.min(100));
     let fill_w = (track_r.w * fill_pct / 100).max(if fill_pct > 0 { 4 } else { 0 });
-    let fill_col = if st.vol.muted {
-        t.dim
-    } else if st.vol.value > 100 {
-        t.warn
-    } else {
-        t.accent
-    };
     if fill_w > 0 {
-        cv.rect(track_r.x, track_r.y, fill_w, track_r.h, fill_col);
+        cv.rect(track_r.x, track_r.y, fill_w, track_r.h, vol_col);
     }
     let knob_x = (track_r.x + fill_w - 2).clamp(track_r.x, track_r.x + track_r.w - 4);
-    cv.rect(knob_x, track_r.y - 2, 4, track_r.h + 4, t.text);
+    cv.rect(knob_x, track_r.y - 2, 4, track_r.h + 4, t.accent);
     zones.push(0, hit_r, Act::VolSet(st.vol.value));
 
     // Sink list
@@ -143,7 +144,7 @@ pub(super) fn draw_sound_popup(
             row_r.y + (row_r.h - line_h) / 2 + ascent,
             st.set.font_px,
             st.set.pixel_font,
-            if sink.is_default { t.text } else { t.dim },
+            if sink.is_default { t.accent } else { t.dim },
         );
         zones.push(0, row_r, Act::SinkSelect(sink.name.clone()));
         y += SINK_ROW_H;

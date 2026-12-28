@@ -57,7 +57,7 @@ pub fn draw(cv: &mut Canvas<'_>, fonts: &mut Fonts, zones: &mut Zones, st: &Stat
     let pixel = st.set.pixel_font;
 
     let (state_col, header_col) = match media.map(|m| m.status) {
-        Some(PlaybackStatus::Playing) => (t.accent, t.text),
+        Some(PlaybackStatus::Playing) => (t.accent, t.accent),
         Some(PlaybackStatus::Paused) => (t.dim, t.dim),
         _ => (t.err, t.dim),
     };
@@ -74,7 +74,7 @@ pub fn draw(cv: &mut Canvas<'_>, fonts: &mut Fonts, zones: &mut Zones, st: &Stat
         }
 
         let title = fit_label(&m.title, w - 2 * PAD, fonts, px, scale, pixel);
-        fonts.draw_text(cv, title.as_str(), PAD, 30 + ascent, px, pixel, t.text);
+        fonts.draw_text(cv, title.as_str(), PAD, 30 + ascent, px, pixel, t.accent);
         let artist = fit_label(&m.artist, w - 2 * PAD, fonts, px, scale, pixel);
         fonts.draw_text(cv, artist.as_str(), PAD, 44 + ascent, px, pixel, t.dim);
     }
@@ -102,7 +102,7 @@ pub fn draw(cv: &mut Canvas<'_>, fonts: &mut Fonts, zones: &mut Zones, st: &Stat
             8,
             &icons::widen_u8_rows(arts[i]),
             2,
-            if lit { t.accent } else { t.text },
+            t.accent,
         );
         if media.is_some() {
             zones.push(0, Rect { x, y, w: CTRL_BOX, h: CTRL_BOX }, actions[i].clone());

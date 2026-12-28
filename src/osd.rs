@@ -158,7 +158,7 @@ fn draw_inline_fill(
     } else if boosted {
         t.warn
     } else {
-        t.text
+        t.accent
     };
 
     // Light track: `accent` is the theme's brightest neutral, `bg` its darkest ink.
@@ -189,14 +189,16 @@ fn draw_inline_fill(
     draw_text_split(
         fonts,
         cv,
-        value.as_str(),
-        w - VALUE_RIGHT_INSET - vw,
-        ty,
-        font_px,
-        set.pixel_font,
-        split_x,
-        t.bg,
-        fg,
+        &SplitText {
+            text: value.as_str(),
+            x: w - VALUE_RIGHT_INSET - vw,
+            baseline: ty,
+            font_px,
+            pixel_font: set.pixel_font,
+            split_x,
+            left: t.bg,
+            right: fg,
+        },
     );
 }
 
@@ -241,7 +243,7 @@ fn draw_micro_blade(
     } else if boosted {
         t.warn
     } else {
-        t.text
+        t.accent
     };
     let icon = osd_icon(kind, pct, muted);
     icons::draw_icon_9x9_canvas(cv, BLADE_BOX_X, h - sc(26), icon, ICON_SCALE, ico_col);
@@ -271,12 +273,8 @@ fn draw_icon_split(
     }
 }
 
-/// Split text per character: the ink flips at `split_x`, like the battery label on the bar.
-#[allow(clippy::too_many_arguments)]
-fn draw_text_split(
-    fonts: &mut Fonts,
-    cv: &mut Canvas<'_>,
-    text: &str,
+struct SplitText<'a> {
+    text: &'a str,
     x: i32,
     baseline: i32,
     font_px: u32,
@@ -284,18 +282,25 @@ fn draw_text_split(
     split_x: i32,
     left: u32,
     right: u32,
-) {
+}
+
+/// Split text per character: the ink flips at `split_x`, like the battery label on the bar.
+fn draw_text_split(fonts: &mut Fonts, cv: &mut Canvas<'_>, spec: &SplitText<'_>) {
     // Track the font's pen position so the inter-glyph gap survives: `measure_text` returns the
     // ink width, which would glue `72%` together.
     let mut prefix = StackStr::<32>::new();
     let mut buf = [0u8; 4];
     let mut before = 0;
-    for ch in text.chars() {
+    for ch in spec.text.chars() {
         let s = ch.encode_utf8(&mut buf);
         let _ = prefix.write_str(s);
-        let after = fonts.pen_x(prefix.as_str(), font_px, cv.scale, pixel_font);
-        let col = if x + before + (after - before) / 2 < split_x { left } else { right };
-        fonts.draw_text(cv, s, x + before, baseline, font_px, pixel_font, col);
+        let after = fonts.pen_x(prefix.as_str(), spec.font_px, cv.scale, spec.pixel_font);
+        let col = if spec.x + before + (after - before) / 2 < spec.split_x {
+            spec.left
+        } else {
+            spec.right
+        };
+        fonts.draw_text(cv, s, spec.x + before, spec.baseline, spec.font_px, spec.pixel_font, col);
         before = after;
     }
 }
@@ -307,14 +312,22 @@ mod tests {
 
     const ICON_BOX: i32 = 9 * ICON_SCALE;
 
-    fn render(style: OsdStyle, view: OsdView) -> (Vec<u8>, i32, i32) {
+    fn render_with_theme(
+        style: OsdStyle,
+        view: OsdView,
+        theme: crate::config::Theme,
+    ) -> (Vec<u8>, i32, i32) {
         let (w, h) = osd_size(style);
-        let set = Settings { osd_style: style, ..Settings::default() };
+        let set = Settings { osd_style: style, theme, ..Settings::default() };
         let mut fonts = Fonts::new();
         let mut buf = vec![0u8; (w * h * 4) as usize];
         let mut cv = Canvas::new(&mut buf, w, h, 1, true).unwrap();
         draw_osd_view(&mut cv, &mut fonts, &set, view, w, h);
         (buf, w, h)
+    }
+
+    fn render(style: OsdStyle, view: OsdView) -> (Vec<u8>, i32, i32) {
+        render_with_theme(style, view, Settings::default().theme)
     }
 
     fn rgb(buf: &[u8], w: i32, x: i32, y: i32) -> [u8; 3] {
@@ -359,14 +372,16 @@ mod tests {
             draw_text_split(
                 &mut fonts,
                 &mut cv,
-                "11 72%",
-                2,
-                18,
-                14,
-                true,
-                0,
-                0xFFFF_FFFF,
-                0xFFFF_FFFF,
+                &SplitText {
+                    text: "11 72%",
+                    x: 2,
+                    baseline: 18,
+                    font_px: 14,
+                    pixel_font: true,
+                    split_x: 0,
+                    left: 0xFFFF_FFFF,
+                    right: 0xFFFF_FFFF,
+                },
             );
         }
         {
@@ -406,15 +421,15 @@ mod tests {
         assert_eq!(rgb(&buf, w, split, 20), theme_rgb(t.panel));
         assert_eq!(rgb(&buf, w, INLINE_FILL_X, h - 1), theme_rgb(t.border));
         assert_eq!(rgb(&buf, w, 0, 0), theme_rgb(t.border));
-        // Icon sits on the filled side: dark `bg` ink, not the normal `text`.
+        // Icon sits on the filled side: dark `bg` ink, not the normal `accent`.
         assert!(has(&buf, w, INLINE_ICON_X, INLINE_ICON_Y, ICON_BOX, ICON_BOX, t.bg));
         // The pill shows the icon plus the right-aligned value, no label text.
-        assert!(has(&buf, w, w - 90, 0, 80, h, t.text));
+        assert!(has(&buf, w, w - 90, 0, 80, h, t.accent));
         assert!(!has(&buf, w, sc(32), 0, sc(30), h, t.dim), "no VOL/BL label");
 
-        // Low volumes keep the value on the panel in the normal text colour.
+        // Low volumes keep the value on the panel in the accent colour.
         let (low, w, h) = render(OsdStyle::InlineFill, view(OsdKind::Volume, 10, false));
-        assert!(has(&low, w, w - 90, 0, 80, h, t.text));
+        assert!(has(&low, w, w - 90, 0, 80, h, t.accent));
         assert!(buf.as_chunks::<4>().0.iter().all(|px| px[3] == 0xFF), "OSD buffer not opaque");
     }
 
@@ -452,7 +467,7 @@ mod tests {
         // Frame, trough border and the icon at the foot.
         assert_eq!(rgb(&buf, w, 0, 0), theme_rgb(t.border));
         assert_eq!(rgb(&buf, w, BLADE_BOX_X, BLADE_BOX_Y), theme_rgb(t.border));
-        assert!(has(&buf, w, BLADE_BOX_X, h - sc(26), ICON_BOX, ICON_BOX, t.text));
+        assert!(has(&buf, w, BLADE_BOX_X, h - sc(26), ICON_BOX, ICON_BOX, t.accent));
         assert!(buf.as_chunks::<4>().0.iter().all(|px| px[3] == 0xFF), "OSD buffer not opaque");
     }
 
@@ -489,5 +504,21 @@ mod tests {
 
         let (blade, w, h) = render(OsdStyle::MicroBlade, view(OsdKind::Volume, 150, false));
         assert!(has(&blade, w, BLADE_BOX_X, h - sc(26), ICON_BOX, ICON_BOX, t.warn));
+    }
+
+    #[test]
+    fn vesper_theme_uses_accent_not_text_for_normal_osd() {
+        let v = crate::config::Theme::vesper();
+        assert_ne!(v.accent, v.text);
+
+        let (inline, w, h) =
+            render_with_theme(OsdStyle::InlineFill, view(OsdKind::Volume, 20, false), v);
+        assert!(has(&inline, w, w - 90, 0, 80, h, v.accent));
+        assert!(!has(&inline, w, 0, 0, w, h, v.text));
+
+        let (blade, w, h) =
+            render_with_theme(OsdStyle::MicroBlade, view(OsdKind::Volume, 40, false), v);
+        assert!(has(&blade, w, BLADE_BOX_X, h - sc(26), ICON_BOX, ICON_BOX, v.accent));
+        assert!(!has(&blade, w, 0, 0, w, h, v.text));
     }
 }
