@@ -795,15 +795,15 @@ pub const ICON_BL_LOW: [u16; 9] = [
 ];
 
 pub const ICON_BL_MID: [u16; 9] = [
-    0b000010000,
     0b000000000,
+    0b010000010,
     0b000111000,
     0b001000100,
-    0b101000101,
+    0b001000100,
     0b001000100,
     0b000111000,
+    0b010000010,
     0b000000000,
-    0b000010000,
 ];
 
 pub const ICON_BL_HIGH: [u16; 9] = [
@@ -1136,6 +1136,13 @@ mod tests {
             assert!(icon.iter().any(|&row| row != 0));
             assert!(icon.iter().all(|&row| row <= 0b1_1111_1111));
         }
+        assert_eq!(ICON_BL_MID[0], 0);
+        assert_eq!(ICON_BL_MID[8], 0);
+        assert_eq!(ICON_BL_MID[1], 0b010000010);
+        assert_eq!(ICON_BL_MID[7], 0b010000010);
+        assert_eq!(ICON_BL_MID[4], ICON_BL_LOW[4]);
+        assert_ne!(ICON_BL_LOW, ICON_BL_MID);
+        assert_ne!(ICON_BL_MID, ICON_BL_HIGH);
 
         let icons_16x13 = [ICON_IME_EN_BOX, ICON_IME_VI_BOX];
         for icon in icons_16x13 {
