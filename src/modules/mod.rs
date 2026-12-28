@@ -76,6 +76,37 @@ pub trait Module {
     fn draw(ui: &mut Ui<'_, '_>, st: &State, out_name: &str, r: Rect, vertical: bool);
 }
 
+#[cfg(feature = "tray")]
+#[inline]
+pub(crate) fn eq_ci(hay: &str, needle: &str) -> bool {
+    hay.eq_ignore_ascii_case(needle)
+}
+
+#[inline]
+pub(crate) fn starts_with_ci(hay: &str, prefix: &str) -> bool {
+    let hb = hay.as_bytes();
+    let pb = prefix.as_bytes();
+    hb.len() >= pb.len() && hb[..pb.len()].eq_ignore_ascii_case(pb)
+}
+
+#[cfg(feature = "tray")]
+#[inline]
+pub(crate) fn ends_with_ci(hay: &str, suffix: &str) -> bool {
+    let hb = hay.as_bytes();
+    let sb = suffix.as_bytes();
+    hb.len() >= sb.len() && hb[hb.len() - sb.len()..].eq_ignore_ascii_case(sb)
+}
+
+#[inline]
+pub(crate) fn contains_ci(hay: &str, needle: &str) -> bool {
+    let hb = hay.as_bytes();
+    let nb = needle.as_bytes();
+    if nb.is_empty() {
+        return true;
+    }
+    hb.windows(nb.len()).any(|w| w.eq_ignore_ascii_case(nb))
+}
+
 /// Height of the framed bar pills (`weather`, `vol`, `backlight`): the panel is 22px tall, centred
 /// in the module rect, so every framed element on the bar shares one height.
 pub const PILL_H: i32 = 22;
@@ -143,10 +174,7 @@ pub fn draw_toggle_chip(
     ui.cv.rect(bx, by, bw, bh, t.panel);
     ui.cv.outline(bx, by, bw, bh, 1, if on { t.accent } else { t.border });
     // `draw_bits_canvas` reads `u16` rows; the toggle art is `u8`, so widen on the stack.
-    let mut rows = [0u16; TOGGLE_ICON_W as usize];
-    for (dst, src) in rows.iter_mut().zip(icon.iter()) {
-        *dst = u16::from(*src);
-    }
+    let rows = icons::widen_u8_rows(icon);
     let art = i32::from(TOGGLE_ICON_W) * TOGGLE_ICON_SCALE;
     icons::draw_bits_canvas(
         ui.cv,
@@ -226,17 +254,21 @@ pub fn measure_segmented_meter(
     lw + METER_GAP_L + SEG_TOTAL_W + METER_GAP_R + pw
 }
 
-#[allow(clippy::too_many_arguments)]
+pub struct SegmentedMeter<'a> {
+    pub label: &'a str,
+    pub pct_str: &'a str,
+    pub pct: u8,
+    pub active_col: u32,
+}
+
 pub fn draw_segmented_meter(
     ui: &mut Ui<'_, '_>,
     st: &State,
-    label: &str,
-    pct_str: &str,
-    pct: u8,
-    active_col: u32,
+    meter: SegmentedMeter<'_>,
     r: Rect,
     vertical: bool,
 ) {
+    let SegmentedMeter { label, pct_str, pct, active_col } = meter;
     let t = &st.set.theme;
     let (ascent, line_h) = ui.fonts.line_metrics(st.set.font_px, ui.scale, st.set.pixel_font);
 

@@ -137,7 +137,10 @@ impl Module for WeatherMod {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{canvas::Canvas, zones::Zones};
+    use crate::{
+        canvas::{test_util::argb_to_bgra as rgba, Canvas},
+        zones::Zones,
+    };
 
     fn state() -> State {
         State { idle_inhibit: true, ..State::default() }
@@ -265,14 +268,5 @@ mod tests {
         assert_eq!(wx_icon_bitmap(Some(WxIcon::Storm)), &icons::ICON_WX_STORM);
         assert_eq!(wx_icon_bitmap(Some(WxIcon::Night)), &icons::ICON_WX_NIGHT);
         assert_eq!(wx_icon_bitmap(None), &icons::ICON_WX_CLOUD);
-    }
-
-    fn rgba(c: u32) -> [u8; 4] {
-        [
-            (c & 0xFF) as u8,
-            ((c >> 8) & 0xFF) as u8,
-            ((c >> 16) & 0xFF) as u8,
-            ((c >> 24) & 0xFF) as u8,
-        ]
     }
 }

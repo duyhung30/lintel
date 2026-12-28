@@ -166,7 +166,7 @@ impl Module for EqMod {
 mod tests {
     use super::*;
     use crate::{
-        canvas::Canvas,
+        canvas::{test_util::argb_to_bgra as rgba, Canvas},
         config::Settings,
         msg::{Cpu, PopupKind, Ram, Temp},
         zones::Zones,
@@ -181,15 +181,6 @@ mod tests {
             idle_inhibit: true,
             ..State::default()
         }
-    }
-
-    fn rgba(c: u32) -> [u8; 4] {
-        [
-            (c & 0xFF) as u8,
-            ((c >> 8) & 0xFF) as u8,
-            ((c >> 16) & 0xFF) as u8,
-            ((c >> 24) & 0xFF) as u8,
-        ]
     }
 
     fn lum(c: u32) -> u32 {

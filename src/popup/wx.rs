@@ -236,6 +236,7 @@ pub(super) fn draw_wx_popup(cv: &mut Canvas<'_>, fonts: &mut Fonts, st: &State, 
 mod tests {
     use super::*;
     use crate::{
+        canvas::test_util::argb_to_bgra as rgba,
         msg::PopupKind,
         weather::{DailySlot, HourlySlot, WeatherSnapshot, WxIcon},
     };
@@ -274,15 +275,6 @@ mod tests {
 
     fn has_color(cv: &Canvas<'_>, x0: i32, y0: i32, x1: i32, y1: i32, col: [u8; 4]) -> bool {
         (y0..y1).any(|y| (x0..x1).any(|x| cv.pixel_at_phys(x, y) == col))
-    }
-
-    fn rgba(c: u32) -> [u8; 4] {
-        [
-            (c & 0xFF) as u8,
-            ((c >> 8) & 0xFF) as u8,
-            ((c >> 16) & 0xFF) as u8,
-            ((c >> 24) & 0xFF) as u8,
-        ]
     }
 
     #[test]

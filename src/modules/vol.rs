@@ -114,7 +114,13 @@ impl Module for VolMod {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{canvas::Canvas, msg::PopupKind};
+    use crate::{
+        canvas::{
+            test_util::{argb_to_rgb as rgb, px_rgb as px},
+            Canvas,
+        },
+        msg::PopupKind,
+    };
 
     fn mk_vol(value: u8, muted: bool) -> Vol {
         Vol { value, muted, sink: String::new(), sinks: Vec::new() }
@@ -134,15 +140,6 @@ mod tests {
             VolMod::draw(&mut ui, st, "eDP-1", Rect { x: 0, y: 0, w, h }, false);
         }
         (buf, w)
-    }
-
-    fn rgb(argb: u32) -> [u8; 3] {
-        [(argb >> 16) as u8, (argb >> 8) as u8, argb as u8]
-    }
-
-    fn px(buf: &[u8], w: i32, x: i32, y: i32) -> [u8; 3] {
-        let i = ((y * w + x) * 4) as usize;
-        [buf[i + 2], buf[i + 1], buf[i]]
     }
 
     #[test]

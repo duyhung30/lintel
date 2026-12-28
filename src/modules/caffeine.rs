@@ -46,7 +46,15 @@ impl Module for CaffeineMod {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{canvas::Canvas, modules::TOGGLE_PAD, msg::Toggles, zones::Zones};
+    use crate::{
+        canvas::{
+            test_util::{argb_to_rgb as rgb, px_rgb as px},
+            Canvas,
+        },
+        modules::TOGGLE_PAD,
+        msg::Toggles,
+        zones::Zones,
+    };
 
     /// A horizontal bar hands each module the full bar thickness; the chip must centre inside it.
     const BAR_H: i32 = 34;
@@ -72,15 +80,6 @@ mod tests {
             CaffeineMod::draw(&mut ui, st, "eDP-1", Rect { x: 0, y: 0, w, h }, false);
         }
         (buf, w, zones)
-    }
-
-    fn rgb(argb: u32) -> [u8; 3] {
-        [(argb >> 16) as u8, (argb >> 8) as u8, argb as u8]
-    }
-
-    fn px(buf: &[u8], w: i32, x: i32, y: i32) -> [u8; 3] {
-        let i = ((y * w + x) * 4) as usize;
-        [buf[i + 2], buf[i + 1], buf[i]]
     }
 
     fn box_top() -> i32 {

@@ -3,7 +3,7 @@ use std::fmt::Write as _;
 use crate::{
     font::Fonts,
     icons,
-    modules::{Module, StackStr, Ui},
+    modules::{contains_ci, ends_with_ci, eq_ci, starts_with_ci, Module, StackStr, Ui},
     msg::{Act, Rect, State, TrayItem},
 };
 
@@ -200,35 +200,6 @@ fn draw_toggle(ui: &mut Ui<'_, '_>, st: &State, r: Rect, vertical: bool, open: b
     ui.zones.push(ui.slot, r, Act::TrayToggle);
 }
 
-#[inline]
-fn eq_ci(hay: &str, needle: &str) -> bool {
-    hay.eq_ignore_ascii_case(needle)
-}
-
-#[inline]
-fn starts_with_ci(hay: &str, prefix: &str) -> bool {
-    let hb = hay.as_bytes();
-    let pb = prefix.as_bytes();
-    hb.len() >= pb.len() && hb[..pb.len()].eq_ignore_ascii_case(pb)
-}
-
-#[inline]
-fn ends_with_ci(hay: &str, suffix: &str) -> bool {
-    let hb = hay.as_bytes();
-    let sb = suffix.as_bytes();
-    hb.len() >= sb.len() && hb[hb.len() - sb.len()..].eq_ignore_ascii_case(sb)
-}
-
-#[inline]
-fn contains_ci(hay: &str, needle: &str) -> bool {
-    let hb = hay.as_bytes();
-    let nb = needle.as_bytes();
-    if nb.is_empty() {
-        return true;
-    }
-    hb.windows(nb.len()).any(|w| w.eq_ignore_ascii_case(nb))
-}
-
 pub fn pick_applet_icon(item: &TrayItem, st: &State) -> Option<(AppletBitmap, u32)> {
     let t = &st.set.theme;
     let id = item.id.as_str();
@@ -337,7 +308,13 @@ fn draw_tray_item(ui: &mut Ui<'_, '_>, st: &State, item: &TrayItem, r: Rect) {
         if bmp.native {
             icons::draw_bits_canvas(ui.cv, ix, iy, bmp.w, bmp.rows, 1, color);
         } else {
-            icons::draw_bits_scaled(ui.cv, ix, iy, bmp.w, bmp.rows, bw, bh, color);
+            icons::draw_bits_scaled(
+                ui.cv,
+                ix,
+                iy,
+                icons::ScaledBitmap { w: bmp.w, rows: bmp.rows, tw: bw, th: bh },
+                color,
+            );
         }
         return;
     }
@@ -345,13 +322,8 @@ fn draw_tray_item(ui: &mut Ui<'_, '_>, st: &State, item: &TrayItem, r: Rect) {
     if item.icon_w > 0 && item.icon_h > 0 && !item.icon_argb.is_empty() {
         let dst_sz = APPLET_SZ;
         ui.cv.blit_argb_scaled(
-            r.x + (r.w - dst_sz) / 2,
-            r.y + (r.h - dst_sz) / 2,
-            dst_sz,
-            dst_sz,
-            item.icon_w,
-            item.icon_h,
-            &item.icon_argb,
+            Rect { x: r.x + (r.w - dst_sz) / 2, y: r.y + (r.h - dst_sz) / 2, w: dst_sz, h: dst_sz },
+            crate::canvas::ArgbPixmap { w: item.icon_w, h: item.icon_h, data: &item.icon_argb },
         );
         return;
     }
@@ -384,7 +356,13 @@ fn draw_tray_item(ui: &mut Ui<'_, '_>, st: &State, item: &TrayItem, r: Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{canvas::Canvas, zones::Zones};
+    use crate::{
+        canvas::{
+            test_util::{argb_to_rgb as rgb, px_rgb as px},
+            Canvas,
+        },
+        zones::Zones,
+    };
 
     fn mk_item(id: &str, title: &str, icon_name: &str) -> TrayItem {
         TrayItem {
@@ -604,15 +582,6 @@ mod tests {
     /// Lit pixels per row of the caret, top to bottom.
     fn row_widths(buf: &[u8], w: i32, h: i32, bg: [u8; 3]) -> Vec<usize> {
         (0..h).map(|y| (0..w).filter(|&x| px(buf, w, x, y) != bg).count()).collect()
-    }
-
-    fn px(buf: &[u8], w: i32, x: i32, y: i32) -> [u8; 3] {
-        let i = ((y * w + x) * 4) as usize;
-        [buf[i + 2], buf[i + 1], buf[i]]
-    }
-
-    fn rgb(argb: u32) -> [u8; 3] {
-        [(argb >> 16) as u8, (argb >> 8) as u8, argb as u8]
     }
 
     #[test]

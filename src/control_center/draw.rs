@@ -7,7 +7,10 @@ use crate::{
     canvas::Canvas,
     font::{self, Fonts, SplitAxis},
     icons,
-    modules::{backlight::pick_bl_icon, bat::bat_palette, vol::pick_vol_icon, StackStr},
+    modules::{
+        backlight::pick_bl_icon, bat::bat_palette, contains_ci, starts_with_ci, vol::pick_vol_icon,
+        StackStr,
+    },
     msg::{Act, Bat, Rect, State},
     zones::Zones,
 };
@@ -229,27 +232,14 @@ fn uptime_label(uptime_s: u32) -> StackStr<12> {
     s
 }
 
-fn contains_ci(haystack: &str, needle: &[u8]) -> bool {
-    if needle.is_empty() {
-        return true;
-    }
-    haystack.as_bytes().windows(needle.len()).any(|w| w.eq_ignore_ascii_case(needle))
-}
-
-fn starts_with_ci(haystack: &str, needle: &[u8]) -> bool {
-    haystack.as_bytes().get(..needle.len()).is_some_and(|p| p.eq_ignore_ascii_case(needle))
-}
-
 /// `SPK` / `BT` / `HDMI` / `USB` badge for the current default sink.
 pub fn sink_label(name: &str) -> &'static str {
-    if contains_ci(name, b"bluez")
-        || contains_ci(name, b"bluetooth")
-        || starts_with_ci(name, b"blue")
+    if contains_ci(name, "bluez") || contains_ci(name, "bluetooth") || starts_with_ci(name, "blue")
     {
         "BT"
-    } else if contains_ci(name, b"hdmi") {
+    } else if contains_ci(name, "hdmi") {
         "HDMI"
-    } else if contains_ci(name, b"usb") {
+    } else if contains_ci(name, "usb") {
         "USB"
     } else {
         "SPK"
@@ -326,10 +316,7 @@ fn draw_tile(cv: &mut Canvas<'_>, fonts: &mut Fonts, st: &State, r: Rect, tile: 
             icons::draw_icon_9x9_canvas(cv, r.x + TOG_ART_X, art_y + 1, rows, 2, ink);
         }
         Art::Bits8(rows) => {
-            let mut wide = [0u16; 8];
-            for (dst, src) in wide.iter_mut().zip(rows.iter()) {
-                *dst = u16::from(*src);
-            }
+            let wide = icons::widen_u8_rows(rows);
             icons::draw_bits_canvas(cv, r.x + TOG_ART_X, art_y + 1, 8, &wide, 2, ink);
         }
     }
@@ -604,10 +591,7 @@ fn draw_media(
         cv.outline(r.x, r.y, r.w, r.h, 1, t.border);
         let art = 16;
         // `draw_bits_canvas` reads `u16` rows; the transport glyphs are `u8` like the toggles.
-        let mut rows = [0u16; 8];
-        for (dst, src) in rows.iter_mut().zip(glyphs[i].iter()) {
-            *dst = u16::from(*src);
-        }
+        let rows = icons::widen_u8_rows(glyphs[i]);
         icons::draw_bits_canvas(
             cv,
             r.x + (r.w - art) / 2,
@@ -669,7 +653,7 @@ fn draw_footer(cv: &mut Canvas<'_>, fonts: &mut Fonts, st: &State, zones: &mut Z
 mod tests {
     use super::super::demo;
     use super::*;
-    use crate::msg::PopupKind;
+    use crate::{canvas::test_util::argb_to_bgra as rgba, msg::PopupKind};
 
     fn state(cc: CcData) -> State {
         let mut st = State {
@@ -704,15 +688,6 @@ mod tests {
             draw(&mut cv, &mut fonts, &mut zones, st);
         }
         (buf, zones)
-    }
-
-    fn rgba(c: u32) -> [u8; 4] {
-        [
-            (c & 0xFF) as u8,
-            ((c >> 8) & 0xFF) as u8,
-            ((c >> 16) & 0xFF) as u8,
-            ((c >> 24) & 0xFF) as u8,
-        ]
     }
 
     fn pixel(buf: &[u8], x: i32, y: i32) -> [u8; 4] {

@@ -154,7 +154,7 @@ impl Module for ClockMod {
 mod tests {
     use super::*;
     use crate::{
-        canvas::Canvas,
+        canvas::{test_util::argb_to_bgra as rgba, Canvas},
         msg::{Act, Clock, PopupKind, State},
         zones::Zones,
     };
@@ -165,15 +165,6 @@ mod tests {
             idle_inhibit: true,
             ..State::default()
         }
-    }
-
-    fn rgba(c: u32) -> [u8; 4] {
-        [
-            (c & 0xFF) as u8,
-            ((c >> 8) & 0xFF) as u8,
-            ((c >> 16) & 0xFF) as u8,
-            ((c >> 24) & 0xFF) as u8,
-        ]
     }
 
     fn frame_pixel(st: &State) -> [u8; 4] {

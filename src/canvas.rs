@@ -29,7 +29,6 @@ impl<'a> Canvas<'a> {
         self.px.fill(px);
     }
 
-    #[allow(dead_code)]
     pub fn clear_rect(&mut self, lx: i32, ly: i32, lw: i32, lh: i32, argb: u32) {
         if lw <= 0 || lh <= 0 {
             return;
@@ -60,7 +59,6 @@ impl<'a> Canvas<'a> {
         self.rect_phys(x0, y0, x1, y1, argb);
     }
 
-    #[allow(dead_code)]
     pub fn outline(&mut self, lx: i32, ly: i32, lw: i32, lh: i32, thickness: i32, argb: u32) {
         if lw <= 0 || lh <= 0 || thickness <= 0 {
             return;
@@ -220,17 +218,9 @@ impl<'a> Canvas<'a> {
     }
 
     #[cfg(feature = "tray")]
-    #[allow(clippy::too_many_arguments)]
-    pub fn blit_argb_scaled(
-        &mut self,
-        lx: i32,
-        ly: i32,
-        dst_w: i32,
-        dst_h: i32,
-        src_w: u16,
-        src_h: u16,
-        argb_native: &[u8],
-    ) {
+    pub fn blit_argb_scaled(&mut self, dst: crate::msg::Rect, src: ArgbPixmap<'_>) {
+        let crate::msg::Rect { x: lx, y: ly, w: dst_w, h: dst_h } = dst;
+        let ArgbPixmap { w: src_w, h: src_h, data: argb_native } = src;
         if dst_w <= 0 || dst_h <= 0 || src_w == 0 || src_h == 0 {
             return;
         }
@@ -294,6 +284,34 @@ impl<'a> Canvas<'a> {
     }
 }
 
+#[cfg(feature = "tray")]
+pub struct ArgbPixmap<'a> {
+    pub w: u16,
+    pub h: u16,
+    pub data: &'a [u8],
+}
+
+#[cfg(test)]
+pub mod test_util {
+    pub fn px_rgb(buf: &[u8], w: i32, x: i32, y: i32) -> [u8; 3] {
+        let i = ((y * w + x) * 4) as usize;
+        [buf[i + 2], buf[i + 1], buf[i]]
+    }
+
+    pub fn argb_to_rgb(c: u32) -> [u8; 3] {
+        [(c >> 16) as u8, (c >> 8) as u8, c as u8]
+    }
+
+    pub fn argb_to_bgra(c: u32) -> [u8; 4] {
+        [
+            (c & 0xFF) as u8,
+            ((c >> 8) & 0xFF) as u8,
+            ((c >> 16) & 0xFF) as u8,
+            ((c >> 24) & 0xFF) as u8,
+        ]
+    }
+}
+
 #[inline]
 fn blend_pixel(dst: [u8; 4], argb: u32, mask_alpha: u8, opaque: bool) -> [u8; 4] {
     let fg_a = (argb >> 24) & 0xFF;
@@ -351,7 +369,10 @@ mod tests {
         cv.fill(0xFF00_0000);
         // Native ARGB32 cyan: memory bytes B=1, G=252, R=252, A=252. Reading byte 0 as alpha
         // (the old big-endian assumption) left the icon invisible.
-        cv.blit_argb_scaled(0, 0, 1, 1, 1, 1, &[1, 252, 252, 252]);
+        cv.blit_argb_scaled(
+            crate::msg::Rect { x: 0, y: 0, w: 1, h: 1 },
+            ArgbPixmap { w: 1, h: 1, data: &[1, 252, 252, 252] },
+        );
         let px = cv.pixel_at_phys(0, 0);
         assert_eq!(px[3], 255);
         assert!(px[0] <= 3, "blue channel: {px:?}");

@@ -3,7 +3,8 @@ use std::fmt::Write as _;
 use crate::{
     font::Fonts,
     modules::{
-        draw_segmented_meter, measure_segmented_meter, popup_action_for, Module, StackStr, Ui,
+        draw_segmented_meter, measure_segmented_meter, popup_action_for, Module, SegmentedMeter,
+        StackStr, Ui,
     },
     msg::{Rect, State},
 };
@@ -43,6 +44,12 @@ impl Module for CpuMod {
             t.accent
         };
         let s = format_cpu(cpu.pct);
-        draw_segmented_meter(ui, st, "CPU", s.as_str(), cpu.pct, active_col, r, vertical);
+        draw_segmented_meter(
+            ui,
+            st,
+            SegmentedMeter { label: "CPU", pct_str: s.as_str(), pct: cpu.pct, active_col },
+            r,
+            vertical,
+        );
     }
 }

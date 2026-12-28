@@ -231,7 +231,14 @@ impl Module for PowerMod {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{canvas::Canvas, modules::Ui, zones::Zones};
+    use crate::{
+        canvas::{
+            test_util::{argb_to_rgb as rgb, px_rgb as px},
+            Canvas,
+        },
+        modules::Ui,
+        zones::Zones,
+    };
 
     fn state(bat: Bat) -> State {
         State { bat: Some(bat), idle_inhibit: true, ..State::default() }
@@ -250,15 +257,6 @@ mod tests {
         let mut ui = Ui { cv: &mut cv, fonts: &mut fonts, zones: &mut zones, slot: 0, scale: 1 };
         draw_bat(&mut ui, st, r, vertical, BatMod::ID);
         (buf, w, h)
-    }
-
-    fn px(buf: &[u8], w: i32, x: i32, y: i32) -> [u8; 3] {
-        let i = ((y * w + x) * 4) as usize;
-        [buf[i + 2], buf[i + 1], buf[i]]
-    }
-
-    fn rgb(argb: u32) -> [u8; 3] {
-        [(argb >> 16) as u8, (argb >> 8) as u8, argb as u8]
     }
 
     /// Count pixels of `want` colour inside a rectangle.

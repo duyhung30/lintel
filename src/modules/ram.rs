@@ -3,7 +3,8 @@ use std::fmt::Write as _;
 use crate::{
     font::Fonts,
     modules::{
-        draw_segmented_meter, measure_segmented_meter, popup_action_for, Module, StackStr, Ui,
+        draw_segmented_meter, measure_segmented_meter, popup_action_for, Module, SegmentedMeter,
+        StackStr, Ui,
     },
     msg::{Rect, State},
 };
@@ -43,6 +44,12 @@ impl Module for RamMod {
         } else {
             t.accent
         };
-        draw_segmented_meter(ui, st, "RAM", pct_s.as_str(), ram.pct, active_col, r, vertical);
+        draw_segmented_meter(
+            ui,
+            st,
+            SegmentedMeter { label: "RAM", pct_str: pct_s.as_str(), pct: ram.pct, active_col },
+            r,
+            vertical,
+        );
     }
 }

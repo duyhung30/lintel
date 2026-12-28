@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 #[derive(Debug, Clone, Copy)]
 pub struct Icon1Bit {
     pub w: u8,
@@ -16,234 +14,6 @@ impl Icon1Bit {
         ((row >> (self.w - 1 - x)) & 1) != 0
     }
 }
-
-pub const VOL_MUTE: Icon1Bit = Icon1Bit {
-    w: 12,
-    h: 12,
-    rows: &[
-        0b0000_0000_0000,
-        0b0000_1000_0000,
-        0b0001_1000_0000,
-        0b0011_1000_0000,
-        0b1111_1001_0010,
-        0b1111_1000_1100,
-        0b1111_1000_1100,
-        0b1111_1001_0010,
-        0b0011_1000_0000,
-        0b0001_1000_0000,
-        0b0000_1000_0000,
-        0b0000_0000_0000,
-    ],
-};
-
-pub const VOL_LOW: Icon1Bit = Icon1Bit {
-    w: 12,
-    h: 12,
-    rows: &[
-        0b0000_0000_0000,
-        0b0000_1000_0000,
-        0b0001_1000_0000,
-        0b0011_1000_0000,
-        0b1111_1010_0000,
-        0b1111_1001_0000,
-        0b1111_1001_0000,
-        0b1111_1010_0000,
-        0b0011_1000_0000,
-        0b0001_1000_0000,
-        0b0000_1000_0000,
-        0b0000_0000_0000,
-    ],
-};
-
-pub const VOL_MED: Icon1Bit = Icon1Bit {
-    w: 12,
-    h: 12,
-    rows: &[
-        0b0000_0000_0000,
-        0b0000_1000_0000,
-        0b0001_1000_0000,
-        0b0011_1001_0000,
-        0b1111_1000_1000,
-        0b1111_1000_1000,
-        0b1111_1000_1000,
-        0b1111_1000_1000,
-        0b0011_1001_0000,
-        0b0001_1000_0000,
-        0b0000_1000_0000,
-        0b0000_0000_0000,
-    ],
-};
-
-pub const VOL_HIGH: Icon1Bit = Icon1Bit {
-    w: 12,
-    h: 12,
-    rows: &[
-        0b0000_0000_0000,
-        0b0000_1000_0000,
-        0b0001_1000_0100,
-        0b0011_1000_0010,
-        0b1111_1010_0010,
-        0b1111_1001_0001,
-        0b1111_1001_0001,
-        0b1111_1010_0010,
-        0b0011_1000_0010,
-        0b0001_1000_0100,
-        0b0000_1000_0000,
-        0b0000_0000_0000,
-    ],
-};
-
-pub const BAT_EMPTY: Icon1Bit = Icon1Bit {
-    w: 12,
-    h: 12,
-    rows: &[
-        0b0000_0000_0000,
-        0b0000_0000_0000,
-        0b0000_0000_0000,
-        0b0111_1111_1100,
-        0b0100_0000_0110,
-        0b0100_0000_0110,
-        0b0100_0000_0110,
-        0b0100_0000_0110,
-        0b0111_1111_1100,
-        0b0000_0000_0000,
-        0b0000_0000_0000,
-        0b0000_0000_0000,
-    ],
-};
-
-pub const BAT_LOW: Icon1Bit = Icon1Bit {
-    w: 12,
-    h: 12,
-    rows: &[
-        0b0000_0000_0000,
-        0b0000_0000_0000,
-        0b0000_0000_0000,
-        0b0111_1111_1100,
-        0b0111_0000_0110,
-        0b0111_0000_0110,
-        0b0111_0000_0110,
-        0b0111_0000_0110,
-        0b0111_1111_1100,
-        0b0000_0000_0000,
-        0b0000_0000_0000,
-        0b0000_0000_0000,
-    ],
-};
-
-pub const BAT_MED: Icon1Bit = Icon1Bit {
-    w: 12,
-    h: 12,
-    rows: &[
-        0b0000_0000_0000,
-        0b0000_0000_0000,
-        0b0000_0000_0000,
-        0b0111_1111_1100,
-        0b0111_1100_0110,
-        0b0111_1100_0110,
-        0b0111_1100_0110,
-        0b0111_1100_0110,
-        0b0111_1111_1100,
-        0b0000_0000_0000,
-        0b0000_0000_0000,
-        0b0000_0000_0000,
-    ],
-};
-
-pub const BAT_FULL: Icon1Bit = Icon1Bit {
-    w: 12,
-    h: 12,
-    rows: &[
-        0b0000_0000_0000,
-        0b0000_0000_0000,
-        0b0000_0000_0000,
-        0b0111_1111_1100,
-        0b0111_1111_1110,
-        0b0111_1111_1110,
-        0b0111_1111_1110,
-        0b0111_1111_1110,
-        0b0111_1111_1100,
-        0b0000_0000_0000,
-        0b0000_0000_0000,
-        0b0000_0000_0000,
-    ],
-};
-
-pub const BAT_CHARGING: Icon1Bit = Icon1Bit {
-    w: 12,
-    h: 12,
-    rows: &[
-        0b0000_0000_0000,
-        0b0000_0010_0000,
-        0b0000_0110_0000,
-        0b0111_1111_1100,
-        0b0100_1110_0110,
-        0b0101_1111_0110,
-        0b0100_0111_0110,
-        0b0100_0110_0110,
-        0b0111_1111_1100,
-        0b0000_0100_0000,
-        0b0000_0000_0000,
-        0b0000_0000_0000,
-    ],
-};
-
-pub const CPU: Icon1Bit = Icon1Bit {
-    w: 12,
-    h: 12,
-    rows: &[
-        0b0010_1010_1000,
-        0b0010_1010_1000,
-        0b0011_1111_1100,
-        0b1110_0000_0111,
-        0b0010_0110_0100,
-        0b1110_0110_0111,
-        0b0010_0110_0100,
-        0b1110_0110_0111,
-        0b0010_0000_0100,
-        0b0011_1111_1100,
-        0b0010_1010_1000,
-        0b0010_1010_1000,
-    ],
-};
-
-pub const CLOCK: Icon1Bit = Icon1Bit {
-    w: 12,
-    h: 12,
-    rows: &[
-        0b0001_1111_1000,
-        0b0011_0000_1100,
-        0b0110_0100_0110,
-        0b1100_0100_0011,
-        0b1100_0100_0011,
-        0b1100_0111_1011,
-        0b1100_0000_0011,
-        0b1100_0000_0011,
-        0b1100_0000_0011,
-        0b0110_0000_0110,
-        0b0011_0000_1100,
-        0b0001_1111_1000,
-    ],
-};
-
-pub const CALENDAR: Icon1Bit = Icon1Bit {
-    w: 12,
-    h: 12,
-    rows: &[
-        0b0010_0000_0100,
-        0b0111_1111_1110,
-        0b1111_1111_1111,
-        0b1111_1111_1111,
-        0b1100_0000_0011,
-        0b1101_1011_0111,
-        0b1100_0000_0011,
-        0b1101_1011_0111,
-        0b1100_0000_0011,
-        0b1101_1011_0111,
-        0b1100_0000_0011,
-        0b1111_1111_1111,
-    ],
-};
 
 pub const CHEVRON_LEFT: Icon1Bit = Icon1Bit {
     w: 12,
@@ -302,62 +72,6 @@ pub const SINK_CHECK: Icon1Bit = Icon1Bit {
     ],
 };
 
-pub const LAUNCHER_GRID: Icon1Bit = Icon1Bit {
-    w: 12,
-    h: 12,
-    rows: &[
-        0b0000_0000_0000,
-        0b0000_0000_0000,
-        0b0011_1001_1100,
-        0b0011_1001_1100,
-        0b0011_1001_1100,
-        0b0000_0000_0000,
-        0b0000_0000_0000,
-        0b0011_1001_1100,
-        0b0011_1001_1100,
-        0b0011_1001_1100,
-        0b0000_0000_0000,
-        0b0000_0000_0000,
-    ],
-};
-
-pub const BRIGHTNESS: Icon1Bit = Icon1Bit {
-    w: 11,
-    h: 11,
-    rows: &[
-        0b000_0010_0000,
-        0b000_0010_0000,
-        0b001_0000_0100,
-        0b000_0111_0000,
-        0b000_1000_1000,
-        0b110_1000_1011,
-        0b000_1000_1000,
-        0b000_0111_0000,
-        0b001_0000_0100,
-        0b000_0010_0000,
-        0b000_0010_0000,
-    ],
-};
-
-pub const POWER: Icon1Bit = Icon1Bit {
-    w: 12,
-    h: 12,
-    rows: &[
-        0b0000_0110_0000,
-        0b0000_0110_0000,
-        0b0000_0110_0000,
-        0b0010_0110_0100,
-        0b0110_0110_0110,
-        0b1100_0110_0011,
-        0b1100_0000_0011,
-        0b1100_0000_0011,
-        0b0110_0000_0110,
-        0b0011_1111_1100,
-        0b0000_1111_0000,
-        0b0000_0000_0000,
-    ],
-};
-
 pub const LOGO_NIRI: [u8; 7] =
     [0b0011100, 0b1011101, 0b1011101, 0b1011101, 0b1011101, 0b1011101, 0b0011100];
 pub const LOGO_CACHY: [u8; 7] =
@@ -375,16 +89,20 @@ pub const LOGO_RETICLE: [u8; 7] =
 ///
 /// `OPEN`/`CLOSE` name the action a click performs, matching the previous
 /// `<` / `>` glyphs: collapsed shows ◀ ("open"), expanded shows ▶ ("close").
+#[cfg(feature = "tray")]
 pub const ICON_TRAY_OPEN_SOLID: [u16; 8] = [
     0b00000100, 0b00001100, 0b00011100, 0b00111100, 0b00111100, 0b00011100, 0b00001100, 0b00000100,
 ];
+#[cfg(feature = "tray")]
 pub const ICON_TRAY_CLOSE_SOLID: [u16; 8] = [
     0b00100000, 0b00110000, 0b00111000, 0b00111100, 0b00111100, 0b00111000, 0b00110000, 0b00100000,
 ];
 /// `ICON_TRAY_OPEN_SOLID` rotated 90° clockwise, for vertical bars.
+#[cfg(feature = "tray")]
 pub const ICON_TRAY_UP_SOLID: [u16; 8] = [
     0b00000000, 0b00000000, 0b00011000, 0b00111100, 0b01111110, 0b11111111, 0b00000000, 0b00000000,
 ];
+#[cfg(feature = "tray")]
 pub const ICON_TRAY_DOWN_SOLID: [u16; 8] = [
     0b00000000, 0b00000000, 0b11111111, 0b01111110, 0b00111100, 0b00011000, 0b00000000, 0b00000000,
 ];
@@ -502,38 +220,6 @@ pub fn launcher_logo(name: &str) -> LauncherLogo {
     }
 }
 
-#[allow(dead_code, clippy::too_many_arguments)]
-pub fn draw_icon_7x7(
-    px: &mut [u32],
-    bw: i32,
-    bh: i32,
-    x: i32,
-    y: i32,
-    icon: &[u8; 7],
-    s: i32,
-    color: u32,
-) {
-    if s <= 0 || bw <= 0 || bh <= 0 || px.len() < (bw as usize) * (bh as usize) {
-        return;
-    }
-    for (r, &bits) in icon.iter().enumerate() {
-        for c in 0..7 {
-            if (bits & (0b1000000 >> c)) != 0 {
-                let x0 = (x + c * s).max(0);
-                let x1 = (x + (c + 1) * s).min(bw);
-                let y0 = (y + r as i32 * s).max(0);
-                let y1 = (y + (r as i32 + 1) * s).min(bh);
-                if x0 < x1 && y0 < y1 {
-                    for py in y0..y1 {
-                        let off = py as usize * bw as usize;
-                        px[off + x0 as usize..off + x1 as usize].fill(color);
-                    }
-                }
-            }
-        }
-    }
-}
-
 pub fn draw_icon_7x7_canvas(
     cv: &mut crate::canvas::Canvas<'_>,
     lx: i32,
@@ -566,6 +252,7 @@ pub const ICON_WIFI: [u16; 9] = [
     0b000000000,
 ];
 
+#[cfg(feature = "tray")]
 pub const ICON_ETH: [u16; 9] = [
     0b000111000,
     0b000101000,
@@ -590,30 +277,6 @@ pub const ICON_WIFI_OFF: [u16; 9] = [
     0b000000000,
 ];
 
-pub const ICON_IME_KBD: [u16; 9] = [
-    0b000000000,
-    0b111111111,
-    0b101010101,
-    0b100000001,
-    0b101010101,
-    0b100000001,
-    0b101111101,
-    0b111111111,
-    0b000000000,
-];
-
-pub const ICON_IME_GLOBE: [u16; 9] = [
-    0b001111100,
-    0b010101010,
-    0b101000101,
-    0b101000101,
-    0b111111111,
-    0b101000101,
-    0b101000101,
-    0b010101010,
-    0b001111100,
-];
-
 pub const ICON_BT_ON: [u16; 9] = [
     0b000010000,
     0b000011000,
@@ -626,6 +289,7 @@ pub const ICON_BT_ON: [u16; 9] = [
     0b000010000,
 ];
 
+#[cfg(feature = "tray")]
 pub const ICON_BT_CONN: [u16; 9] = [
     0b000010000,
     0b000011000,
@@ -650,7 +314,6 @@ pub const ICON_BT_OFF: [u16; 9] = [
     0b000010000,
 ];
 
-#[allow(dead_code)]
 pub fn draw_bits_canvas(
     cv: &mut crate::canvas::Canvas<'_>,
     lx: i32,
@@ -672,19 +335,25 @@ pub fn draw_bits_canvas(
     }
 }
 
+#[cfg(feature = "tray")]
+pub struct ScaledBitmap<'a> {
+    pub w: u8,
+    pub rows: &'a [u16],
+    pub tw: i32,
+    pub th: i32,
+}
+
 /// Nearest-neighbour blit of a 1-bit bitmap into a `tw x th` box, so art can be drawn at a
 /// non-integer scale of the `2x` block grid. Every destination pixel is one logical pixel.
-#[allow(clippy::too_many_arguments)]
+#[cfg(feature = "tray")]
 pub fn draw_bits_scaled(
     cv: &mut crate::canvas::Canvas<'_>,
     lx: i32,
     ly: i32,
-    w: u8,
-    rows: &[u16],
-    tw: i32,
-    th: i32,
+    bmp: ScaledBitmap<'_>,
     argb: u32,
 ) {
+    let ScaledBitmap { w, rows, tw, th } = bmp;
     if w == 0 || w > 16 || rows.is_empty() || tw <= 0 || th <= 0 {
         return;
     }
@@ -702,6 +371,7 @@ pub fn draw_bits_scaled(
 }
 
 /// English IME badge: `EN` inside an outlined box (`16x13`).
+#[cfg(feature = "tray")]
 pub const ICON_IME_EN_BOX: [u16; 13] = [
     0b0111111111111110,
     0b1000000000000001,
@@ -719,6 +389,7 @@ pub const ICON_IME_EN_BOX: [u16; 13] = [
 ];
 
 /// Vietnamese IME badge: `VI` inside an outlined box (`16x13`).
+#[cfg(feature = "tray")]
 pub const ICON_IME_VI_BOX: [u16; 13] = [
     0b0111111111111110,
     0b1000000000000001,
@@ -929,93 +600,13 @@ pub const ICON_MEDIA_NEXT: [u8; 8] = [
     0b00000001, 0b00010001, 0b00110001, 0b01110001, 0b01110001, 0b00110001, 0b00010001, 0b00000001,
 ];
 
-pub const ICON_BAT_CRIT: [u16; 7] = [
-    0b011111111100,
-    0b100000000010,
-    0b100001000011,
-    0b100001000011,
-    0b100000000011,
-    0b100001000010,
-    0b011111111100,
-];
-
-pub const ICON_BAT_1: [u16; 7] = [
-    0b011111111100,
-    0b100000000010,
-    0b101000000011,
-    0b101000000011,
-    0b101000000011,
-    0b100000000010,
-    0b011111111100,
-];
-
-pub const ICON_BAT_2: [u16; 7] = [
-    0b011111111100,
-    0b100000000010,
-    0b101010000011,
-    0b101010000011,
-    0b101010000011,
-    0b100000000010,
-    0b011111111100,
-];
-
-pub const ICON_BAT_3: [u16; 7] = [
-    0b011111111100,
-    0b100000000010,
-    0b101010100011,
-    0b101010100011,
-    0b101010100011,
-    0b100000000010,
-    0b011111111100,
-];
-
-pub const ICON_BAT_4: [u16; 7] = [
-    0b011111111100,
-    0b100000000010,
-    0b101010101011,
-    0b101010101011,
-    0b101010101011,
-    0b100000000010,
-    0b011111111100,
-];
-
-// Charging: the bolt overlays the cell and breaks both frame edges.
-pub const ICON_BAT_CHG: [u16; 7] = [
-    0b011100101100,
-    0b100001100010,
-    0b100011100011,
-    0b100011110011,
-    0b100001110011,
-    0b100001100010,
-    0b011101001100,
-];
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn all_icons_valid_and_non_empty() {
-        let icons = [
-            VOL_MUTE,
-            VOL_LOW,
-            VOL_MED,
-            VOL_HIGH,
-            BAT_EMPTY,
-            BAT_LOW,
-            BAT_MED,
-            BAT_FULL,
-            BAT_CHARGING,
-            CPU,
-            CLOCK,
-            CALENDAR,
-            CHEVRON_LEFT,
-            CHEVRON_RIGHT,
-            SINK_CHECK,
-            LAUNCHER_GRID,
-            BRIGHTNESS,
-            POWER,
-        ];
+        let icons = [CHEVRON_LEFT, CHEVRON_RIGHT, SINK_CHECK];
         for icon in icons {
             assert!(icon.w > 0 && icon.w <= 16);
             assert!(icon.h > 0);
@@ -1089,31 +680,29 @@ mod tests {
         assert!(widened.iter().all(|&r| r < (1u16 << 8)));
         assert_eq!(widened[1], u16::from(ICON_AI_CHIP[1]));
 
-        let mut buf = vec![0u32; 20 * 20];
-        draw_icon_7x7(&mut buf, 20, 20, 3, 3, &LOGO_LINTEL, 2, 0xFFFF_FFFF);
-        assert!(buf.contains(&0xFFFF_FFFF));
+        let mut buf = vec![0u8; 20 * 20 * 4];
+        let mut cv = crate::canvas::Canvas::new(&mut buf, 20, 20, 1, true).unwrap();
+        cv.fill(0xFF00_0000);
+        draw_icon_7x7_canvas(&mut cv, 3, 3, &LOGO_LINTEL, 2, 0xFFFF_FFFF);
+        // Top-left lintel row (row 0 = 0b1111111) at (3,3) scale=2 lights (3,3).
+        assert_eq!(cv.pixel_at_phys(3, 3), [0xFF, 0xFF, 0xFF, 0xFF]);
+        // Row 1 is 0b0000000 so (3, 5) stays dark.
+        assert_eq!(cv.pixel_at_phys(3, 5), [0x00, 0x00, 0x00, 0xFF]);
 
-        // Top-left lintel row (row 0 = 0b1111111) at (3,3) scale=2 lights (3,3)
-        assert_eq!(buf[3 * 20 + 3], 0xFFFF_FFFF);
-        // Row 1 is 0b0000000 so (3, 5) stays dark
-        assert_eq!(buf[5 * 20 + 3], 0);
-
-        // Edge clipping must not panic
-        let mut small = vec![0u32; 8 * 8];
-        draw_icon_7x7(&mut small, 8, 8, -4, -4, &LOGO_RETICLE, 2, 0xFF11_2233);
-        assert!(small.contains(&0xFF11_2233));
+        // Edge clipping must not panic; row 3 col 3 (center dot) lands at (2..4, 2..4).
+        let mut small = vec![0u8; 8 * 8 * 4];
+        let mut cv2 = crate::canvas::Canvas::new(&mut small, 8, 8, 1, true).unwrap();
+        cv2.fill(0xFF00_0000);
+        draw_icon_7x7_canvas(&mut cv2, -4, -4, &LOGO_RETICLE, 2, 0xFF11_2233);
+        assert_eq!(cv2.pixel_at_phys(2, 2), [0x33, 0x22, 0x11, 0xFF]);
     }
 
     #[test]
-    fn tray_applet_icons_9x9_valid_and_non_empty() {
+    fn icons_9x9_and_8x8_valid_and_non_empty() {
         let icons_9x9 = [
             ICON_WIFI,
-            ICON_ETH,
             ICON_WIFI_OFF,
-            ICON_IME_KBD,
-            ICON_IME_GLOBE,
             ICON_BT_ON,
-            ICON_BT_CONN,
             ICON_BT_OFF,
             ICON_VOL_MUTE,
             ICON_VOL_LOW,
@@ -1143,6 +732,15 @@ mod tests {
         assert_eq!(ICON_BL_MID[4], ICON_BL_LOW[4]);
         assert_ne!(ICON_BL_LOW, ICON_BL_MID);
         assert_ne!(ICON_BL_MID, ICON_BL_HIGH);
+    }
+
+    #[cfg(feature = "tray")]
+    #[test]
+    fn tray_applet_icons_valid_and_non_empty() {
+        for icon in [ICON_ETH, ICON_BT_CONN] {
+            assert!(icon.iter().any(|&row| row != 0));
+            assert!(icon.iter().all(|&row| row <= 0b1_1111_1111));
+        }
 
         let icons_16x13 = [ICON_IME_EN_BOX, ICON_IME_VI_BOX];
         for icon in icons_16x13 {
@@ -1157,14 +755,6 @@ mod tests {
             }
         }
 
-        let icons_12x7 =
-            [ICON_BAT_CRIT, ICON_BAT_1, ICON_BAT_2, ICON_BAT_3, ICON_BAT_4, ICON_BAT_CHG];
-        for icon in icons_12x7 {
-            assert_eq!(icon.len(), 7);
-            assert!(icon.iter().any(|&row| row != 0));
-            assert!(icon.iter().all(|&row| row < (1u16 << 12)));
-        }
-
         let mut buf = vec![0u8; 40 * 30 * 4];
         let mut cv = crate::canvas::Canvas::new(&mut buf, 40, 30, 1, true).unwrap();
         cv.fill(0xFF00_0000);
@@ -1174,14 +764,9 @@ mod tests {
         assert_eq!(cv.pixel_at_phys(3, 2), [0xFF, 0xFF, 0xFF, 0xFF]);
         // Row 1 is the box interior: sides only.
         assert_eq!(cv.pixel_at_phys(3, 3), [0x00, 0x00, 0x00, 0xFF]);
-
-        cv.fill(0xFF00_0000);
-        draw_bits_canvas(&mut cv, 2, 2, 12, &ICON_BAT_4, 2, 0xFFAA_BBCC);
-        // Row 0 of ICON_BAT_4 starts with bit 11 = 0 (at x=2), bit 10 = 1 (at x=4)
-        assert_eq!(cv.pixel_at_phys(2, 2), [0x00, 0x00, 0x00, 0xFF]);
-        assert_eq!(cv.pixel_at_phys(4, 2), [0xCC, 0xBB, 0xAA, 0xFF]);
     }
 
+    #[cfg(feature = "tray")]
     #[test]
     fn tray_carets_mirror_and_rotate_symmetrically() {
         let carets =
