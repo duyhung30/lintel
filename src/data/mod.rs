@@ -29,7 +29,6 @@ impl CompositorKind {
     }
 }
 
-#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompositorCmd {
     FocusWorkspace(i64),
@@ -88,7 +87,6 @@ pub fn clean_app_name(raw: &str) -> String {
     s.to_ascii_uppercase()
 }
 
-#[allow(dead_code)]
 pub fn dispatch_cmd(kind: &CompositorKind, cmd: CompositorCmd) -> std::io::Result<()> {
     match kind {
         CompositorKind::Niri(sock) => niri::send_command(sock, cmd),

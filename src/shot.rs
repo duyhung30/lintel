@@ -317,15 +317,17 @@ fn render_fixture_bytes(
     let mut zones = Zones::new();
     let mut rects = Vec::new();
     layout::draw_bar(
-        &mut cv,
-        fonts,
-        &mut zones,
+        &mut layout::BarFrame {
+            cv: &mut cv,
+            fonts,
+            zones: &mut zones,
+            out_name: "DP-1",
+            w,
+            h,
+            vertical: st.set.bar_pos.is_vertical(),
+        },
         &mut rects,
         st,
-        "DP-1",
-        w,
-        h,
-        st.set.bar_pos.is_vertical(),
     );
     Ok(buf)
 }

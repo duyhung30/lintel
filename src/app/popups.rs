@@ -9,7 +9,7 @@ use crate::{
     msg::{OsdKind, OsdState, PopupKind, PopupState, Rect},
     osd::osd_size,
     popup,
-    surface::{Surf, SurfaceRole},
+    surface::{OsdSpec, PopupSpec, Surf, SurfaceRole},
 };
 
 impl App {
@@ -70,15 +70,17 @@ impl App {
             &self.qh,
             &self.compositor_state,
             &self.xdg_shell,
-            &parent_layer,
-            &positioner,
-            seat.as_ref(),
-            self.input.press_serial,
-            out_id,
-            out_name.clone(),
-            scale,
-            pw,
-            ph,
+            PopupSpec {
+                parent_layer: &parent_layer,
+                positioner: &positioner,
+                seat: seat.as_ref(),
+                press_serial: self.input.press_serial,
+                out_id,
+                out_name: out_name.clone(),
+                scale,
+                w: pw,
+                h: ph,
+            },
         ) {
             Ok(surf) => {
                 self.popup_surf = Some(surf);
@@ -266,14 +268,7 @@ impl App {
                 &self.qh,
                 &self.compositor_state,
                 &self.layer_shell,
-                wl_output.as_ref(),
-                out_id,
-                out_name,
-                scale,
-                w,
-                h,
-                style,
-                edge,
+                OsdSpec { output: wl_output.as_ref(), out_id, out_name, scale, w, h, style, edge },
             );
             self.osd_surf = Some(surf);
         }

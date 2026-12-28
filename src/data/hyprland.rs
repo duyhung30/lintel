@@ -398,7 +398,6 @@ pub fn connect_and_init(
     Ok((stream, state))
 }
 
-#[allow(dead_code)]
 pub fn send_command(cmd_sock: &Path, cmd: CompositorCmd) -> std::io::Result<()> {
     let mut stream = UnixStream::connect(cmd_sock)?;
     stream.set_nonblocking(true)?;

@@ -52,19 +52,45 @@ pub struct Surf {
     pub frame_pending: bool,
 }
 
+pub struct BarSpec<'a> {
+    pub output: &'a wl_output::WlOutput,
+    pub out_id: u32,
+    pub out_name: String,
+    pub scale: i32,
+    pub set: &'a Settings,
+}
+
+pub struct PopupSpec<'a> {
+    pub parent_layer: &'a LayerSurface,
+    pub positioner: &'a XdgPositioner,
+    pub seat: Option<&'a wl_seat::WlSeat>,
+    pub press_serial: u32,
+    pub out_id: u32,
+    pub out_name: String,
+    pub scale: i32,
+    pub w: i32,
+    pub h: i32,
+}
+
+pub struct OsdSpec<'a> {
+    pub output: Option<&'a wl_output::WlOutput>,
+    pub out_id: u32,
+    pub out_name: String,
+    pub scale: i32,
+    pub w: i32,
+    pub h: i32,
+    pub style: OsdStyle,
+    pub edge: crate::osd::OsdEdge,
+}
+
 impl Surf {
-    #[allow(clippy::too_many_arguments)]
     pub fn create_bar(
         qh: &QueueHandle<App>,
         compositor: &CompositorState,
         layer_shell: &LayerShell,
-        output: &wl_output::WlOutput,
-        out_id: u32,
-        out_name: String,
-        scale: i32,
-        set: &Settings,
+        spec: BarSpec<'_>,
     ) -> Self {
-        let scale = scale.max(1);
+        let scale = spec.scale.max(1);
         let wl_surface = compositor.create_surface(qh);
         wl_surface.set_buffer_scale(scale);
 
@@ -73,14 +99,14 @@ impl Surf {
             wl_surface,
             Layer::Top,
             Some("lintel"),
-            Some(output),
+            Some(spec.output),
         );
 
         let surf = Self {
             kind: SKind::Bar,
             role: SurfaceRole::Layer(layer),
-            out_id,
-            out_name,
+            out_id: spec.out_id,
+            out_name: spec.out_name,
             w: 0,
             h: 0,
             scale,
@@ -95,38 +121,29 @@ impl Surf {
             configured: false,
             frame_pending: false,
         };
-        surf.apply_bar_geom(set);
+        surf.apply_bar_geom(spec.set);
         surf.wl_surface().commit();
         surf
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn create_popup(
         qh: &QueueHandle<App>,
         compositor: &CompositorState,
         xdg_shell: &XdgShell,
-        parent_layer: &LayerSurface,
-        positioner: &XdgPositioner,
-        seat: Option<&wl_seat::WlSeat>,
-        press_serial: u32,
-        out_id: u32,
-        out_name: String,
-        scale: i32,
-        w: i32,
-        h: i32,
+        spec: PopupSpec<'_>,
     ) -> Result<Self, Box<dyn std::error::Error>> {
-        let scale = scale.max(1);
+        let scale = spec.scale.max(1);
         let surface = Surface::new(compositor, qh)?;
         surface.wl_surface().set_buffer_scale(scale);
 
-        let popup = Popup::from_surface(None, positioner, qh, surface, xdg_shell)?;
-        let SurfaceKind::Wlr(zwlr) = parent_layer.kind() else {
+        let popup = Popup::from_surface(None, spec.positioner, qh, surface, xdg_shell)?;
+        let SurfaceKind::Wlr(zwlr) = spec.parent_layer.kind() else {
             return Err("unsupported layer surface kind".into());
         };
         zwlr.get_popup(popup.xdg_popup());
-        if let Some(seat) = seat {
-            if press_serial != 0 {
-                popup.xdg_popup().grab(seat, press_serial);
+        if let Some(seat) = spec.seat {
+            if spec.press_serial != 0 {
+                popup.xdg_popup().grab(seat, spec.press_serial);
             }
         }
         popup.wl_surface().commit();
@@ -134,10 +151,10 @@ impl Surf {
         Ok(Self {
             kind: SKind::Popup,
             role: SurfaceRole::Popup(popup),
-            out_id,
-            out_name,
-            w,
-            h,
+            out_id: spec.out_id,
+            out_name: spec.out_name,
+            w: spec.w,
+            h: spec.h,
             scale,
             pool: None,
             last_slot_ptr: 0,
@@ -152,21 +169,13 @@ impl Surf {
         })
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn create_osd(
         qh: &QueueHandle<App>,
         compositor: &CompositorState,
         layer_shell: &LayerShell,
-        output: Option<&wl_output::WlOutput>,
-        out_id: u32,
-        out_name: String,
-        scale: i32,
-        w: i32,
-        h: i32,
-        style: OsdStyle,
-        edge: crate::osd::OsdEdge,
+        spec: OsdSpec<'_>,
     ) -> Self {
-        let scale = scale.max(1);
+        let scale = spec.scale.max(1);
         let wl_surface = compositor.create_surface(qh);
         wl_surface.set_buffer_scale(scale);
 
@@ -175,26 +184,26 @@ impl Surf {
             wl_surface,
             Layer::Overlay,
             Some("lintel-osd"),
-            output,
+            spec.output,
         );
         // One edge only: the compositor centres the OSD on the other axis. The edge flips away
         // from the bar so the two never overlap.
-        layer.set_anchor(match edge {
+        layer.set_anchor(match spec.edge {
             crate::osd::OsdEdge::Top => Anchor::TOP,
             crate::osd::OsdEdge::Right => Anchor::RIGHT,
             crate::osd::OsdEdge::Bottom => Anchor::BOTTOM,
             crate::osd::OsdEdge::Left => Anchor::LEFT,
         });
-        let (top, right, bottom, left) = crate::osd::osd_margin(style, edge);
+        let (top, right, bottom, left) = crate::osd::osd_margin(spec.style, spec.edge);
         layer.set_margin(top, right, bottom, left);
-        layer.set_size(w.max(1) as u32, h.max(1) as u32);
+        layer.set_size(spec.w.max(1) as u32, spec.h.max(1) as u32);
         layer.set_exclusive_zone(-1);
         layer.set_keyboard_interactivity(KeyboardInteractivity::None);
 
         // The rail is fully opaque (halo covers every pixel) and must never eat input.
         let wl_surf = layer.wl_surface();
         if let Ok(opaque) = Region::new(compositor) {
-            opaque.add(0, 0, w.max(1), h.max(1));
+            opaque.add(0, 0, spec.w.max(1), spec.h.max(1));
             wl_surf.set_opaque_region(Some(opaque.wl_region()));
         }
         if let Ok(empty) = Region::new(compositor) {
@@ -205,10 +214,10 @@ impl Surf {
         Self {
             kind: SKind::Osd,
             role: SurfaceRole::Layer(layer),
-            out_id,
-            out_name,
-            w,
-            h,
+            out_id: spec.out_id,
+            out_name: spec.out_name,
+            w: spec.w,
+            h: spec.h,
             scale,
             pool: None,
             last_slot_ptr: 0,

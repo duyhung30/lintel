@@ -76,6 +76,15 @@ pub fn draw_surf(
     let mut partial_ok = false;
     match surf.kind {
         SKind::Bar => {
+            let mut frame = layout::BarFrame {
+                cv: &mut cv,
+                fonts,
+                zones: &mut surf.zones,
+                out_name: &surf.out_name,
+                w: surf.w,
+                h: surf.h,
+                vertical: st.set.bar_pos.is_vertical(),
+            };
             if !surf.full_redraw
                 && !slot_switched
                 && !st.set.bar_float
@@ -84,16 +93,10 @@ pub fn draw_surf(
                 && !surf.mod_rects.is_empty()
             {
                 partial_ok = layout::try_partial_redraw(
-                    &mut cv,
-                    fonts,
-                    &mut surf.zones,
+                    &mut frame,
                     &surf.mod_rects,
                     &mut surf.damaged_rects,
                     st,
-                    &surf.out_name,
-                    surf.w,
-                    surf.h,
-                    st.set.bar_pos.is_vertical(),
                     surf.dirty_mask,
                 );
                 if partial_ok && surf.damaged_rects.is_empty() {
@@ -104,22 +107,12 @@ pub fn draw_surf(
             }
             if !partial_ok {
                 if st.set.bar_float && !opaque {
-                    cv.fill(0x0000_0000);
-                    cv.rounded_rect(0, 0, surf.w, surf.h, 8, st.set.theme.bg);
+                    frame.cv.fill(0x0000_0000);
+                    frame.cv.rounded_rect(0, 0, surf.w, surf.h, 8, st.set.theme.bg);
                 } else {
-                    cv.fill(st.set.theme.bg);
+                    frame.cv.fill(st.set.theme.bg);
                 }
-                layout::draw_bar(
-                    &mut cv,
-                    fonts,
-                    &mut surf.zones,
-                    &mut surf.mod_rects,
-                    st,
-                    &surf.out_name,
-                    surf.w,
-                    surf.h,
-                    st.set.bar_pos.is_vertical(),
-                );
+                layout::draw_bar(&mut frame, &mut surf.mod_rects, st);
             }
         }
         SKind::Popup => {

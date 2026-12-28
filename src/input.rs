@@ -149,14 +149,11 @@ impl App {
                     }
                 }
             }
-            Act::VolUp => self.vol_ctrl.send(VolCmd::Up),
-            Act::VolDown => self.vol_ctrl.send(VolCmd::Down),
             Act::VolMute => self.vol_ctrl.send(VolCmd::MuteToggle),
             // The bar chip keeps left click inert; mute lives on the right button.
             Act::VolChip => {}
             Act::VolSet(pct) => self.vol_ctrl.send(VolCmd::SetPct(pct)),
             Act::SinkSelect(name) => self.vol_ctrl.send(VolCmd::SelectSink(name)),
-            Act::Popup(kind) => self.open_popup(kind, surf_id, rect),
             Act::PopupToggle(kind) => self.toggle_popup(kind, surf_id, rect),
             Act::CalPrevMonth => self.step_cal_month(-1),
             Act::CalNextMonth => self.step_cal_month(1),
@@ -167,8 +164,6 @@ impl App {
             Act::CaffeineToggle => self.toggle_caffeine(),
             Act::SunsetToggle => self.toggle_sunset(),
             Act::TimerToggle => self.timer_toggle(),
-            Act::TimerReset => self.timer_reset(),
-            Act::TimerStep(delta) => self.timer_step_preset(delta),
             #[cfg(feature = "mpris")]
             Act::MediaPlayPause => self.mpris_ctrl.play_pause(),
             #[cfg(feature = "mpris")]
@@ -194,8 +189,6 @@ impl App {
             #[cfg(feature = "tray")]
             Act::TrayMenuBack => self.tray_menu_back(),
             Act::Cc(kind) => self.run_cc_action(kind),
-            Act::ClosePopup => self.close_popup(),
-            Act::Quit => self.exit = true,
         }
     }
 }

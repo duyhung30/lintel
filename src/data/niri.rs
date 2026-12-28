@@ -314,7 +314,6 @@ pub fn connect_event_stream(sock_path: &Path) -> std::io::Result<(UnixStream, Ni
     Ok((stream, NiriState::new()))
 }
 
-#[allow(dead_code)]
 pub fn send_command(sock_path: &Path, cmd: CompositorCmd) -> std::io::Result<()> {
     let mut stream = UnixStream::connect(sock_path)?;
     stream.set_nonblocking(true)?;

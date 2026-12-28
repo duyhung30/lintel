@@ -25,7 +25,7 @@ use wayland_protocols::wp::idle_inhibit::zv1::client::{
 };
 
 use super::App;
-use crate::surface::Surf;
+use crate::surface::{BarSpec, Surf};
 
 impl App {
     pub(super) fn create_bar_for_output(&mut self, output: &wl_output::WlOutput) {
@@ -43,11 +43,7 @@ impl App {
             &qh,
             &self.compositor_state,
             &self.layer_shell,
-            output,
-            out_id,
-            out_name,
-            scale,
-            &self.st.set,
+            BarSpec { output, out_id, out_name, scale, set: &self.st.set },
         );
         self.bars.insert(output.id(), surf);
     }

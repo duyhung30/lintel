@@ -22,7 +22,7 @@ pub const DIRTY_CPU: u32 = 1 << 2;
 pub const DIRTY_VOL: u32 = 1 << 3;
 pub const DIRTY_WS: u32 = 1 << 4;
 pub const DIRTY_TITLE: u32 = 1 << 5;
-#[allow(dead_code)]
+#[cfg(feature = "tray")]
 pub const DIRTY_TRAY: u32 = 1 << 6;
 pub const DIRTY_RAM: u32 = 1 << 7;
 pub const DIRTY_TEMP: u32 = 1 << 8;
@@ -46,6 +46,7 @@ pub fn module_dirty_bit(id: &str) -> u32 {
         "vol" => DIRTY_VOL,
         "ws" => DIRTY_WS,
         "title" => DIRTY_TITLE,
+        #[cfg(feature = "tray")]
         "tray" => DIRTY_TRAY,
         "weather" => DIRTY_WEATHER,
         "eq" => DIRTY_EQ,
@@ -181,25 +182,28 @@ pub fn compute_group_offsets(
     GroupOffsets { start, center, end }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn draw_bar(
-    cv: &mut Canvas<'_>,
-    fonts: &mut Fonts,
-    zones: &mut Zones,
-    mod_rects: &mut Vec<Rect>,
-    st: &State,
-    out_name: &str,
-    w: i32,
-    h: i32,
-    vertical: bool,
-) {
-    zones.clear_all();
+pub struct BarFrame<'a, 'b> {
+    pub cv: &'a mut Canvas<'b>,
+    pub fonts: &'a mut Fonts,
+    pub zones: &'a mut Zones,
+    pub out_name: &'a str,
+    pub w: i32,
+    pub h: i32,
+    pub vertical: bool,
+}
+
+pub fn draw_bar(frame: &mut BarFrame<'_, '_>, mod_rects: &mut Vec<Rect>, st: &State) {
+    frame.zones.clear_all();
     mod_rects.clear();
 
-    let scale = cv.scale;
-    let start_plan = plan_group(&st.set.bar_left, st, out_name, fonts, scale, vertical);
-    let center_plan = plan_group(&st.set.bar_center, st, out_name, fonts, scale, vertical);
-    let end_plan = plan_group(&st.set.bar_right, st, out_name, fonts, scale, vertical);
+    let scale = frame.cv.scale;
+    let out_name = frame.out_name;
+    let w = frame.w;
+    let h = frame.h;
+    let vertical = frame.vertical;
+    let start_plan = plan_group(&st.set.bar_left, st, out_name, frame.fonts, scale, vertical);
+    let center_plan = plan_group(&st.set.bar_center, st, out_name, frame.fonts, scale, vertical);
+    let end_plan = plan_group(&st.set.bar_right, st, out_name, frame.fonts, scale, vertical);
 
     let main_len = if vertical { h } else { w };
     let offsets =
@@ -220,8 +224,8 @@ pub fn draw_bar(
             let size = plan.sizes[i];
             let r = group_rect(pos, size, w, h, vertical);
             mod_rects.push(r);
-            zones.begin_slot(slot);
-            let mut ui = Ui { cv, fonts, zones, slot, scale };
+            frame.zones.begin_slot(slot);
+            let mut ui = Ui { cv: frame.cv, fonts: frame.fonts, zones: frame.zones, slot, scale };
             modules::draw_module(&ids[i], &mut ui, st, out_name, r, vertical);
             pos += size + GAP_MOD;
             slot += 1;
@@ -231,43 +235,44 @@ pub fn draw_bar(
     if !st.set.bar_float {
         let border = st.set.theme.border;
         match st.set.bar_pos {
-            BarPos::Top => cv.rect(0, (h - 1).max(0), w, 1, border),
-            BarPos::Bottom => cv.rect(0, 0, w, 1, border),
-            BarPos::Left => cv.rect((w - 1).max(0), 0, 1, h, border),
-            BarPos::Right => cv.rect(0, 0, 1, h, border),
+            BarPos::Top => frame.cv.rect(0, (h - 1).max(0), w, 1, border),
+            BarPos::Bottom => frame.cv.rect(0, 0, w, 1, border),
+            BarPos::Left => frame.cv.rect((w - 1).max(0), 0, 1, h, border),
+            BarPos::Right => frame.cv.rect(0, 0, 1, h, border),
         }
     }
 
     if let Some(p) = st.popup.as_ref().filter(|p| p.out_name == out_name) {
         let accent = st.set.theme.accent;
         match st.set.bar_pos {
-            BarPos::Top => cv.rect(p.anchor_rect.x, (h - 1).max(0), p.anchor_rect.w, 1, accent),
-            BarPos::Bottom => cv.rect(p.anchor_rect.x, 0, p.anchor_rect.w, 1, accent),
-            BarPos::Left => cv.rect((w - 1).max(0), p.anchor_rect.y, 1, p.anchor_rect.h, accent),
-            BarPos::Right => cv.rect(0, p.anchor_rect.y, 1, p.anchor_rect.h, accent),
+            BarPos::Top => {
+                frame.cv.rect(p.anchor_rect.x, (h - 1).max(0), p.anchor_rect.w, 1, accent)
+            }
+            BarPos::Bottom => frame.cv.rect(p.anchor_rect.x, 0, p.anchor_rect.w, 1, accent),
+            BarPos::Left => {
+                frame.cv.rect((w - 1).max(0), p.anchor_rect.y, 1, p.anchor_rect.h, accent)
+            }
+            BarPos::Right => frame.cv.rect(0, p.anchor_rect.y, 1, p.anchor_rect.h, accent),
         }
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn try_partial_redraw(
-    cv: &mut Canvas<'_>,
-    fonts: &mut Fonts,
-    zones: &mut Zones,
+    frame: &mut BarFrame<'_, '_>,
     prev_rects: &[Rect],
     damaged_out: &mut Vec<Rect>,
     st: &State,
-    out_name: &str,
-    w: i32,
-    h: i32,
-    vertical: bool,
     dirty_mask: u32,
 ) -> bool {
     damaged_out.clear();
-    let scale = cv.scale;
-    let start_plan = plan_group(&st.set.bar_left, st, out_name, fonts, scale, vertical);
-    let center_plan = plan_group(&st.set.bar_center, st, out_name, fonts, scale, vertical);
-    let end_plan = plan_group(&st.set.bar_right, st, out_name, fonts, scale, vertical);
+    let scale = frame.cv.scale;
+    let out_name = frame.out_name;
+    let w = frame.w;
+    let h = frame.h;
+    let vertical = frame.vertical;
+    let start_plan = plan_group(&st.set.bar_left, st, out_name, frame.fonts, scale, vertical);
+    let center_plan = plan_group(&st.set.bar_center, st, out_name, frame.fonts, scale, vertical);
+    let end_plan = plan_group(&st.set.bar_right, st, out_name, frame.fonts, scale, vertical);
 
     let main_len = if vertical { h } else { w };
     let offsets =
@@ -318,9 +323,10 @@ pub fn try_partial_redraw(
                         BarPos::Right => Rect { x: r.x + 1, y: r.y, w: (r.w - 1).max(0), h: r.h },
                     }
                 };
-                cv.clear_rect(cr.x, cr.y, cr.w, cr.h, st.set.theme.bg);
-                zones.begin_slot(slot);
-                let mut ui = Ui { cv, fonts, zones, slot, scale };
+                frame.cv.clear_rect(cr.x, cr.y, cr.w, cr.h, st.set.theme.bg);
+                frame.zones.begin_slot(slot);
+                let mut ui =
+                    Ui { cv: frame.cv, fonts: frame.fonts, zones: frame.zones, slot, scale };
                 modules::draw_module(id, &mut ui, st, out_name, r, vertical);
                 damaged_out.push(cr);
             }
@@ -392,7 +398,19 @@ mod tests {
         hcv.fill(st.set.theme.bg);
         let mut zones = Zones::new();
         let mut rects = Vec::new();
-        draw_bar(&mut hcv, &mut fonts, &mut zones, &mut rects, &st, "DP-1", 1280, 32, false);
+        draw_bar(
+            &mut BarFrame {
+                cv: &mut hcv,
+                fonts: &mut fonts,
+                zones: &mut zones,
+                out_name: "DP-1",
+                w: 1280,
+                h: 32,
+                vertical: false,
+            },
+            &mut rects,
+            &st,
+        );
         assert_eq!(rects.len(), 3);
         assert_eq!(rects[0].x, PAD_MAIN);
         assert!(rects[1].x > rects[0].x + rects[0].w);
@@ -403,7 +421,19 @@ mod tests {
         let mut vbuf = vec![0u8; 40 * 800 * 4];
         let mut vcv = Canvas::new(&mut vbuf, 40, 800, 1, true).unwrap();
         vcv.fill(st.set.theme.bg);
-        draw_bar(&mut vcv, &mut fonts, &mut zones, &mut rects, &st, "DP-1", 40, 800, true);
+        draw_bar(
+            &mut BarFrame {
+                cv: &mut vcv,
+                fonts: &mut fonts,
+                zones: &mut zones,
+                out_name: "DP-1",
+                w: 40,
+                h: 800,
+                vertical: true,
+            },
+            &mut rects,
+            &st,
+        );
         assert_eq!(rects.len(), 3);
         assert_eq!(rects[0].y, PAD_MAIN);
         assert!(rects[1].y > rects[0].y + rects[0].h);
@@ -435,7 +465,19 @@ mod tests {
         {
             let mut cv = Canvas::new(&mut buf, 800, 32, 1, true).unwrap();
             cv.fill(st.set.theme.bg);
-            draw_bar(&mut cv, &mut fonts, &mut zones, &mut rects, &st, "DP-1", 800, 32, false);
+            draw_bar(
+                &mut BarFrame {
+                    cv: &mut cv,
+                    fonts: &mut fonts,
+                    zones: &mut zones,
+                    out_name: "DP-1",
+                    w: 800,
+                    h: 32,
+                    vertical: false,
+                },
+                &mut rects,
+                &st,
+            );
         }
 
         // Paint a sentinel pixel outside clock rect to verify partial redraw doesn't touch it
@@ -444,16 +486,18 @@ mod tests {
             cv.rect(200, 10, 4, 4, 0xFFFF_00FF);
             st.clock.m = 35;
             let ok = try_partial_redraw(
-                &mut cv,
-                &mut fonts,
-                &mut zones,
+                &mut BarFrame {
+                    cv: &mut cv,
+                    fonts: &mut fonts,
+                    zones: &mut zones,
+                    out_name: "DP-1",
+                    w: 800,
+                    h: 32,
+                    vertical: false,
+                },
                 &rects,
                 &mut damaged,
                 &st,
-                "DP-1",
-                800,
-                32,
-                false,
                 DIRTY_CLOCK,
             );
             assert!(ok);
@@ -468,16 +512,18 @@ mod tests {
         st.cpu = Some(Cpu { pct: 100 });
         let mut cv = Canvas::new(&mut buf, 800, 32, 1, true).unwrap();
         let ok = try_partial_redraw(
-            &mut cv,
-            &mut fonts,
-            &mut zones,
+            &mut BarFrame {
+                cv: &mut cv,
+                fonts: &mut fonts,
+                zones: &mut zones,
+                out_name: "DP-1",
+                w: 800,
+                h: 32,
+                vertical: false,
+            },
             &rects,
             &mut damaged,
             &st,
-            "DP-1",
-            800,
-            32,
-            false,
             DIRTY_CPU,
         );
         assert!(!ok);
@@ -547,7 +593,19 @@ mod tests {
         cv.fill(st.set.theme.bg);
         let mut zones = Zones::new();
         let mut rects = Vec::new();
-        draw_bar(&mut cv, &mut fonts, &mut zones, &mut rects, &st, "DP-1", 800, 34, false);
+        draw_bar(
+            &mut BarFrame {
+                cv: &mut cv,
+                fonts: &mut fonts,
+                zones: &mut zones,
+                out_name: "DP-1",
+                w: 800,
+                h: 34,
+                vertical: false,
+            },
+            &mut rects,
+            &st,
+        );
 
         assert_eq!(rects.len(), 3);
         assert_eq!(rects[0].w, plan.sizes[0]);
@@ -577,7 +635,19 @@ mod tests {
         {
             let mut cv = Canvas::new(&mut buf, 400, 34, 1, true).unwrap();
             cv.fill(st.set.theme.bg);
-            draw_bar(&mut cv, &mut fonts, &mut zones, &mut rects, &st, "DP-1", 400, 34, false);
+            draw_bar(
+                &mut BarFrame {
+                    cv: &mut cv,
+                    fonts: &mut fonts,
+                    zones: &mut zones,
+                    out_name: "DP-1",
+                    w: 400,
+                    h: 34,
+                    vertical: false,
+                },
+                &mut rects,
+                &st,
+            );
         }
         // No title yet: the separator is collapsed, only the launcher is drawn.
         assert_eq!(rects.len(), 1);
@@ -585,16 +655,18 @@ mod tests {
         st.titles.insert("DP-1".to_string(), "FIREFOX".to_string());
         let mut cv = Canvas::new(&mut buf, 400, 34, 1, true).unwrap();
         let ok = try_partial_redraw(
-            &mut cv,
-            &mut fonts,
-            &mut zones,
+            &mut BarFrame {
+                cv: &mut cv,
+                fonts: &mut fonts,
+                zones: &mut zones,
+                out_name: "DP-1",
+                w: 400,
+                h: 34,
+                vertical: false,
+            },
             &rects,
             &mut damaged,
             &st,
-            "DP-1",
-            400,
-            34,
-            false,
             DIRTY_TITLE,
         );
         assert!(!ok, "a newly visible separator must fall back to a full redraw");

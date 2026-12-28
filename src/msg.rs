@@ -17,7 +17,6 @@ pub struct Rect {
 }
 
 impl Rect {
-    #[allow(dead_code)]
     pub fn has(&self, p: (f64, f64)) -> bool {
         if self.w <= 0 || self.h <= 0 {
             return false;
@@ -299,7 +298,6 @@ pub struct MediaState {
     pub player_count: u8,
 }
 
-#[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VolCmd {
     Up,
@@ -421,13 +419,9 @@ impl fmt::Display for PopupKind {
     }
 }
 
-#[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Act {
-    Popup(PopupKind),
     PopupToggle(PopupKind),
-    VolUp,
-    VolDown,
     VolMute,
     /// The bar's volume chip: left click is inert (the panel opens from the popup map), the
     /// right click toggles mute.
@@ -445,8 +439,6 @@ pub enum Act {
     /// Left click on the sunset chip: start/stop the gamma daemon.
     SunsetToggle,
     TimerToggle,
-    TimerReset,
-    TimerStep(i8),
     /// A region of the control-centre panel (`src/control_center.rs`).
     Cc(crate::control_center::CcAct),
     #[cfg(feature = "tray")]
@@ -467,8 +459,6 @@ pub enum Act {
     MediaPrev,
     #[cfg(feature = "mpris")]
     MediaCyclePlayer,
-    ClosePopup,
-    Quit,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
