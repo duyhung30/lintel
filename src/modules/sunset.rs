@@ -33,7 +33,7 @@ impl Module for SunsetMod {
         } else if st.toggles.sunset_night {
             t.warn
         } else {
-            t.text
+            t.accent
         };
         let icon = if on { &icons::ICON_SUNSET_ON } else { &icons::ICON_SUNSET_OFF };
         draw_toggle_chip(ui, st, r, on, icon, ink);
@@ -103,21 +103,27 @@ mod tests {
 
     #[test]
     fn frame_lights_up_and_the_ink_marks_a_forced_night() {
-        let auto = state(true, false);
+        let mut auto = state(true, false);
+        auto.set.theme = crate::config::Theme::vesper();
         let (buf, w, _) = render(&auto);
         assert_eq!(px(&buf, w, 0, box_top()), rgb(auto.set.theme.accent));
 
-        // Forced night paints the sun in the warm token, the auto mode in plain text.
+        // Forced night paints the sun in the warm token, the auto mode in accent.
         let warm = rgb(auto.set.theme.warn);
-        let band = |buf: &[u8]| {
+        let accent = rgb(auto.set.theme.accent);
+        let text = rgb(auto.set.theme.text);
+        let band = |buf: &[u8], color: [u8; 3]| {
             (1..TOGGLE_BOX - 1).any(|x| {
-                (box_top() + 1..box_top() + TOGGLE_BOX - 1).any(|y| px(buf, w, x, y) == warm)
+                (box_top() + 1..box_top() + TOGGLE_BOX - 1).any(|y| px(buf, w, x, y) == color)
             })
         };
-        assert!(!band(&buf));
+        assert!(!band(&buf, warm));
+        assert!(band(&buf, accent));
+        assert!(!band(&buf, text));
 
-        let night = state(true, true);
+        let mut night = state(true, true);
+        night.set.theme = crate::config::Theme::vesper();
         let (night_buf, _, _) = render(&night);
-        assert!(band(&night_buf));
+        assert!(band(&night_buf, warm));
     }
 }

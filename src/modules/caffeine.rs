@@ -37,7 +37,7 @@ impl Module for CaffeineMod {
         let on = st.toggles.caffeine;
         ui.zones.push(ui.slot, r, Act::CaffeineToggle);
         let t = &st.set.theme;
-        let ink = if on { t.text } else { toggle_off_ink(st) };
+        let ink = if on { t.accent } else { toggle_off_ink(st) };
         let icon = if on { &icons::ICON_CAF_ON } else { &icons::ICON_CAF_OFF };
         draw_toggle_chip(ui, st, r, on, icon, ink);
     }
@@ -132,20 +132,24 @@ mod tests {
 
     #[test]
     fn art_switches_with_the_state_and_stays_inside_the_pad() {
-        let off = state(false, true);
+        let mut off = state(false, true);
+        off.set.theme = crate::config::Theme::vesper();
         let (buf, w, zones) = render(&off);
-        let ink = rgb(off.set.theme.text);
+        let accent = rgb(off.set.theme.accent);
+        let text = rgb(off.set.theme.text);
         let lo = 1 + TOGGLE_PAD;
-        let band = |buf: &[u8]| {
+        let band = |buf: &[u8], color: [u8; 3]| {
             (lo..TOGGLE_BOX - lo).any(|x| {
-                (box_top() + lo..box_top() + TOGGLE_BOX - lo).any(|y| px(buf, w, x, y) == ink)
+                (box_top() + lo..box_top() + TOGGLE_BOX - lo).any(|y| px(buf, w, x, y) == color)
             })
         };
-        assert!(!band(&buf));
+        assert!(!band(&buf, accent));
 
-        let on = state(true, true);
+        let mut on = state(true, true);
+        on.set.theme = crate::config::Theme::vesper();
         let (on_buf, _, _) = render(&on);
-        assert!(band(&on_buf));
+        assert!(band(&on_buf, accent));
+        assert!(!band(&on_buf, text));
 
         assert_eq!(zones.hit((1.0, 1.0)), Some(&Act::CaffeineToggle));
     }
