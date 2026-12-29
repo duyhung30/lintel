@@ -161,7 +161,8 @@ fn draw_inline_fill(
         t.accent
     };
 
-    // Light track: `accent` is the theme's brightest neutral, `bg` its darkest ink.
+    let on_fill = t.contrast_ink(t.accent);
+    // Light track: `accent` is the fill, `on_fill` picks the contrasting ink.
     let fill_w = if is_mute { 0 } else { (INLINE_FILL_W * i32::from(pct) + 50) / 100 };
     cv.rect(0, 0, w, h, t.panel);
     if fill_w > 0 {
@@ -173,7 +174,7 @@ fn draw_inline_fill(
     let icon = osd_icon(kind, pct, muted);
     // A boosted volume fills the whole pill, so keep the warn tint on both halves instead of
     // letting the inversion hide it.
-    let (ink_left, ink_right) = if boosted { (t.warn, t.warn) } else { (t.bg, fg) };
+    let (ink_left, ink_right) = if boosted { (t.warn, t.warn) } else { (on_fill, fg) };
     draw_icon_split(cv, icon, INLINE_ICON_X, INLINE_ICON_Y, split_x, ink_left, ink_right);
 
     let font_px = scu(set.font_px);
@@ -196,7 +197,7 @@ fn draw_inline_fill(
             font_px,
             pixel_font: set.pixel_font,
             split_x,
-            left: t.bg,
+            left: on_fill,
             right: fg,
         },
     );
@@ -230,7 +231,7 @@ fn draw_micro_blade(
     }
 
     // 25/50/75 marks brighten once the fill passes them.
-    let notch_inv = mix(t.accent, t.bg, 35);
+    let notch_inv = mix(t.accent, t.contrast_ink(t.accent), 35);
     for p in BLADE_NOTCHES {
         let ny = BLADE_BOTTOM - (BLADE_INNER_H * p + 50) / 100;
         let col = if !is_mute && i32::from(pct) > p { notch_inv } else { t.border };

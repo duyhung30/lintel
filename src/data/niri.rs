@@ -290,6 +290,8 @@ impl NiriState {
                 }
             }
 
+            let occupied = raw.active_window_id.is_some()
+                || self.windows.values().any(|w| w.workspace_id == Some(raw.id));
             ws_out.push(Workspace {
                 id: raw.id,
                 idx: raw.idx,
@@ -298,6 +300,7 @@ impl NiriState {
                 active: raw.is_active,
                 focused: raw.is_focused,
                 urgent,
+                occupied,
             });
         }
 

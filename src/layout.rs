@@ -357,6 +357,7 @@ mod tests {
             active: true,
             focused: true,
             urgent: false,
+            occupied: true,
         }
     }
 

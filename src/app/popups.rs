@@ -5,11 +5,15 @@ use wayland_client::{backend::ObjectId, Proxy};
 
 use super::App;
 use crate::{
+    config::{
+        apply_ecosystem_sync, BarProfile, BarSlots, ColorMode, ConfigPatch, ModuleId, Settings,
+        ThemeScheme,
+    },
     layout,
     msg::{OsdKind, OsdState, PopupKind, PopupState, Rect},
     osd::osd_size,
-    popup,
-    surface::{OsdSpec, PopupSpec, Surf, SurfaceRole},
+    popup::{self, ModuleFlag, SettingsAct},
+    surface::{CenteredPanelSpec, OsdSpec, PopupSpec, Surf, SurfaceRole},
 };
 
 impl App {
@@ -59,29 +63,47 @@ impl App {
         };
 
         let (pw, ph) = popup::popup_size(kind, &self.st);
-        let Ok(positioner) =
-            popup::build_positioner(&self.xdg_shell, self.st.set.bar_pos, anchor_rect, pw, ph)
-        else {
-            return;
+        let surf_res: Result<Surf, Box<dyn std::error::Error>> = if kind == PopupKind::Settings {
+            let wl_output = self.output_state.outputs().find(|o| o.id() == out_obj_id);
+            Ok(Surf::create_centered_panel(
+                &self.qh,
+                &self.compositor_state,
+                &self.layer_shell,
+                CenteredPanelSpec {
+                    output: wl_output.as_ref(),
+                    out_id,
+                    out_name: out_name.clone(),
+                    scale,
+                    w: pw,
+                    h: ph,
+                    namespace: "lintel-settings",
+                },
+            ))
+        } else {
+            let Ok(positioner) =
+                popup::build_positioner(&self.xdg_shell, self.st.set.bar_pos, anchor_rect, pw, ph)
+            else {
+                return;
+            };
+            let seat = self.input.seat.clone();
+            Surf::create_popup(
+                &self.qh,
+                &self.compositor_state,
+                &self.xdg_shell,
+                PopupSpec {
+                    parent_layer: &parent_layer,
+                    positioner: &positioner,
+                    seat: seat.as_ref(),
+                    press_serial: self.input.press_serial,
+                    out_id,
+                    out_name: out_name.clone(),
+                    scale,
+                    w: pw,
+                    h: ph,
+                },
+            )
         };
-
-        let seat = self.input.seat.clone();
-        match Surf::create_popup(
-            &self.qh,
-            &self.compositor_state,
-            &self.xdg_shell,
-            PopupSpec {
-                parent_layer: &parent_layer,
-                positioner: &positioner,
-                seat: seat.as_ref(),
-                press_serial: self.input.press_serial,
-                out_id,
-                out_name: out_name.clone(),
-                scale,
-                w: pw,
-                h: ph,
-            },
-        ) {
+        match surf_res {
             Ok(surf) => {
                 self.popup_surf = Some(surf);
                 self.st.popup = Some(PopupState {
@@ -149,6 +171,7 @@ impl App {
 
     pub fn close_popup(&mut self) {
         self.popup_surf = None;
+        self.st.settings_ui.toast = None;
         if self.st.popup.take().is_some() {
             self.mark_all_dirty();
         }
@@ -283,6 +306,255 @@ impl App {
             TimeoutAction::Drop
         }) {
             self.osd_token = Some(tok);
+        }
+    }
+
+    pub fn run_settings_action(&mut self, act: SettingsAct) {
+        match act {
+            SettingsAct::Close => {
+                self.close_popup();
+                return;
+            }
+            SettingsAct::Reload => {
+                if let Some(new_set) = Settings::load() {
+                    self.apply_config_reload(new_set);
+                    self.st.settings_ui.toast = Some("RELOADED CONFIG");
+                    self.mark_popup_dirty(PopupKind::Settings);
+                }
+                return;
+            }
+            SettingsAct::SelectTab(tab) => {
+                if self.st.settings_ui.tab != tab {
+                    self.st.settings_ui.tab = tab;
+                    self.mark_popup_dirty(PopupKind::Settings);
+                }
+                return;
+            }
+            SettingsAct::SelectSlotTarget(zone) => {
+                if self.st.settings_ui.slot_target != zone {
+                    self.st.settings_ui.slot_target = zone;
+                    self.mark_popup_dirty(PopupKind::Settings);
+                }
+                return;
+            }
+            SettingsAct::LogoPageStep(delta) => {
+                let pages = crate::icons::LAUNCHER_LOGO_NAMES.len().div_ceil(4) as i32;
+                let cur = self.st.settings_ui.logo_page as i32;
+                self.st.settings_ui.logo_page = (cur + i32::from(delta)).rem_euclid(pages) as usize;
+                self.mark_popup_dirty(PopupKind::Settings);
+                return;
+            }
+            SettingsAct::ApplyThemeSync => {
+                let msg = apply_ecosystem_sync(
+                    &self.st.set.theme,
+                    self.st.set.opacity,
+                    self.st.set.sync_mako,
+                    self.st.set.sync_anyrun,
+                );
+                self.st.settings_ui.toast = Some(msg);
+                self.mark_popup_dirty(PopupKind::Settings);
+                return;
+            }
+            SettingsAct::ResetDefaults => {
+                crate::config::persist_reset_defaults();
+                self.apply_config_reload(Settings::default());
+                self.st.settings_ui.toast = Some("RESET TO DEFAULTS");
+                self.mark_popup_dirty(PopupKind::Settings);
+                return;
+            }
+            _ => {}
+        }
+
+        let mut next = self.st.set.clone();
+        let mut sync_palette = false;
+        let mut slots_patch: Option<BarSlots> = None;
+
+        match act {
+            SettingsAct::SetColorMode(mode) => {
+                next.theme_cfg.mode = mode;
+                next.theme = next.theme_cfg.resolve_active(self.st.toggles.sunset, self.st.clock.h);
+                sync_palette = true;
+                crate::config::persist_config_patch(&ConfigPatch::ColorMode(mode));
+            }
+            SettingsAct::SetThemePreset(idx) => {
+                let Some(preset) = crate::config::PRESETS.get(idx) else {
+                    return;
+                };
+                next.theme_cfg.mode = match preset.scheme {
+                    ThemeScheme::Dark => ColorMode::Dark,
+                    ThemeScheme::Light => ColorMode::Light,
+                };
+                match preset.scheme {
+                    ThemeScheme::Dark => next.theme_cfg.dark = preset.theme,
+                    ThemeScheme::Light => next.theme_cfg.light = preset.theme,
+                }
+                next.theme = next.theme_cfg.active_for(preset.scheme);
+                sync_palette = true;
+                crate::config::persist_config_patch(&ConfigPatch::ThemePreset {
+                    id: preset.id,
+                    scheme: preset.scheme,
+                });
+            }
+            SettingsAct::SetLauncherIcon(logo) => {
+                next.launcher_logo = logo.to_string();
+                crate::config::persist_config_patch(&ConfigPatch::LauncherLogo(logo));
+            }
+            SettingsAct::SetOpacity(op) => {
+                let op = op.clamp(10, 100);
+                next.opacity = op;
+                sync_palette = true;
+                crate::config::persist_config_patch(&ConfigPatch::Opacity(op));
+            }
+            SettingsAct::SetBarPos(pos) => {
+                if next.bar_pos == pos {
+                    return;
+                }
+                next.bar_pos = pos;
+                crate::config::persist_config_patch(&ConfigPatch::BarPos(pos));
+            }
+            SettingsAct::StepBarSize(delta) => {
+                let h = (next.bar_h as i32 + i32::from(delta)).clamp(24, 44) as u32;
+                if h == next.bar_h {
+                    return;
+                }
+                next.bar_h = h;
+                crate::config::persist_config_patch(&ConfigPatch::BarHeight(h));
+            }
+            SettingsAct::StepOuterGap(delta) => {
+                let m = (next.bar_margin + i32::from(delta)).clamp(0, 16);
+                if m == next.bar_margin {
+                    return;
+                }
+                next.bar_margin = m;
+                crate::config::persist_config_patch(&ConfigPatch::BarMargin(m));
+            }
+            SettingsAct::ToggleFloat => {
+                next.bar_float = !next.bar_float;
+                crate::config::persist_config_patch(&ConfigPatch::BarFloat(next.bar_float));
+            }
+            SettingsAct::SetOsdStyle(style) => {
+                if next.osd_style == style {
+                    return;
+                }
+                next.osd_style = style;
+                crate::config::persist_config_patch(&ConfigPatch::OsdStyle(style));
+            }
+            SettingsAct::StepOsdTimeoutMs(delta) => {
+                let ms = (next.osd_timeout_ms as i64 + i64::from(delta)).clamp(500, 5000) as u64;
+                if ms == next.osd_timeout_ms {
+                    return;
+                }
+                next.osd_timeout_ms = ms;
+                crate::config::persist_config_patch(&ConfigPatch::OsdTimeoutMs(ms));
+            }
+            SettingsAct::SlotMoveOrder { zone, index, delta } => {
+                let mut slots =
+                    BarSlots::from_bar_lists(&next.bar_left, &next.bar_center, &next.bar_right);
+                if !slots.move_order(zone, index, delta) {
+                    return;
+                }
+                slots_patch = Some(slots);
+            }
+            SettingsAct::SlotMoveZone { from, index, to } => {
+                let mut slots =
+                    BarSlots::from_bar_lists(&next.bar_left, &next.bar_center, &next.bar_right);
+                if !slots.move_zone(from, index, to) {
+                    return;
+                }
+                slots_patch = Some(slots);
+            }
+            SettingsAct::SlotHide { zone, index } => {
+                let mut slots =
+                    BarSlots::from_bar_lists(&next.bar_left, &next.bar_center, &next.bar_right);
+                if slots.hide(zone, index).is_none() {
+                    return;
+                }
+                slots_patch = Some(slots);
+            }
+            SettingsAct::SlotAddFromHidden(module) => {
+                let mut slots =
+                    BarSlots::from_bar_lists(&next.bar_left, &next.bar_center, &next.bar_right);
+                if !slots.add(self.st.settings_ui.slot_target, module) {
+                    return;
+                }
+                slots_patch = Some(slots);
+            }
+            SettingsAct::ToggleModuleFlag(flag) => match flag {
+                ModuleFlag::Seconds => {
+                    next.show_seconds = !next.show_seconds;
+                    crate::config::persist_config_patch(&ConfigPatch::ShowSeconds(
+                        next.show_seconds,
+                    ));
+                }
+                ModuleFlag::TrayLazy => {
+                    next.tray_lazy = !next.tray_lazy;
+                    crate::config::persist_config_patch(&ConfigPatch::TrayLazy(next.tray_lazy));
+                }
+                ModuleFlag::TimerDnd => {
+                    next.timer.dnd = !next.timer.dnd;
+                    crate::config::persist_config_patch(&ConfigPatch::TimerDnd(next.timer.dnd));
+                }
+                ModuleFlag::HideEmptyWs => {
+                    next.hide_empty_ws = !next.hide_empty_ws;
+                    crate::config::persist_config_patch(&ConfigPatch::HideEmptyWs(
+                        next.hide_empty_ws,
+                    ));
+                }
+                ModuleFlag::Weather => {
+                    let mut slots =
+                        BarSlots::from_bar_lists(&next.bar_left, &next.bar_center, &next.bar_right);
+                    if !slots.remove_module(ModuleId::Weather) {
+                        slots.add(crate::config::SlotZone::Left, ModuleId::Weather);
+                    }
+                    slots_patch = Some(slots);
+                }
+                ModuleFlag::SysEq => {
+                    let mut slots =
+                        BarSlots::from_bar_lists(&next.bar_left, &next.bar_center, &next.bar_right);
+                    if !slots.remove_module(ModuleId::SysEq) {
+                        slots.add(crate::config::SlotZone::Right, ModuleId::SysEq);
+                    }
+                    slots_patch = Some(slots);
+                }
+            },
+            SettingsAct::ToggleSyncMako => {
+                next.sync_mako = !next.sync_mako;
+                crate::config::persist_config_patch(&ConfigPatch::SyncMako(next.sync_mako));
+            }
+            SettingsAct::ToggleSyncAnyrun => {
+                next.sync_anyrun = !next.sync_anyrun;
+                crate::config::persist_config_patch(&ConfigPatch::SyncAnyrun(next.sync_anyrun));
+            }
+            SettingsAct::ApplyProfile(profile) => {
+                slots_patch = Some(BarSlots::for_profile(profile));
+                self.st.settings_ui.toast = Some(match profile {
+                    BarProfile::Full => "PROFILE: FULL",
+                    BarProfile::Minimal => "PROFILE: MINIMAL",
+                    BarProfile::Focus => "PROFILE: FOCUS",
+                });
+            }
+            _ => return,
+        }
+
+        if let Some(slots) = slots_patch {
+            let (l, c, r) = slots.to_bar_lists();
+            next.bar_left = l;
+            next.bar_center = c;
+            next.bar_right = r;
+            next.slots = None;
+            crate::config::persist_config_patch(&ConfigPatch::BarSlots(&slots));
+        }
+
+        self.apply_config_reload(next);
+        if sync_palette && (self.st.set.sync_mako || self.st.set.sync_anyrun) {
+            let msg = apply_ecosystem_sync(
+                &self.st.set.theme,
+                self.st.set.opacity,
+                self.st.set.sync_mako,
+                self.st.set.sync_anyrun,
+            );
+            self.st.settings_ui.toast = Some(msg);
+            self.mark_popup_dirty(PopupKind::Settings);
         }
     }
 

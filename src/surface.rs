@@ -72,6 +72,16 @@ pub struct PopupSpec<'a> {
     pub h: i32,
 }
 
+pub struct CenteredPanelSpec<'a> {
+    pub output: Option<&'a wl_output::WlOutput>,
+    pub out_id: u32,
+    pub out_name: String,
+    pub scale: i32,
+    pub w: i32,
+    pub h: i32,
+    pub namespace: &'a str,
+}
+
 pub struct OsdSpec<'a> {
     pub output: Option<&'a wl_output::WlOutput>,
     pub out_id: u32,
@@ -167,6 +177,53 @@ impl Surf {
             configured: false,
             frame_pending: false,
         })
+    }
+
+    /// Create a centered `Layer::Overlay` panel (`Anchor::empty()`) that accepts pointer clicks
+    /// and exclusive keyboard focus (for `Esc` dismissal).
+    pub fn create_centered_panel(
+        qh: &QueueHandle<App>,
+        compositor: &CompositorState,
+        layer_shell: &LayerShell,
+        spec: CenteredPanelSpec<'_>,
+    ) -> Self {
+        let scale = spec.scale.max(1);
+        let wl_surface = compositor.create_surface(qh);
+        wl_surface.set_buffer_scale(scale);
+
+        let layer = layer_shell.create_layer_surface(
+            qh,
+            wl_surface,
+            Layer::Overlay,
+            Some(spec.namespace),
+            spec.output,
+        );
+        // Empty anchor centres the overlay surface both horizontally and vertically on the output.
+        layer.set_anchor(Anchor::empty());
+        layer.set_size(spec.w.max(1) as u32, spec.h.max(1) as u32);
+        layer.set_exclusive_zone(-1);
+        layer.set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
+        layer.commit();
+
+        Self {
+            kind: SKind::Popup,
+            role: SurfaceRole::Layer(layer),
+            out_id: spec.out_id,
+            out_name: spec.out_name,
+            w: spec.w,
+            h: spec.h,
+            scale,
+            pool: None,
+            last_slot_ptr: 0,
+            zones: Zones::new(),
+            mod_rects: Vec::new(),
+            damaged_rects: Vec::new(),
+            dirty: false,
+            full_redraw: true,
+            dirty_mask: DIRTY_ALL,
+            configured: false,
+            frame_pending: false,
+        }
     }
 
     pub fn create_osd(

@@ -1,8 +1,8 @@
 use crate::{
     font::Fonts,
     icons::{self, LauncherLogo},
-    modules::{Module, Ui},
-    msg::{Act, Rect, State},
+    modules::{popup_action_for, popup_open_for, Module, Ui},
+    msg::{Rect, State},
 };
 
 pub struct LauncherMod;
@@ -40,35 +40,28 @@ impl Module for LauncherMod {
         let box_sz = box_size(logo);
         let box_r =
             Rect { x: r.x + (r.w - box_sz) / 2, y: r.y + (r.h - box_sz) / 2, w: box_sz, h: box_sz };
-        // Framed like every other chip on the bar: `theme.bg` fill plus a 1px `theme.border` edge,
-        // so the launcher reads as one framed element whatever mark is configured.
+        // Framed like every other chip on the bar: `theme.bg` fill plus a 1px border that
+        // lights to `theme.accent` while the settings overlay is open.
+        let frame = if popup_open_for(st, Self::ID) { t.accent } else { t.border };
         ui.cv.rect(box_r.x, box_r.y, box_r.w, box_r.h, t.bg);
-        ui.cv.outline(box_r.x, box_r.y, box_r.w, box_r.h, 1, t.border);
+        ui.cv.outline(box_r.x, box_r.y, box_r.w, box_r.h, 1, frame);
 
-        let (art_w, art_h) = logo.size();
-        let (iw, ih) = (art_w * ICON_SCALE, art_h * ICON_SCALE);
-        let ix = box_r.x + (box_r.w - iw) / 2;
-        let iy = box_r.y + (box_r.h - ih) / 2;
-        match logo {
-            LauncherLogo::Mark(mark) => {
-                icons::draw_icon_7x7_canvas(ui.cv, ix, iy, mark, ICON_SCALE, t.accent);
-            }
-            LauncherLogo::Bytes(rows) => {
-                let widened = icons::widen_u8_rows(rows);
-                icons::draw_bits_canvas(ui.cv, ix, iy, 8, &widened, ICON_SCALE, t.accent);
-            }
-            LauncherLogo::Bits { w, rows } => {
-                icons::draw_bits_canvas(ui.cv, ix, iy, w, rows, ICON_SCALE, t.accent);
-            }
+        icons::draw_launcher_logo(ui.cv, box_r, logo, ICON_SCALE, t.accent);
+        if let Some(act) = popup_action_for(st, Self::ID) {
+            ui.zones.push(ui.slot, box_r, act);
         }
-        ui.zones.push(ui.slot, box_r, Act::Launch);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{canvas::Canvas, config::Settings, zones::Zones};
+    use crate::{
+        canvas::Canvas,
+        config::Settings,
+        msg::{Act, PopupKind},
+        zones::Zones,
+    };
 
     fn state(logo: &str) -> State {
         let set = Settings {
@@ -106,7 +99,7 @@ mod tests {
         cv.fill(st.set.theme.bg);
         let mut ui = Ui { cv: &mut cv, fonts: &mut fonts, zones: &mut zones, slot: 0, scale: 1 };
         LauncherMod::draw(&mut ui, &st, "DP-1", Rect { x: 0, y: 0, w: 22, h: 34 }, false);
-        assert_eq!(zones.hit((11.0, 17.0)), Some(&Act::Launch));
+        assert_eq!(zones.hit((11.0, 17.0)), Some(&Act::PopupToggle(PopupKind::Settings)));
 
         let px = |x: i32, y: i32| {
             let i = ((y * 22 + x) * 4) as usize;
@@ -140,7 +133,7 @@ mod tests {
         cv.fill(st.set.theme.bg);
         let mut ui = Ui { cv: &mut cv, fonts: &mut fonts, zones: &mut zones, slot: 0, scale: 1 };
         LauncherMod::draw(&mut ui, &st, "DP-1", Rect { x: 0, y: 0, w: 22, h: 34 }, false);
-        assert_eq!(zones.hit((11.0, 17.0)), Some(&Act::Launch));
+        assert_eq!(zones.hit((11.0, 17.0)), Some(&Act::PopupToggle(PopupKind::Settings)));
 
         let px = |x: i32, y: i32| {
             let i = ((y * 22 + x) * 4) as usize;
@@ -227,7 +220,7 @@ mod tests {
         LauncherMod::draw(&mut ui, &st, "DP-1", Rect { x: 0, y: 0, w: 26, h: 34 }, false);
 
         // The box is centred in the 34px bar and matches the measured width.
-        assert_eq!(zones.hit((13.0, 17.0)), Some(&Act::Launch));
+        assert_eq!(zones.hit((13.0, 17.0)), Some(&Act::PopupToggle(PopupKind::Settings)));
         // Frame corners take the border colour, the art leaves the interior otherwise untouched.
         let px = |x: i32, y: i32| {
             let i = ((y * 26 + x) * 4) as usize;

@@ -1,3 +1,5 @@
+mod slots;
+mod sync;
 mod theme;
 mod watch;
 
@@ -10,9 +12,20 @@ use std::{
 use serde::Deserialize;
 use smithay_client_toolkit::shell::wlr_layer::Anchor;
 
-use theme::de_theme;
-pub use theme::{argb_to_premul_bytes, argb_to_xrgb_bytes, mix, Theme};
+pub use slots::{BarProfile, BarSlots, ModuleId, SlotZone};
+pub use sync::apply_ecosystem_sync;
+use theme::de_theme_config;
+#[cfg(test)]
+pub use theme::DEFAULT_CHARGE;
+pub use theme::{
+    argb_to_premul_bytes, argb_to_xrgb_bytes, mix, ColorMode, Theme, ThemeConfig, ThemeScheme,
+    PRESETS,
+};
 pub use watch::InotifyWatch;
+
+fn default_opacity() -> u8 {
+    100
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -35,7 +48,25 @@ pub enum OsdStyle {
     MicroBlade,
 }
 
+impl OsdStyle {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::InlineFill => "inline_fill",
+            Self::MicroBlade => "micro_blade",
+        }
+    }
+}
+
 impl BarPos {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Top => "top",
+            Self::Bottom => "bottom",
+            Self::Left => "left",
+            Self::Right => "right",
+        }
+    }
+
     pub fn is_vertical(self) -> bool {
         matches!(self, Self::Left | Self::Right)
     }
@@ -166,7 +197,15 @@ pub struct Settings {
     pub bar_margin: i32,
     pub bar_float: bool,
     pub opaque: bool,
+    /// Bar background opacity (`10..=100`). Values below `100` render as translucent `Argb8888`.
+    #[serde(default = "default_opacity")]
+    pub opacity: u8,
     pub show_seconds: bool,
+    pub hide_empty_ws: bool,
+    pub sync_mako: bool,
+    pub sync_anyrun: bool,
+    /// Optional structured slot layout; when present, populates `bar_left`/`bar_center`/`bar_right`.
+    pub slots: Option<BarSlots>,
     pub pixel_font: bool,
     pub osd_timeout_ms: u64,
     pub osd_style: OsdStyle,
@@ -189,8 +228,11 @@ pub struct Settings {
     pub cc_wifi_tui: Vec<String>,
     /// Terminal command that opens the Bluetooth manager.
     pub cc_bt_tui: Vec<String>,
-    #[serde(deserialize_with = "de_theme")]
+    /// Resolved active palette (`theme_cfg.active()`), cached for zero-overhead draws.
+    #[serde(skip)]
     pub theme: Theme,
+    #[serde(rename = "theme", deserialize_with = "de_theme_config")]
+    pub theme_cfg: ThemeConfig,
     pub popup: HashMap<String, String>,
     pub weather: WeatherCfg,
     pub sunset: SunsetCfg,
@@ -201,6 +243,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         let mut popup = HashMap::new();
+        popup.insert("launcher".to_string(), "settings".to_string());
         popup.insert("clock".to_string(), "cal".to_string());
         popup.insert("cpu".to_string(), "sys".to_string());
         popup.insert("ram".to_string(), "sys".to_string());
@@ -216,7 +259,12 @@ impl Default for Settings {
             bar_margin: 0,
             bar_float: false,
             opaque: true,
+            opacity: 100,
             show_seconds: false,
+            hide_empty_ws: false,
+            sync_mako: false,
+            sync_anyrun: false,
+            slots: None,
             pixel_font: true,
             osd_timeout_ms: 1500,
             osd_style: OsdStyle::default(),
@@ -255,6 +303,7 @@ impl Default for Settings {
             cc_wifi_tui: vec!["ghostty".to_string(), "-e".to_string(), "nmtui".to_string()],
             cc_bt_tui: vec!["ghostty".to_string(), "-e".to_string(), "bluetoothctl".to_string()],
             theme: Theme::default(),
+            theme_cfg: ThemeConfig::default(),
             weather: WeatherCfg::default(),
             sunset: SunsetCfg::default(),
             timer: TimerCfg::default(),
@@ -326,6 +375,7 @@ impl Settings {
     pub fn from_json_str(raw: &str) -> Option<Self> {
         match serde_json::from_str::<Settings>(raw) {
             Ok(mut s) => {
+                s.theme = s.theme_cfg.active();
                 if s.bar_h == 0 {
                     eprintln!("lintel: bar_h must be > 0, falling back to 34");
                     s.bar_h = 34;
@@ -336,6 +386,13 @@ impl Settings {
                 }
                 // A 200-char pill would push every other module off the bar.
                 s.media.max_chars = s.media.max_chars.clamp(8, 80);
+                s.opacity = s.opacity.clamp(10, 100);
+                if let Some(slots) = s.slots.as_ref() {
+                    let (l, c, r) = slots.to_bar_lists();
+                    s.bar_left = l;
+                    s.bar_center = c;
+                    s.bar_right = r;
+                }
                 Some(s)
             }
             Err(err) => {
@@ -356,8 +413,17 @@ impl Settings {
         self.bar_h.min(i32::MAX as u32) as i32 + margin_excl
     }
 
+    pub fn bar_bg(&self) -> u32 {
+        let op = self.opacity.clamp(10, 100);
+        if op >= 100 {
+            return self.theme.bg;
+        }
+        let alpha = (u32::from(op) * 255 + 50) / 100;
+        (alpha << 24) | (self.theme.bg & 0x00FF_FFFF)
+    }
+
     pub fn is_opaque(&self) -> bool {
-        self.opaque && (self.theme.bg >> 24) == 0xFF && !self.bar_float
+        self.opaque && self.opacity >= 100 && (self.theme.bg >> 24) == 0xFF && !self.bar_float
     }
 
     pub fn layer_margins(&self) -> (i32, i32, i32, i32) {
@@ -374,6 +440,206 @@ impl Settings {
             BarPos::Left => (m, 0, m, m),
             BarPos::Right => (m, m, m, 0),
         }
+    }
+}
+
+/// Surgical change persisted by the settings panel without overwriting unrelated keys.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConfigPatch<'a> {
+    ColorMode(ColorMode),
+    ThemePreset { id: &'a str, scheme: ThemeScheme },
+    Opacity(u8),
+    BarPos(BarPos),
+    BarHeight(u32),
+    BarMargin(i32),
+    BarFloat(bool),
+    ShowSeconds(bool),
+    HideEmptyWs(bool),
+    OsdStyle(OsdStyle),
+    OsdTimeoutMs(u64),
+    LauncherLogo(&'a str),
+    TrayLazy(bool),
+    TimerDnd(bool),
+    SyncMako(bool),
+    SyncAnyrun(bool),
+    BarSlots(&'a BarSlots),
+}
+
+fn ensure_theme_pair(map: &mut serde_json::Map<String, serde_json::Value>) {
+    let is_pair = map.get("theme").and_then(serde_json::Value::as_object).is_some_and(|obj| {
+        obj.contains_key("mode") || obj.contains_key("dark") || obj.contains_key("light")
+    });
+    if is_pair {
+        return;
+    }
+    let existing = map.remove("theme");
+    let mut pair = serde_json::Map::new();
+    pair.insert("dark".to_string(), serde_json::Value::String("yami".to_string()));
+    pair.insert("light".to_string(), serde_json::Value::String("seoulbones-light".to_string()));
+
+    let inferred_mode = match existing {
+        Some(val) => {
+            let mode = serde_json::from_value::<Settings>(serde_json::json!({ "theme": val }))
+                .map(|s| s.theme_cfg.mode)
+                .unwrap_or(ColorMode::Dark);
+            let slot = match mode {
+                ColorMode::Light => "light",
+                _ => "dark",
+            };
+            pair.insert(slot.to_string(), val);
+            mode
+        }
+        None => ColorMode::Dark,
+    };
+    pair.insert("mode".to_string(), serde_json::Value::String(inferred_mode.as_str().to_string()));
+    map.insert("theme".to_string(), serde_json::Value::Object(pair));
+}
+
+/// Apply one [`ConfigPatch`] to an existing JSON document (or create a fresh object when `None`),
+/// preserving unrelated keys and custom nested objects.
+pub fn patch_json_str(existing: Option<&str>, patch: &ConfigPatch<'_>) -> Result<String, String> {
+    let mut root: serde_json::Value = match existing {
+        Some(raw) if !raw.trim().is_empty() => {
+            serde_json::from_str(raw).map_err(|err| format!("invalid config.json: {err}"))?
+        }
+        _ => serde_json::Value::Object(serde_json::Map::new()),
+    };
+    let map =
+        root.as_object_mut().ok_or_else(|| "config.json root must be a JSON object".to_string())?;
+
+    match *patch {
+        ConfigPatch::ColorMode(mode) => {
+            ensure_theme_pair(map);
+            let pair = map.get_mut("theme").and_then(serde_json::Value::as_object_mut).unwrap();
+            pair.insert("mode".to_string(), serde_json::Value::String(mode.as_str().to_string()));
+        }
+        ConfigPatch::ThemePreset { id, scheme } => {
+            ensure_theme_pair(map);
+            let pair = map.get_mut("theme").and_then(serde_json::Value::as_object_mut).unwrap();
+            pair.insert("mode".to_string(), serde_json::Value::String(scheme.as_str().to_string()));
+            pair.insert(scheme.as_str().to_string(), serde_json::Value::String(id.to_string()));
+        }
+        ConfigPatch::Opacity(op) => {
+            map.insert("opacity".to_string(), serde_json::Value::from(op.clamp(10, 100)));
+        }
+        ConfigPatch::BarPos(pos) => {
+            map.insert("bar_pos".to_string(), serde_json::Value::String(pos.as_str().to_string()));
+        }
+        ConfigPatch::BarHeight(h) => {
+            map.insert("bar_h".to_string(), serde_json::Value::from(h));
+        }
+        ConfigPatch::BarMargin(m) => {
+            map.insert("bar_margin".to_string(), serde_json::Value::from(m));
+        }
+        ConfigPatch::BarFloat(on) => {
+            map.insert("bar_float".to_string(), serde_json::Value::Bool(on));
+        }
+        ConfigPatch::ShowSeconds(on) => {
+            map.insert("show_seconds".to_string(), serde_json::Value::Bool(on));
+        }
+        ConfigPatch::HideEmptyWs(on) => {
+            map.insert("hide_empty_ws".to_string(), serde_json::Value::Bool(on));
+        }
+        ConfigPatch::OsdStyle(style) => {
+            map.insert(
+                "osd_style".to_string(),
+                serde_json::Value::String(style.as_str().to_string()),
+            );
+        }
+        ConfigPatch::OsdTimeoutMs(ms) => {
+            map.insert("osd_timeout_ms".to_string(), serde_json::Value::from(ms));
+        }
+        ConfigPatch::LauncherLogo(logo) => {
+            map.insert("launcher_logo".to_string(), serde_json::Value::String(logo.to_string()));
+        }
+        ConfigPatch::TrayLazy(on) => {
+            map.insert("tray_lazy".to_string(), serde_json::Value::Bool(on));
+        }
+        ConfigPatch::TimerDnd(on) => {
+            if !map.get("timer").is_some_and(serde_json::Value::is_object) {
+                map.insert("timer".to_string(), serde_json::Value::Object(serde_json::Map::new()));
+            }
+            let timer = map.get_mut("timer").and_then(serde_json::Value::as_object_mut).unwrap();
+            timer.insert("dnd".to_string(), serde_json::Value::Bool(on));
+        }
+        ConfigPatch::SyncMako(on) => {
+            map.insert("sync_mako".to_string(), serde_json::Value::Bool(on));
+        }
+        ConfigPatch::SyncAnyrun(on) => {
+            map.insert("sync_anyrun".to_string(), serde_json::Value::Bool(on));
+        }
+        ConfigPatch::BarSlots(slots) => {
+            let (l, c, r) = slots.to_bar_lists();
+            let to_json = |v: Vec<String>| {
+                serde_json::Value::Array(v.into_iter().map(serde_json::Value::String).collect())
+            };
+            map.insert("bar_left".to_string(), to_json(l));
+            map.insert("bar_center".to_string(), to_json(c));
+            map.insert("bar_right".to_string(), to_json(r));
+            map.remove("slots");
+        }
+    }
+
+    let mut out = serde_json::to_string_pretty(&root).map_err(|err| err.to_string())?;
+    out.push('\n');
+    Ok(out)
+}
+
+/// Atomically reset `~/.config/lintel/config.json` to the built-in example defaults.
+pub fn persist_reset_defaults() {
+    let Some(path) = Settings::config_path() else {
+        return;
+    };
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let tmp = path.with_extension("json.tmp");
+    let raw = include_str!("../../config.example.json");
+    if let Err(err) = fs::write(&tmp, raw) {
+        eprintln!("lintel: failed to write {}: {err}", tmp.display());
+        return;
+    }
+    if let Err(err) = fs::rename(&tmp, &path) {
+        eprintln!("lintel: failed to replace {}: {err}", path.display());
+        let _ = fs::remove_file(&tmp);
+    }
+}
+
+/// Atomically patch `~/.config/lintel/config.json` (via `config.json.tmp` + rename).
+pub fn persist_config_patch(patch: &ConfigPatch<'_>) {
+    let Some(path) = Settings::config_path() else {
+        eprintln!("lintel: cannot resolve config path to save settings");
+        return;
+    };
+    if let Some(parent) = path.parent() {
+        if let Err(err) = fs::create_dir_all(parent) {
+            eprintln!("lintel: failed to create {}: {err}", parent.display());
+            return;
+        }
+    }
+    let existing = match fs::read_to_string(&path) {
+        Ok(raw) => Some(raw),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+        Err(err) => {
+            eprintln!("lintel: failed to read {}: {err}", path.display());
+            return;
+        }
+    };
+    let next = match patch_json_str(existing.as_deref(), patch) {
+        Ok(s) => s,
+        Err(err) => {
+            eprintln!("lintel: skipped saving setting ({err})");
+            return;
+        }
+    };
+    let tmp = path.with_extension("json.tmp");
+    if let Err(err) = fs::write(&tmp, next) {
+        eprintln!("lintel: failed to write {}: {err}", tmp.display());
+        return;
+    }
+    if let Err(err) = fs::rename(&tmp, &path) {
+        eprintln!("lintel: failed to replace {}: {err}", path.display());
+        let _ = fs::remove_file(&tmp);
     }
 }
 
@@ -595,6 +861,7 @@ mod tests {
         assert!(s.has_module("caffeine"));
         assert!(s.has_module("sunset"));
         assert!(s.has_module("timer"));
+        assert_eq!(s.popup.get("launcher").map(String::as_str), Some("settings"));
         assert_eq!(s.popup.get("eq").map(String::as_str), Some("sys"));
         assert_eq!(s.popup.get("vol").map(String::as_str), Some("sound"));
         assert_eq!(s.popup.get("bat").map(String::as_str), Some("cc"));
@@ -609,6 +876,7 @@ mod tests {
         assert!(s.tray_ignore.is_empty());
         assert!(!s.tray_lazy);
         assert_eq!(s.theme, Theme::default());
+        assert_eq!(s.theme_cfg, ThemeConfig::default());
 
         let ttf_by_name = Settings::from_json_str(r#"{"font":"PixelCode"}"#).unwrap();
         assert!(!ttf_by_name.uses_builtin_pixel_font());
@@ -628,5 +896,75 @@ mod tests {
         assert!(Settings::from_json_str(r#"{"bar_h":"34"}"#).is_none());
         // An empty document is a valid config: it just takes every default.
         assert_eq!(Settings::from_json_str("{}"), Some(Settings::default()));
+    }
+
+    #[test]
+    fn patch_json_str_preserves_unrelated_keys_and_upgrades_theme_pair() {
+        // Empty config gets a clean dark/light pair.
+        let fresh = patch_json_str(None, &ConfigPatch::ColorMode(ColorMode::Light)).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&fresh).unwrap();
+        assert_eq!(parsed["theme"]["mode"], "light");
+        assert_eq!(parsed["theme"]["dark"], "yami");
+        assert_eq!(parsed["theme"]["light"], "seoulbones-light");
+
+        // String preset upgrades to a pair keeping the user's dark preset.
+        let upgraded = patch_json_str(
+            Some(r#"{"theme":"vesper","custom_note":"keep"}"#),
+            &ConfigPatch::ColorMode(ColorMode::Light),
+        )
+        .unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&upgraded).unwrap();
+        assert_eq!(parsed["theme"]["mode"], "light");
+        assert_eq!(parsed["theme"]["dark"], "vesper");
+        assert_eq!(parsed["theme"]["light"], "seoulbones-light");
+        assert_eq!(parsed["custom_note"], "keep");
+
+        // Switching back to dark preserves a custom light object untouched.
+        let pair_src = r##"{"theme":{"mode":"light","dark":"vesper","light":{"base":"seoulbones-light","accent":"#006f89"}}}"##;
+        let flipped =
+            patch_json_str(Some(pair_src), &ConfigPatch::ColorMode(ColorMode::Dark)).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&flipped).unwrap();
+        assert_eq!(parsed["theme"]["mode"], "dark");
+        assert_eq!(parsed["theme"]["light"]["accent"], "#006f89");
+
+        // Setting a preset updates both `mode` and its polarity slot.
+        let preset = patch_json_str(
+            Some(&flipped),
+            &ConfigPatch::ThemePreset { id: "yami", scheme: ThemeScheme::Dark },
+        )
+        .unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&preset).unwrap();
+        assert_eq!(parsed["theme"]["dark"], "yami");
+        assert_eq!(parsed["theme"]["light"]["accent"], "#006f89");
+
+        // Nested timer fields are preserved when toggling `timer.dnd`.
+        let timer_patched = patch_json_str(
+            Some(r#"{"timer":{"default_mins":45,"notify":false}}"#),
+            &ConfigPatch::TimerDnd(true),
+        )
+        .unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&timer_patched).unwrap();
+        assert_eq!(parsed["timer"]["default_mins"], 45);
+        assert_eq!(parsed["timer"]["notify"], false);
+        assert_eq!(parsed["timer"]["dnd"], true);
+
+        // Structured `slots` deserialize backward-compatibly and expand into `bar_*`.
+        let with_slots = Settings::from_json_str(
+            r#"{"slots":{"left":["launcher","workspaces"],"center":["clock"],"right":["battery"]}}"#,
+        )
+        .unwrap();
+        assert_eq!(with_slots.bar_left, vec!["launcher", "sep", "ws"]);
+        assert_eq!(with_slots.bar_center, vec!["clock"]);
+        assert_eq!(with_slots.bar_right, vec!["power"]);
+
+        // Opacity < 100 disables opaque mode and sets alpha on `bar_bg`.
+        let translucent = Settings::from_json_str(r#"{"opacity":90}"#).unwrap();
+        assert_eq!(translucent.opacity, 90);
+        assert!(!translucent.is_opaque());
+        assert_eq!(translucent.bar_bg() >> 24, 230);
+
+        // Invalid or non-object JSON is refused instead of overwritten.
+        assert!(patch_json_str(Some("{ bad"), &ConfigPatch::BarFloat(true)).is_err());
+        assert!(patch_json_str(Some("[]"), &ConfigPatch::BarFloat(true)).is_err());
     }
 }

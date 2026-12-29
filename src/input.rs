@@ -157,10 +157,7 @@ impl App {
             Act::PopupToggle(kind) => self.toggle_popup(kind, surf_id, rect),
             Act::CalPrevMonth => self.step_cal_month(-1),
             Act::CalNextMonth => self.step_cal_month(1),
-            Act::Launch => {
-                let cmd = self.st.set.launcher_cmd.clone();
-                crate::spawn::detached(&cmd);
-            }
+            Act::Settings(act) => self.run_settings_action(act),
             Act::CaffeineToggle => self.toggle_caffeine(),
             Act::SunsetToggle => self.toggle_sunset(),
             Act::TimerToggle => self.timer_toggle(),
@@ -357,6 +354,12 @@ impl PointerHandler for App {
                         // stacked `dd`/`mm`/`yy` date (a no-op on a horizontal bar, which already
                         // shows both).
                         self.toggle_clock_date();
+                    } else if *button == BTN_RIGHT
+                        && matches!(hit, Some((Act::PopupToggle(PopupKind::Settings), _)))
+                    {
+                        // Right click on the settings button still spawns the configured launcher.
+                        let cmd = self.st.set.launcher_cmd.clone();
+                        crate::spawn::detached(&cmd);
                     } else if *button == BTN_RIGHT && matches!(hit, Some((Act::SunsetToggle, _))) {
                         // Right click on the sunset chip = swap auto/forced-night.
                         self.cycle_sunset_mode();

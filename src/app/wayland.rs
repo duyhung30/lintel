@@ -217,6 +217,10 @@ impl OutputHandler for App {
 impl LayerShellHandler for App {
     fn closed(&mut self, _conn: &Connection, _qh: &QueueHandle<Self>, layer: &LayerSurface) {
         let target = layer.wl_surface().id();
+        if self.popup_surf.as_ref().is_some_and(|p| p.wl_surface().id() == target) {
+            self.close_popup();
+            return;
+        }
         if self.osd_surf.as_ref().is_some_and(|o| o.wl_surface().id() == target) {
             self.close_osd();
             return;
@@ -234,6 +238,21 @@ impl LayerShellHandler for App {
         _serial: u32,
     ) {
         let target = layer.wl_surface().id();
+        if let Some(pop) = self.popup_surf.as_mut() {
+            if pop.wl_surface().id() == target {
+                let (cw, ch) = configure.new_size;
+                if cw > 0 {
+                    pop.w = cw as i32;
+                }
+                if ch > 0 {
+                    pop.h = ch as i32;
+                }
+                pop.configured = true;
+                pop.dirty = true;
+                pop.full_redraw = true;
+                return;
+            }
+        }
         if let Some(osd) = self.osd_surf.as_mut() {
             if osd.wl_surface().id() == target {
                 let (cw, ch) = configure.new_size;

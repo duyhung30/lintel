@@ -61,7 +61,7 @@ mod tests {
     fn find_rect_locates_a_zone_without_a_pointer() {
         let mut z = Zones::new();
         z.begin_slot(0);
-        z.push(0, Rect { x: 1, y: 2, w: 3, h: 4 }, Act::Launch);
+        z.push(0, Rect { x: 1, y: 2, w: 3, h: 4 }, Act::PopupToggle(PopupKind::Settings));
         z.push(0, Rect { x: 10, y: 0, w: 20, h: 22 }, Act::PopupToggle(PopupKind::Cc));
         z.begin_slot(1);
         z.push(1, Rect { x: 5, y: 5, w: 5, h: 5 }, Act::PopupToggle(PopupKind::Cc));
@@ -71,7 +71,10 @@ mod tests {
             z.find_rect(&Act::PopupToggle(PopupKind::Cc)),
             Some(Rect { x: 10, y: 0, w: 20, h: 22 })
         );
-        assert_eq!(z.find_rect(&Act::Launch), Some(Rect { x: 1, y: 2, w: 3, h: 4 }));
+        assert_eq!(
+            z.find_rect(&Act::PopupToggle(PopupKind::Settings)),
+            Some(Rect { x: 1, y: 2, w: 3, h: 4 })
+        );
         // A panel that no chip owns has no anchor.
         assert_eq!(z.find_rect(&Act::PopupToggle(PopupKind::Wx)), None);
     }

@@ -347,6 +347,7 @@ impl HyprState {
                 active,
                 focused,
                 urgent: w.urgent,
+                occupied: !w.last_window.is_empty(),
             });
         }
 

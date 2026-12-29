@@ -119,7 +119,7 @@ usage: lintel [command]
   reload                     re-read ~/.config/lintel/config.json now
   status                     print bar state as single-line JSON
   clock-date [on|off|toggle] switch a vertical clock between HH/MM and dd/mm/yy
-  popup <kind>               open cal | sys | sound | wx | cc | media (again to close)
+  popup <kind>               open cal | sys | sound | wx | cc | settings | media (again to close)
   popup close                close the open panel
   vol up|down|mute|<0..=150> control audio volume (alias: volume)
   bl up|down|<1..=100>       control screen backlight (alias: backlight)
@@ -193,9 +193,11 @@ pub fn parse(line: &str) -> Result<Cmd, String> {
             match rest.first().map(String::as_str) {
                 None => Err("usage: popup <kind>|close".to_string()),
                 Some("close") => Ok(Cmd::Popup(None)),
-                Some(name) => PopupKind::parse(name)
-                    .map(|kind| Cmd::Popup(Some(kind)))
-                    .ok_or_else(|| format!("unknown panel `{name}`, want cal|sys|sound|wx|cc")),
+                Some(name) => {
+                    PopupKind::parse(name).map(|kind| Cmd::Popup(Some(kind))).ok_or_else(|| {
+                        format!("unknown panel `{name}`, want cal|sys|sound|wx|cc|settings")
+                    })
+                }
             }
         }
         "vol" | "volume" => {
@@ -451,6 +453,7 @@ mod tests {
         assert_eq!(parse("sunset NIGHT on"), Ok(Cmd::SunsetNight(Some(true))));
         assert_eq!(parse("caffeine toggle"), Ok(Cmd::Caffeine(None)));
         assert_eq!(parse("popup cc"), Ok(Cmd::Popup(Some(PopupKind::Cc))));
+        assert_eq!(parse("popup settings"), Ok(Cmd::Popup(Some(PopupKind::Settings))));
         assert_eq!(parse("POPUP Cal"), Ok(Cmd::Popup(Some(PopupKind::Cal))));
         assert_eq!(parse("popup close"), Ok(Cmd::Popup(None)));
 

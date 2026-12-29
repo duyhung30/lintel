@@ -13,9 +13,12 @@ performance budgets.
 - **Modules**: `launcher`, `ws`, `title`, `clock` (`cal` popup), `tray`, `cpu` / `ram` / `temp` /
   `eq` (`sys` popup), `weather` (`wx` panel), `vol` (`sound` popup), `backlight`, `bat` / `power`
   (control centre), `caffeine`, `sunset`, `timer`, `media`, `sep`.
-- **Panels** are real `xdg_popup` surfaces: calendar, system sparklines, audio sink list, weather
+- **Panels** are real `xdg_popup` surfaces (calendar, system sparklines, audio sink list, weather
   panel, player controls, and a control centre with volume/backlight ladders, power profile,
-  battery and MPRIS.
+  battery and MPRIS), plus a centered 5-tab **Bar Settings** overlay (`settings`, `640×436`, opened
+  by left-clicking the `launcher` chip; right click still runs `launcher_cmd`) with theme/mode/opacity,
+  layout mockup, Left/Center/Right slot editor, module toggles, bar profiles, and `mako`/`anyrun`
+  theme sync.
 - **Multi-output** bars with per-surface hit zones, horizontal or vertical, HiDPI.
 - **Hot reload**: saving `~/.config/lintel/config.json` applies without a restart; a file that does
   not parse is logged and ignored, so a half-written edit never resets the bar.
@@ -94,7 +97,10 @@ cp config.example.json ~/.config/lintel/config.json
   visible neighbours, so a collapsed module never leaves a dangling rule.
 - Fonts: `font` (`"pixel3x5"` for the built-in bitmap font, or a TTF name), `font_px`, `font_path`,
   `font_fallbacks`, `pixel_font`.
-- `theme`: hex colours `bg`, `panel`, `border`, `text`, `dim`, `accent`, `ok`, `warn`, `err`.
+- `theme`: accepts a preset name (`yami`, `vesper`, `seoulbones-light`), a dark/light pair
+  `{ "mode": "dark"|"light", "dark": ..., "light": ... }` (each side a preset or override object),
+  or a custom object (`"base"` / `"scheme"` + overrides). Tokens: `bg`, `panel`, `border`, `text`,
+  `dim`, `accent`, `ok`, `warn`, `err`, `charge`. `lintel status` reports `"theme_mode"`.
 - `popup`: module id → panel, one of `cal`, `sys`, `sound`, `wx`, `cc`.
 - Module settings: `weather` (`lat`, `lon`, `city`, `refresh_mins`, `0` disables polling),
   `sunset` (`cmd`, `day_temp`, `night_temp`), `timer` (`default_mins`, `dnd`, `notify`),
@@ -115,7 +121,7 @@ version                    print the bar's version
 reload                     re-read ~/.config/lintel/config.json now
 status                     print bar state as single-line JSON
 clock-date [on|off|toggle] switch a vertical clock between HH/MM and dd/mm/yy
-popup <kind>               open cal | sys | sound | wx | cc | media (again to close)
+popup <kind>               open cal | sys | sound | wx | cc | settings | media (again to close)
 popup close                close the open panel
 vol up|down|mute|<0..=150> control audio volume
 bl up|down|<1..=100>       control screen backlight
@@ -141,7 +147,7 @@ env -u XDG_CONFIG_HOME HOME=/tmp/empty ./target/release/lintel --shot /tmp/bar.p
 ```
 
 Flags: `--width`, `--height`, `--scale <n>`, `--pos top|bottom|left|right`, `--popup <kind>`,
-`--no-media`, `--clock-date`.
+`--tab style|layout|slots|modules|system`, `--no-media`, `--clock-date`.
 
 ## Checks
 

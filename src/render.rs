@@ -106,11 +106,12 @@ pub fn draw_surf(
                 }
             }
             if !partial_ok {
+                let bg = st.set.bar_bg();
                 if st.set.bar_float && !opaque {
                     frame.cv.fill(0x0000_0000);
-                    frame.cv.rounded_rect(0, 0, surf.w, surf.h, 8, st.set.theme.bg);
+                    frame.cv.rounded_rect(0, 0, surf.w, surf.h, 8, bg);
                 } else {
-                    frame.cv.fill(st.set.theme.bg);
+                    frame.cv.fill(bg);
                 }
                 layout::draw_bar(&mut frame, &mut surf.mod_rects, st);
             }

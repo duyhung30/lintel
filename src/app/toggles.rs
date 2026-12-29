@@ -90,6 +90,7 @@ impl App {
                 notify_toggle("lintel-sunset", "Sunset", &body);
             }
         }
+        self.sync_auto_theme();
     }
 
     /// Right click on the sunset chip: flip between following the sun and a pinned night ramp.

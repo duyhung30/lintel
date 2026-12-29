@@ -55,17 +55,12 @@
     "ignore": []
   },
   "theme": {
-    "bg": "#0e0e0e",
-    "panel": "#191717",
-    "border": "#3a3634",
-    "text": "#c4bfbb",
-    "dim": "#877f7c",
-    "accent": "#cfc9c4",
-    "ok": "#bdb6b2",
-    "warn": "#d6be8c",
-    "err": "#cf8a9e"
+    "mode": "dark",
+    "dark": "yami",
+    "light": "seoulbones-light"
   },
   "popup": {
+    "launcher": "settings",
     "clock": "cal",
     "cpu": "sys",
     "ram": "sys",

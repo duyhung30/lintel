@@ -119,6 +119,26 @@ pub struct App {
 }
 
 impl App {
+    pub(crate) fn sync_auto_theme(&mut self) {
+        if self.st.set.theme_cfg.mode != crate::config::ColorMode::Auto {
+            return;
+        }
+        let resolved =
+            self.st.set.theme_cfg.resolve_active(self.st.toggles.sunset, self.st.clock.h);
+        if resolved != self.st.set.theme {
+            self.st.set.theme = resolved;
+            self.mark_all_dirty();
+            if let Some(pop) = self.popup_surf.as_mut() {
+                pop.dirty = true;
+                pop.full_redraw = true;
+            }
+            if let Some(osd) = self.osd_surf.as_mut() {
+                osd.dirty = true;
+                osd.full_redraw = true;
+            }
+        }
+    }
+
     pub fn mark_all_dirty(&mut self) {
         for surf in self.bars.values_mut() {
             surf.dirty = true;
@@ -550,6 +570,10 @@ impl App {
             || new_set.tray_ignore != self.st.set.tray_ignore;
 
         self.st.set = new_set;
+        if self.st.set.theme_cfg.mode == crate::config::ColorMode::Auto {
+            self.st.set.theme =
+                self.st.set.theme_cfg.resolve_active(self.st.toggles.sunset, self.st.clock.h);
+        }
 
         if fonts_changed {
             self.fonts = Fonts::load_from_settings(&self.st.set);
@@ -621,6 +645,14 @@ impl App {
             }
         }
         self.mark_all_dirty();
+        if let Some(pop) = self.popup_surf.as_mut() {
+            pop.dirty = true;
+            pop.full_redraw = true;
+        }
+        if let Some(osd) = self.osd_surf.as_mut() {
+            osd.dirty = true;
+            osd.full_redraw = true;
+        }
     }
 
     pub fn connect_compositor(&mut self) {

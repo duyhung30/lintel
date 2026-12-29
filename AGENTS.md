@@ -56,7 +56,7 @@ src/
 ├── zones.rs             Per-surface slot-indexed click/hover hit rects (Vec<(usize, Rect, Act)>)
 ├── popup/               xdg_popup sizing, xdg_positioner, aligned_anchor; one file per panel —
 │                        mod.rs (dispatch + placement), cal.rs, sys.rs (20-sample sparklines),
-│                        sound.rs, wx.rs, media.rs (#[cfg(feature = "mpris")]),
+│                        sound.rs, wx.rs, settings.rs (640x436 5-tab centered overlay), media.rs (#[cfg(feature = "mpris")]),
 │                        tray_menu.rs (#[cfg(feature = "tray")])
 ├── control_center/      `cc` panel (296x425 / 373 w/o MPRIS), split from former control_center.rs
 │   ├── mod.rs           Public re-exports, PowerProfile/CcAct/ChargeStatus/CcBatt/CcMedia/CcProbe/CcData/demo()
@@ -79,7 +79,9 @@ src/
 ├── msg.rs               State, WorkerMsg/VolCmd, Act, Clock, FocusTimer/TimerPhase, Bat/Cpu/Ram/Temp/Backlight/Vol/Toggles/TrayItem
 ├── config/              Configuration & theme presets (split from former config.rs)
 │   ├── mod.rs           BarPos, OsdStyle, Settings JSON loader (bad reload keeps running config), font finder
-│   ├── theme.rs         Theme, yami/vesper presets, hex parsing, de_theme, mix(), byte conversions
+│   ├── theme.rs         Theme (10 tokens incl. charge), ThemeScheme, ColorMode, ThemeConfig, PRESETS, contrast helpers, hex parsing, mix()
+│   ├── slots.rs         ModuleId, SlotZone, BarProfile, BarSlots (Left/Center/Right editor & profiles)
+│   ├── sync.rs          Idempotent theme sync for mako & anyrun (`apply_ecosystem_sync`)
 │   └── watch.rs         Raw libc InotifyWatch (directory watch for atomic rename saves)
 ├── shot.rs              Offline PNG renderer (--shot) + fixture_state() + unit test helper
 ├── spawn.rs             Command wrapper & detached() helper clearing inherited SIGTERM/SIGINT mask before exec
@@ -96,7 +98,7 @@ src/
 │                        dispatch, `tray_lazy` opt-out), dbusmenu.rs (`GetLayout` → `TrayMenuEntry`)
 └── modules/
     ├── mod.rs           Module trait, StackStr<N>, segmented meter helpers, module dispatch table
-    ├── launcher.rs      "launcher" — logo button (7x7 `[u8;7]` mark or 9x9/11x11 `[u16;N]` art), spawns launcher_cmd on click
+    ├── launcher.rs      "launcher" — settings chip (left opens centered `settings`, right spawns `launcher_cmd`)
     ├── sep.rs           "sep" — vertical 1px separator rule (or horizontal rule on vertical bar)
     ├── ws.rs            "ws" — per-output workspace squares + scroll/click navigation
     ├── title.rs         "title" — focused window app name (cleaned app_id / class)
@@ -126,7 +128,7 @@ src/
 
 ## 3. Visual & Pixel-Grid Conventions (Yami Monochrome)
 
-- **Bar geometry**: `bar_h: 34`, `0px` corners (unless `bar_float: true`), 1px `#3A3634` divider along the inner bar edge, `#0E0E0E` bg, `#191717` panels, `#C4BFBB` text, `#877F7C` dim labels, `#CFC9C4` accent (focused chip, active icons, discharging battery, popup/OSD primary ink & highlights, clock time; presets `yami`, `vesper`).
+- **Bar geometry & themes**: `bar_h: 34`, `0px` corners (unless `bar_float: true`), 1px divider along the inner bar edge. Default dark preset `yami`: `#0E0E0E` bg, `#191717` panels, `#3A3634` border, `#C4BFBB` text, `#877F7C` dim labels, `#CFC9C4` accent, `#7FA563` charge. Built-in presets in `PRESETS`: `yami` (dark), `vesper` (dark), and `seoulbones-light` (light); `ThemeConfig` stores `{ mode, dark, light }` and caches the active `Theme` in `Settings.theme`.
 - **Unified `2×2` pixel block grid**:
   - Built-in font (`"font": "pixel3x5"`, `"font_px": 14`): `scale = 2` → `10px` tall glyphs (`src/font/pixel3x5.rs`). Note `"pixel3x5"` glyphs are case-insensitive ASCII (rendered uppercase).
   - Launcher logos (`src/icons.rs`) come in five shapes, all painted at `scale = 2` through
@@ -382,10 +384,18 @@ src/
   (one `eprintln`, no child). Keep `config.example.json` on tools people actually ship
   (`nmtui`, `bluetoothctl`), never on a personal TUI.
 
+### Adding or Modifying a Theme (`src/config/theme.rs`)
+
+- **10 semantic tokens**: Surfaces (`bg`, `panel`, `border`), Inks (`text`, `dim`, `accent`), Status (`ok`, `warn`, `err`, `charge` defaulting to `DEFAULT_CHARGE = #7FA563`).
+- **Adding a preset**: define a `pub const fn <name>() -> Self` on `Theme` and append a `ThemePreset { id, scheme, aliases, theme }` entry to `PRESETS`. Unit tests assert unique ids, `preset.theme.scheme() == preset.scheme`, and opposite `bg`/`text` polarity.
+- **Dark/light contrast helpers**: never assume `t.bg` is dark ink on a filled surface or `t.accent` is bright. Use `t.contrast_ink(fill)` for text/icons painted over filled badges/tiles/bars, `t.status_ink(col)` for status foregrounds on light backgrounds, and `t.charge_border()` for charging battery frames.
+- **Config forms**: `de_theme_config` accepts a preset string, a `{ mode, dark, light }` pair object (each side a preset or override object), or a single custom/override object (`"base"`, `"scheme"`, or inferred from `"bg"` luma). Always set `s.theme = s.theme_cfg.active()` when deserializing `Settings`.
+- On hot reload (`App::apply_config_reload`), mark `bars`, `popup_surf`, and `osd_surf` dirty so an open panel or OSD flips polarity immediately.
+
 ### Touching the Battery (`src/modules/bat.rs`)
 
 - The cell is fixed at `48×22` (`46` body + `2` nub) so load changes cannot jitter the layout; `measure` returns `BAT_TOTAL_W` for both orientations and `0` without a battery.
-- `fill_width(pct)` rounds `pct * 44 / 100` to the nearest pixel and `bat_palette` derives every colour from `theme.text` / `theme.border` / `theme.err` through `config::mix`. The charging state is the one exception: it uses the fixed signal green `CHARGE_GREEN = #7FA563` (the frame is `mix(CHARGE_GREEN, theme.panel, 55)`), so `theme.ok` stays free to tint the sys popup.
+- `fill_width(pct)` rounds `pct * 44 / 100` to the nearest pixel and `bat_palette` derives every colour from `theme` tokens through `config::mix`, `Theme::contrast_ink`, `Theme::status_ink`, and `Theme::charge_border`. The charging state uses `theme.charge` (defaulting to `DEFAULT_CHARGE = CHARGE_GREEN = #7FA563`), so `theme.ok` stays free to tint the sys popup and users can still override `"charge"` per theme.
 - The label inverts per pixel: `font::draw_split` flips the ink colour exactly at the fill edge (`SplitAxis::X`; vertical bars rotate the cell and use `SplitAxis::Y`, so the "over the fill" colour is the lower half). Keep `measure` and the glyph metrics in sync when changing `TEXT_SCALE`.
 - The label is always `"{pct}%"` — no `+` while charging, which is a palette cue only; a vertical bar drops the `%` because the 22px cell cannot fit `100%`.
 - Redraws are already gated on `Bat` equality in `main.rs` (both netlink `power_supply` uevents via `UeventWatch` and the 30s safety-net timer — 2s fallback without netlink — only mark `DIRTY_BAT` when `pct` or `charging` changed).
@@ -425,6 +435,13 @@ src/
 - Panel kinds are `msg::PopupKind`. A new panel goes into the enum plus `ALL`, `as_str` and
   `parse`; `popup_size`, `draw_popup`, the socket grammar and `--popup` all match on the enum, so
   the compiler lists every site that must know about it.
+- Exception: `PopupKind::Settings` (`src/popup/settings.rs`, `640x436`, 5 tabs:
+  `STYLE`/`LAYOUT`/`SLOTS`/`MODULES`/`SYSTEM`) opens via
+  `Surf::create_centered_panel` (`Layer::Overlay`, `Anchor::empty()`, `exclusive_zone = -1`,
+  `KeyboardInteractivity::Exclusive`, namespace `"lintel-settings"`) so it sits dead-centre on the
+  output while keeping `Esc` and pointer clicks. Its edits mutate `Settings`, call
+  `apply_config_reload`, and atomically patch `config.json` through `config::persist_config_patch`
+  (plus `sync::apply_ecosystem_sync` when `sync_mako`/`sync_anyrun` is enabled).
 - Register popup mapping in `modules::popup_action_for` (`src/modules/mod.rs`).
 - Click bindings live in `src/input.rs`: left click fires `execute_action`, extra buttons are handled inline. The bar's volume chip (`Act::VolChip`, used when `popup.vol` is unmapped) is inert on the left and mutes on the right; the mute button *inside* the `sound` popup stays a left click (`Act::VolMute`).
 - Define pure dimensions in `popup::popup_size(kind, &State)`.

@@ -317,6 +317,7 @@ pub struct Workspace {
     pub active: bool,
     pub focused: bool,
     pub urgent: bool,
+    pub occupied: bool,
 }
 
 /// The two clickable on/off chips. `Copy` and `Eq` so a redraw only marks dirty when a toggle
@@ -375,6 +376,7 @@ pub enum PopupKind {
     Sound,
     Wx,
     Cc,
+    Settings,
     /// Player controls for the `media` pill (right click).
     #[cfg(feature = "mpris")]
     Media,
@@ -387,11 +389,12 @@ pub enum PopupKind {
 impl PopupKind {
     /// Every panel, in the order the CLI hint lists them.
     #[cfg(not(feature = "mpris"))]
-    pub const ALL: [PopupKind; 5] = [Self::Cal, Self::Sys, Self::Sound, Self::Wx, Self::Cc];
+    pub const ALL: [PopupKind; 6] =
+        [Self::Cal, Self::Sys, Self::Sound, Self::Wx, Self::Cc, Self::Settings];
     /// Every panel, in the order the CLI hint lists them.
     #[cfg(feature = "mpris")]
-    pub const ALL: [PopupKind; 6] =
-        [Self::Cal, Self::Sys, Self::Sound, Self::Wx, Self::Cc, Self::Media];
+    pub const ALL: [PopupKind; 7] =
+        [Self::Cal, Self::Sys, Self::Sound, Self::Wx, Self::Cc, Self::Settings, Self::Media];
 
     pub fn as_str(self) -> &'static str {
         match self {
@@ -400,6 +403,7 @@ impl PopupKind {
             Self::Sound => "sound",
             Self::Wx => "wx",
             Self::Cc => "cc",
+            Self::Settings => "settings",
             #[cfg(feature = "mpris")]
             Self::Media => "media",
             #[cfg(feature = "tray")]
@@ -432,7 +436,7 @@ pub enum Act {
     CalNextMonth,
     WsGo(i64),
     WsStep(i8),
-    Launch,
+    Settings(crate::popup::SettingsAct),
     BacklightStep(i8),
     /// Left click on the caffeine chip: create/destroy the idle inhibitor.
     CaffeineToggle,
@@ -487,9 +491,18 @@ pub struct OsdState {
     pub muted: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SettingsUiState {
+    pub tab: crate::popup::SettingsTab,
+    pub slot_target: crate::config::SlotZone,
+    pub logo_page: usize,
+    pub toast: Option<&'static str>,
+}
+
 #[derive(Default)]
 pub struct State {
     pub set: Settings,
+    pub settings_ui: SettingsUiState,
     pub clock: Clock,
     /// On a vertical bar the clock shows `HH`/`MM`; a right click swaps that for the date, one
     /// field per line (`dd` / `mm` / `yy`). Horizontal bars always show both, so this is inert

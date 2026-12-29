@@ -10,7 +10,7 @@
 
 **MUST**
 - One `zwlr_layer_surface_v1` per `wl_output` for the bar (horizontal `top`/`bottom` and vertical `left`/`right`), with dynamic monitor hotplug (`new_output` / `output_destroyed`).
-- Popups (`cal`, `sys`, `sound`, `wx`, `cc`) via `xdg_popup` attached to the bar layer surface (`get_popup` + `xdg_positioner`) on demand; solid-theme popups use `Xrgb8888` + `opaque_region`.
+- Popups (`cal`, `sys`, `sound`, `wx`, `cc`) via `xdg_popup` attached to the bar layer surface (`get_popup` + `xdg_positioner`) on demand; `settings` (`640x436`) opens as a centered `Layer::Overlay` surface (`Anchor::empty()`, `exclusive_zone = -1`, `KeyboardInteractivity::Exclusive`, namespace `lintel-settings`); solid-theme popups use `Xrgb8888` + `opaque_region`.
 - Control centre (`cc`, `296x425` / `373` w/o MPRIS) behind the battery cell: session buttons (incl. two-step `PWR`), Wi-Fi/BT/CAF/SUN/DND tiles, volume + backlight 20-rung ladders, power profile switcher, battery card (watts / ETA / health), optional MPRIS card, footer buttons (`MNT` etc.).
 - `weather` pill (`54x22` framed box, `9x9` icon at `2x` + `NN°`) fed by Open-Meteo, with a `280x266` `wx` panel (header / hero / HUM-WIND-RAIN / 5 hourly / 3 daily min-max rows). Every popup (including `wx` and `cc`) is centred on its trigger and clears the bar by `POPUP_GAP = 8 px`.
 - Clickable toggle chips (`caffeine` via `zwp_idle_inhibit_manager_v1` with multi-output rebind; `sunset` owning a `wlsunset` child cleanly terminated on bar exit via bounded `SIGTERM`). Both send synchronous desktop notifications (`notify-send -a lintel -t 2000 -h string:x-canonical-private-synchronous:<tag>` via `spawn::detached`) on toggle and active `sunset` forced-night mode change (silent on `App::shutdown()`).
@@ -99,7 +99,7 @@ src/
 ├── layout.rs          horizontal & vertical two-pass measure & draw, separator pruning, DIRTY_* bits
 ├── zones.rs           Zones: per-surface slot-indexed Vec<(usize, Rect, Act)>, hit(x, y), find_rect
 ├── popup/             xdg_popup sizing, uniform xdg_positioner, aligned_anchor;
-│                      mod.rs (dispatch/placement), cal.rs, sys.rs, sound.rs, wx.rs, media.rs,
+│                      mod.rs (dispatch/placement), cal.rs, sys.rs, sound.rs, wx.rs, settings.rs, media.rs,
 │                      tray_menu.rs
 ├── control_center/    `cc` panel (296x425 / 373 w/o MPRIS), split from former control_center.rs
 │   ├── mod.rs         re-exports, PowerProfile/CcAct/ChargeStatus/CcBatt/CcMedia/CcProbe/CcData/demo()
@@ -116,7 +116,9 @@ src/
 ├── msg.rs             State, WorkerMsg, VolCmd, Act, PopupKind, Clock, FocusTimer/TimerPhase, MediaState/PlaybackStatus, Bat/Cpu/Ram/Temp/Backlight/Vol/Toggles
 ├── config/            Settings & Theme (split from former config.rs)
 │   ├── mod.rs         BarPos, OsdStyle, Settings (JSON), try_load/from_json_str, font finder
-│   ├── theme.rs       Theme, yami/vesper presets, hex parsing, de_theme, mix()
+│   ├── theme.rs       Theme, ThemeScheme, ColorMode (dark/light/auto), ThemeConfig, PRESETS (yami/vesper/seoulbones-light), contrast helpers, hex parsing, mix()
+│   ├── slots.rs       ModuleId, SlotZone, BarProfile, BarSlots (Left/Center/Right layout & presets)
+│   ├── sync.rs        Idempotent theme sync for mako & anyrun (`apply_ecosystem_sync`)
 │   └── watch.rs       Raw libc directory inotify hot-reload (InotifyWatch)
 ├── weather.rs         Open-Meteo fixed-size snapshot, `curl` worker thread, WMO code mapping
 ├── shot.rs            --shot offline fixture renderer + minimal zero-dep PNG writer
@@ -133,7 +135,7 @@ src/
 │                      selection/cycle, PlayPause/Next/Previous
 └── modules/
     ├── mod.rs         Module trait, StackStr<N>, pill/toggle helpers, popup_action_for, dispatch table
-    ├── launcher.rs    logo button (7x7/8x8/9x9/11x11 marks), spawns launcher_cmd
+    ├── launcher.rs    settings button (7x7/8x8/9x9/11x11 marks); left opens `settings`, right spawns `launcher_cmd`
     ├── sep.rs         1px separator rule (auto-pruned without visible neighbours)
     ├── ws.rs          filters workspaces by surface out_name (active vs focused)
     ├── title.rs       per-output focused app name via clean_app_name() (hidden in vertical mode)
@@ -199,13 +201,13 @@ struct Backlight { pct: u8 }
 struct SysHistory { cpu: [u8; 20], ram: [u8; 20], temp: [u8; 20] }
 struct Toggles { caffeine: bool, sunset: bool, sunset_night: bool }
 
-enum PopupKind { Cal, Sys, Sound, Wx, Cc, Media /* cfg mpris */ }
+enum PopupKind { Cal, Sys, Sound, Wx, Cc, Settings, Media /* cfg mpris */ }
 enum TimerPhase { Idle, Running, Paused, Finished }
 struct FocusTimer { phase: TimerPhase, remaining_s: u32, preset_mins: u8 }
 
 #[derive(Default)]
 struct State {
-    set: Settings,           // includes Theme { bg, panel, border, text, dim, accent, ok, warn, err }
+    set: Settings,           // includes theme_cfg (ThemeConfig { mode, dark, light }) & cached active theme: Theme (10 tokens incl. charge)
     clock: Clock,            // year, month, day, weekday, h, m, s
     clock_date: bool,        // vertical-bar right-click toggle (HH/MM vs dd/mm/yy)
     bat: Option<Bat>,        // pct, charging
@@ -364,6 +366,7 @@ Iteration order per wake (MUST):
 | Bar (`left`) | `zwlr_layer_surface_v1` | Top | `LEFT\|TOP\|BOTTOM` | `(bar_h, 0)` | `bar_h + margin_excl` | None | `lintel` |
 | Bar (`right`) | `zwlr_layer_surface_v1` | Top | `RIGHT\|TOP\|BOTTOM` | `(bar_h, 0)` | `bar_h + margin_excl` | None | `lintel` |
 | Popup | `xdg_popup` via `layer.get_popup` | — | `xdg_positioner` | `(w, h)` | — | Grab (`press_serial`) | — |
+| `settings` | `zwlr_layer_surface_v1` | Overlay | `Anchor::empty()` (centered X & Y) | `(640, 436)` | `-1` | `Exclusive` (`Esc`) | `lintel-settings` |
 | OSD | `zwlr_layer_surface_v1` | Overlay | `RIGHT` only (margin `right = 16`, vertically centred) | `(50, 216)` | `-1` | None | `lintel-osd` |
 
 Rules:
@@ -455,6 +458,7 @@ Open   --data change--> Recompute size; if changed: update geometry + commit
 - **`sys` popup** (`272x228`): Three cards (`CPU`, `MEMORY`, `TEMP`) with 20-sample sparklines from `SysHistory`, updated live by the 2 s sys timer.
 - **`sound` popup** (`264` wide, height scales with sink count): Interactive volume slider (`VolSet`), mute toggle button (`VolMute`), and selectable output sink list (`SinkSelect`) highlighting `is_default`.
 - **`wx` popup** (`280x266`): Header `CITY` + `UPD HH:MM` (or `OFFLINE`), hero icon `9x9 @ 3x` with `NN°C`, HUM/WIND/RAIN tiles, 5 columns `+3h` (first boxed), 3 day rows with a shared min/max bar (`span.max(1)`, lit span >= 8px). Closed automatically when workspace count changes (pill moves) and holds no SHM buffer while shut.
+- **`settings` panel** (`640x436`): Centered 2-column `Layer::Overlay` with 5 tabs (`STYLE`, `LAYOUT`, `SLOTS`, `MODULES`, `SYSTEM`), opened by left-clicking the `launcher` chip (right click spawns `launcher_cmd`) or `lintel popup settings` (preview offline with `--shot out.png --popup settings --tab <name>`). Supports `ColorMode` (`dark`/`light`/`auto`), theme presets with swatches, paginated launcher icon picker, bar opacity (`80..=100%`), interactive screen-edge layout mockup, geometry steppers (`24..=44`, gap `0..=16`), OSD preview & timeout (`0.5..=5.0s`), Left/Center/Right `BarSlots` editor with live mini-bar preview and hidden-module tray, 6 module toggles (incl. `hide_empty_ws`), bar profiles (`FULL`/`MINIMAL`/`FOCUS`), and `mako`/`anyrun` ecosystem theme sync with footer toast. Every edit applies live via `apply_config_reload` and atomically patches `config.json` (`ConfigPatch` + `config.json.tmp` rename) preserving unrelated keys and custom nested objects.
 - **`cc` popup** (`296x425` with MPRIS / `296x373` without): Header + 3 session buttons (two-step 3 s `PWR`), 2×2 toggle tiles (`WIFI`, `BT`, `CAF`, `SUN` + `DND`), volume + backlight 20-rung ladders (zero-alloc `sink_label`), power profile switch, battery card (watts / ETA / health), optional MPRIS card, footer (`MNT`, etc.). Opening arms the 1 s local `CcReader::read_into` tick (uptime redraws only on minute boundaries), 5 s concurrent probe, and 250 ms post-action debounce; closing tears down all timers and drops the SHM buffer.
 
 ### OSD FSM (`SKind::Osd`)
@@ -520,15 +524,9 @@ All subprocesses MUST go through `spawn::command` or `spawn::detached` (clearing
   "sunset": { "cmd": "wlsunset", "day_temp": 6500, "night_temp": 3500 },
   "timer": { "default_mins": 25, "dnd": false, "notify": true },
   "theme": {
-    "bg": "#0e0e0e",
-    "panel": "#191717",
-    "border": "#3a3634",
-    "text": "#c4bfbb",
-    "dim": "#877f7c",
-    "accent": "#cfc9c4",
-    "ok": "#bdb6b2",
-    "warn": "#d6be8c",
-    "err": "#cf8a9e"
+    "mode": "dark",
+    "dark": "yami",
+    "light": "seoulbones-light"
   },
   "popup": {
     "clock": "cal",
@@ -541,6 +539,18 @@ All subprocesses MUST go through `spawn::command` or `spawn::detached` (clearing
   }
 }
 ```
+
+### Theme Contract (`src/config/theme.rs`)
+
+- **10 semantic tokens** grouped into **Surfaces** (`bg`, `panel`, `border`), **Inks** (`text`, `dim`, `accent`), and **Status** (`ok`, `warn`, `err`, `charge`; `DEFAULT_CHARGE = #7FA563`).
+- **Polarity & contrast helpers**: `ThemeScheme` (`Dark` / `Light`), `luma(argb)`, `is_light_color(argb)` (Rec. 601 `>= 128_000`), `Theme::scheme()` / `is_light()`, `Theme::contrast_ink(surface)` (darker/lighter of `bg`/`text` for filled badges, tiles, today's date, inline OSD, and charging battery digits), `Theme::status_ink(col)` (pulls light status hues toward `text` on light themes), and `Theme::charge_border()`.
+- **Preset registry (`PRESETS`)**: declarative slice of `ThemePreset { id, scheme, aliases, theme }` currently shipping `yami` (dark, alias `default`), `vesper` (dark), and `seoulbones-light` (light, alias `seoulbones`). Lookups ignore ASCII case and `' '`/`'-'`/`'_'` separators.
+- **`ThemeConfig`** stores `{ mode, dark, light }`; `Settings.theme` holds the resolved active `Theme` (`#[serde(skip)]`, synced on load/parse), and `lintel status` exposes `"theme_mode": "dark"|"light"`.
+- **Accepted `"theme"` JSON forms**:
+  1. **Preset string**: `"vesper"`, `"seoulbones-light"`, `"seoulbones light"`, etc. (unknown logs once and falls back to `ThemeConfig::default()`).
+  2. **Dark/light pair object** (object containing `"mode"`, `"dark"`, or `"light"`): `"dark"` and `"light"` each accept a preset string or a custom/override object; `"mode"` selects `"dark"` or `"light"` (omitted + only `"light"` present selects `"light"`, invalid falls back to `"dark"`).
+  3. **Single custom palette / override object**: resolves base in order `"base"` preset → `"scheme"` (`"dark"`/`"light"`) → luminance of valid `"bg"` hex → default, then applies any token overrides (invalid hex logs once and keeps the base token).
+- Hot-reloading `config.json` repaints bars plus any open popup or OSD surface immediately.
 
 `weather.city` is uppercased ASCII for the `3x5` pixel font; `weather.lat`/`lon` left at `0.0` disable the pill (module width collapses to `0`), and `weather.refresh_mins = 0` disables automatic periodic polling while keeping startup and manual refreshes working. `cc_wifi_tui` / `cc_bt_tui` are used only while every required binary in the argv resolves on `PATH` (checking `<terminal> -e <program>` as a pair). Missing keys fall back to defaults. Invalid values fall back to defaults and log once. Saving or atomically replacing `config.json` triggers directory `inotify` hot-reload without restarting the process (re-evaluating surface anchors/margins, timers including `eq`/`cpu`/`ram`/`temp`/`backlight`/`weather`/`clock`, and layout); invalid JSON on reload logs once and keeps the last running config instead of resetting to defaults.
 

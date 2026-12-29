@@ -276,7 +276,7 @@ fn draw_header(cv: &mut Canvas<'_>, fonts: &mut Fonts, st: &State, zones: &mut Z
         // Second press of `PWR` inside the 3s window: coral, `OK?`.
         let confirm = *act == CcAct::Power && cc.pwr_confirm;
         let (fill, frame, ink, label) = if confirm {
-            (t.err, t.err, t.bg, "OK?")
+            (t.err, t.err, t.contrast_ink(t.err), "OK?")
         } else {
             (t.bg, t.border, t.accent, labels[i])
         };
@@ -305,8 +305,9 @@ fn draw_tile(cv: &mut Canvas<'_>, fonts: &mut Fonts, st: &State, r: Rect, tile: 
     let Tile { name, sub, art, on } = *tile;
     let t = &st.set.theme;
     let (fill, frame) = if on { (t.accent, t.accent) } else { (t.bg, t.border) };
-    let ink = if on { t.bg } else { t.accent };
-    let sub_ink = if on { t.bg } else { t.dim };
+    let on_ink = t.contrast_ink(t.accent);
+    let ink = if on { on_ink } else { t.accent };
+    let sub_ink = if on { on_ink } else { t.dim };
     cv.rect(r.x, r.y, r.w, r.h, fill);
     cv.outline(r.x, r.y, r.w, r.h, 1, frame);
 
@@ -485,7 +486,7 @@ fn draw_profile(
         let selected = cc.probe.profile_ok && cc.probe.profile == *p;
         let ink = if selected {
             cv.rect(r.x, r.y, r.w, r.h, t.accent);
-            t.bg
+            t.contrast_ink(t.accent)
         } else if cc.probe.profile_ok {
             t.accent
         } else {
@@ -505,7 +506,7 @@ fn draw_battery(cv: &mut Canvas<'_>, fonts: &mut Fonts, st: &State, cc: &CcData)
     let name = if bat.name.is_empty() { "BAT" } else { bat.name.as_str() };
     text(cv, fonts, st, name, BAR_X, BAT_LABEL_Y, t.dim);
     let status_col = if bat.status.is_charging() {
-        crate::modules::bat::CHARGE_GREEN
+        t.status_ink(t.charge)
     } else if bat.pct <= crate::modules::bat::LOW_PCT && !bat.plugged() {
         t.err
     } else {

@@ -207,6 +207,7 @@ impl crate::ipc::Host for App {
         let media = serde_json::Value::Null;
         let payload = serde_json::json!({
             "visible": !self.bar_hidden,
+            "theme_mode": self.st.set.theme_cfg.mode.as_str(),
             "output": output,
             "workspace": focused_ws.map(|w| w.idx),
             "title": title,

@@ -32,10 +32,8 @@ const NUB_W: i32 = 2;
 const NUB_H: i32 = 8;
 /// `<=` this percentage while discharging counts as low.
 pub const LOW_PCT: u8 = 15;
-/// Charging signal green (`#7FA563`). The battery owns this colour instead of borrowing a theme
-/// role, because `theme.ok` also tints the sys popup's memory bar and the two should be able to
-/// disagree. Everything else in the cell still comes from the theme.
-pub const CHARGE_GREEN: u32 = 0xFF7F_A563;
+#[cfg(test)]
+pub const CHARGE_GREEN: u32 = crate::config::DEFAULT_CHARGE;
 /// Label scale: the built-in 3x5 font at `2x` is 10px tall, centred with `6px` of padding.
 const TEXT_SCALE: i32 = 2;
 const TEXT_PAD_Y: i32 = 6;
@@ -55,40 +53,23 @@ pub struct BatPalette {
     pub on_empty: u32,
 }
 
-#[inline]
-fn is_light(argb: u32) -> bool {
-    let r = (argb >> 16) & 0xFF;
-    let g = (argb >> 8) & 0xFF;
-    let b = argb & 0xFF;
-    r * 299 + g * 587 + b * 114 >= 128_000
-}
-
 /// State priority: charging > low (discharging and `pct <= LOW_PCT`) > normal.
 pub fn bat_palette(t: &Theme, bat: Bat) -> BatPalette {
     if bat.charging {
-        if is_light(t.bg) {
-            BatPalette {
-                empty: t.panel,
-                border: mix(CHARGE_GREEN, t.text, 55),
-                fill: CHARGE_GREEN,
-                on_fill: t.text,
-                on_empty: mix(CHARGE_GREEN, t.text, 65),
-            }
-        } else {
-            BatPalette {
-                empty: t.panel,
-                border: mix(CHARGE_GREEN, t.panel, 55),
-                fill: CHARGE_GREEN,
-                on_fill: t.bg,
-                on_empty: CHARGE_GREEN,
-            }
+        BatPalette {
+            empty: t.panel,
+            border: t.charge_border(),
+            fill: t.charge,
+            on_fill: t.contrast_ink(t.charge),
+            on_empty: t.status_ink(t.charge),
         }
     } else if bat.pct <= LOW_PCT {
+        let fill = mix(t.err, t.text, 20);
         BatPalette {
             empty: t.panel,
             border: mix(t.err, t.panel, 55),
-            fill: mix(t.err, t.text, 20),
-            on_fill: t.bg,
+            fill,
+            on_fill: t.contrast_ink(fill),
             on_empty: mix(t.err, t.text, 35),
         }
     } else {
@@ -96,7 +77,7 @@ pub fn bat_palette(t: &Theme, bat: Bat) -> BatPalette {
             empty: t.panel,
             border: t.border,
             fill: t.accent,
-            on_fill: t.bg,
+            on_fill: t.contrast_ink(t.accent),
             on_empty: t.accent,
         }
     }
@@ -408,9 +389,14 @@ mod tests {
         let light_chg = bat_palette(&light, Bat { pct: 100, charging: true });
         assert_eq!(light_chg.fill, CHARGE_GREEN);
         assert_eq!(light_chg.on_fill, light.text);
-        assert!(!is_light(light_chg.on_fill));
         let lum = |c: u32| ((c >> 16) & 0xFF) * 299 + ((c >> 8) & 0xFF) * 587 + (c & 0xFF) * 114;
         assert!(lum(light_chg.border) < lum(CHARGE_GREEN));
+
+        // Overriding `theme.charge` carries directly into the charging palette.
+        let custom = Theme { charge: 0xFF33_88CC, ..Theme::yami() };
+        let custom_chg = bat_palette(&custom, Bat { pct: 50, charging: true });
+        assert_eq!(custom_chg.fill, 0xFF33_88CC);
+        assert_eq!(custom_chg.on_empty, 0xFF33_88CC);
 
         // The label never changes shape: charging is a colour cue only.
         assert_eq!(bat_label(0).as_str(), "0%");

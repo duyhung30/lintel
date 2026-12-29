@@ -25,6 +25,8 @@ pub struct ShotArgs {
     pub no_media: bool,
     /// Preview the vertical clock's date view (`dd` / `mm` / `yy`) instead of the time.
     pub clock_date: bool,
+    /// Active tab when rendering `--popup settings`.
+    pub tab: Option<popup::SettingsTab>,
 }
 
 pub fn parse_shot_args(args: &[String]) -> Result<Option<ShotArgs>, String> {
@@ -36,6 +38,7 @@ pub fn parse_shot_args(args: &[String]) -> Result<Option<ShotArgs>, String> {
     let mut popup: Option<PopupKind> = None;
     let mut no_media = false;
     let mut clock_date = false;
+    let mut tab: Option<popup::SettingsTab> = None;
 
     let mut i = 1;
     while i < args.len() {
@@ -73,11 +76,17 @@ pub fn parse_shot_args(args: &[String]) -> Result<Option<ShotArgs>, String> {
             }
             "--popup" => {
                 i += 1;
-                let v = args.get(i).ok_or("--popup requires cc|cal|sys|sound|wx")?;
+                let v = args.get(i).ok_or("--popup requires cc|cal|sys|sound|wx|settings")?;
                 popup = Some(PopupKind::parse(v).ok_or_else(|| format!("unknown popup '{v}'"))?);
             }
             "--no-media" => no_media = true,
             "--clock-date" => clock_date = true,
+            "--tab" => {
+                i += 1;
+                let v = args.get(i).ok_or("--tab requires style|layout|slots|modules|system")?;
+                tab =
+                    Some(popup::SettingsTab::parse(v).ok_or_else(|| format!("unknown tab '{v}'"))?);
+            }
             other => return Err(format!("unknown argument '{other}'")),
         }
         i += 1;
@@ -92,6 +101,7 @@ pub fn parse_shot_args(args: &[String]) -> Result<Option<ShotArgs>, String> {
         popup,
         no_media,
         clock_date,
+        tab,
     }))
 }
 
@@ -123,6 +133,9 @@ pub fn render_shot(args: &ShotArgs) -> Result<(i32, i32), Box<dyn std::error::Er
         }
     }
     st.clock_date = args.clock_date;
+    if let Some(tab) = args.tab {
+        st.settings_ui.tab = tab;
+    }
 
     let (w, h) = match args.popup {
         Some(kind) => {
@@ -197,6 +210,7 @@ fn fixture_state(set: Settings) -> State {
                 active: false,
                 focused: false,
                 urgent: false,
+                occupied: true,
             },
             Workspace {
                 id: 2,
@@ -206,6 +220,7 @@ fn fixture_state(set: Settings) -> State {
                 active: true,
                 focused: true,
                 urgent: false,
+                occupied: true,
             },
             Workspace {
                 id: 3,
@@ -215,6 +230,7 @@ fn fixture_state(set: Settings) -> State {
                 active: false,
                 focused: false,
                 urgent: true,
+                occupied: true,
             },
             Workspace {
                 id: 4,
@@ -224,6 +240,7 @@ fn fixture_state(set: Settings) -> State {
                 active: false,
                 focused: false,
                 urgent: false,
+                occupied: false,
             },
         ],
         titles,

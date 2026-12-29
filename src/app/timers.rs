@@ -29,6 +29,7 @@ impl App {
             if changed {
                 app.st.clock = now;
                 app.mark_module_dirty(DIRTY_CLOCK);
+                app.sync_auto_theme();
             }
             TimeoutAction::ToDuration(Clock::duration_until_next_tick(app.st.set.show_seconds))
         }) {

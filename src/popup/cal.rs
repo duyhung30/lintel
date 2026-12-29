@@ -126,7 +126,7 @@ pub(super) fn draw_cal_popup(
         let is_today = year == st.clock.year && month == st.clock.month && day == st.clock.day;
         let fg = if is_today {
             cv.rect(cell_x + 2, cell_y, col_w - 4, 21, t.accent);
-            t.bg
+            t.contrast_ink(t.accent)
         } else if col >= 5 {
             t.dim
         } else {

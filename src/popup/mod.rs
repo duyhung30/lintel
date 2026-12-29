@@ -22,6 +22,7 @@ use crate::modules::StackStr;
 mod cal;
 #[cfg(feature = "mpris")]
 mod media;
+mod settings;
 mod sound;
 mod sys;
 #[cfg(feature = "tray")]
@@ -34,6 +35,9 @@ pub use cal::{days_in_month, first_weekday_mon0, is_leap_year, step_month, CAL_H
 #[cfg(feature = "mpris")]
 #[allow(unused_imports)]
 pub use media::{MEDIA_H, MEDIA_W};
+pub use settings::{ModuleFlag, SettingsAct, SettingsTab};
+#[allow(unused_imports)]
+pub use settings::{SETTINGS_H, SETTINGS_W};
 #[allow(unused_imports)]
 pub use sound::{slider_pct_from_x, SOUND_W};
 #[allow(unused_imports)]
@@ -62,6 +66,7 @@ pub fn popup_size(kind: PopupKind, st: &State) -> (i32, i32) {
             crate::control_center::CC_W,
             crate::control_center::height(st.cc.probe.media.is_some()),
         ),
+        PopupKind::Settings => (settings::SETTINGS_W, settings::SETTINGS_H),
         PopupKind::Sound => sound::size(st),
         #[cfg(feature = "mpris")]
         PopupKind::Media => media::size(st),
@@ -159,6 +164,7 @@ pub fn draw_popup(
         PopupKind::Media => media::draw(cv, fonts, zones, st, w),
         PopupKind::Wx => draw_wx_popup(cv, fonts, st, w),
         PopupKind::Cc => crate::control_center::draw(cv, fonts, zones, st),
+        PopupKind::Settings => settings::draw_settings_popup(cv, fonts, zones, st),
         #[cfg(feature = "tray")]
         PopupKind::TrayMenu => draw_tray_menu_popup(cv, fonts, zones, st, w, h),
     }
@@ -265,6 +271,7 @@ mod tests {
     fn panel_size(kind: PopupKind) -> (i32, i32) {
         match kind {
             PopupKind::Cc => (crate::control_center::CC_W, crate::control_center::CC_H_MEDIA),
+            PopupKind::Settings => (SETTINGS_W, SETTINGS_H),
             PopupKind::Wx => (WX_W, WX_H),
             PopupKind::Cal => (CAL_W, CAL_H),
             PopupKind::Sys => (SYS_W, SYS_H),
@@ -301,6 +308,10 @@ mod tests {
     #[test]
     fn no_panel_covers_the_bar_on_any_edge() {
         for &kind in KINDS {
+            // `Settings` is a centered `Layer::Overlay`, not an edge-anchored `xdg_popup`.
+            if kind == PopupKind::Settings {
+                continue;
+            }
             let (w, h) = panel_size(kind);
             for bar_pos in EDGES {
                 let bar = bar_rect(bar_pos);
@@ -323,6 +334,9 @@ mod tests {
     #[test]
     fn every_panel_is_centred_on_its_trigger() {
         for &kind in KINDS {
+            if kind == PopupKind::Settings {
+                continue;
+            }
             let (w, h) = panel_size(kind);
             for bar_pos in EDGES {
                 let m = module_rect(bar_pos);

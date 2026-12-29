@@ -201,6 +201,7 @@ pub fn popup_action_for(st: &State, mod_id: &str) -> Option<Act> {
         // before the control centre or EQ existed would leave those clicks dead.
         None if matches!(mod_id, "bat" | "power") => PopupKind::Cc,
         None if mod_id == "eq" => PopupKind::Sys,
+        None if mod_id == "launcher" => PopupKind::Settings,
         None => return None,
     };
     Some(Act::PopupToggle(kind))

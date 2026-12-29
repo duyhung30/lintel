@@ -191,32 +191,87 @@ pub fn widen_u8_rows(rows: &[u8; 8]) -> [u16; 8] {
     out
 }
 
-pub fn launcher_logo(name: &str) -> LauncherLogo {
+/// Canonical names for every built-in launcher logo, in picker cycle order.
+pub const LAUNCHER_LOGO_NAMES: &[&str] = &[
+    "kai", "kanji", "chip", "ship", "rocket", "lintel", "niri", "cachy", "ghost", "prompt",
+    "reticle",
+];
+
+/// Map any supported logo name or alias onto its canonical key in [`LAUNCHER_LOGO_NAMES`].
+pub fn canonical_launcher_logo(name: &str) -> &'static str {
     if name.eq_ignore_ascii_case("niri") {
-        LauncherLogo::Mark(&LOGO_NIRI)
+        "niri"
     } else if name.eq_ignore_ascii_case("cachy") || name.eq_ignore_ascii_case("cachyos") {
-        LauncherLogo::Mark(&LOGO_CACHY)
+        "cachy"
     } else if name.eq_ignore_ascii_case("ghost") {
-        LauncherLogo::Mark(&LOGO_GHOST)
+        "ghost"
     } else if name.eq_ignore_ascii_case("prompt") {
-        LauncherLogo::Mark(&LOGO_PROMPT)
+        "prompt"
     } else if name.eq_ignore_ascii_case("reticle") {
-        LauncherLogo::Mark(&LOGO_RETICLE)
+        "reticle"
     } else if name.eq_ignore_ascii_case("kai") || name.eq_ignore_ascii_case("kai9") {
-        LauncherLogo::Bits { w: 9, rows: &ICON_KAI_9 }
+        "kai"
     } else if name.eq_ignore_ascii_case("kanji") || name.eq_ignore_ascii_case("open") {
-        LauncherLogo::Bits { w: 9, rows: &ICON_KANJI_KAI }
+        "kanji"
     } else if name.eq_ignore_ascii_case("rocket") || name.eq_ignore_ascii_case("spaceship") {
-        LauncherLogo::Bits { w: 11, rows: &ICON_LAUNCHER_ROCKET_11X11 }
+        "rocket"
     } else if name.eq_ignore_ascii_case("chip") || name.eq_ignore_ascii_case("ai") {
-        LauncherLogo::Bytes(&ICON_AI_CHIP)
+        "chip"
     } else if name.eq_ignore_ascii_case("ship")
         || name.eq_ignore_ascii_case("saucer")
         || name.eq_ignore_ascii_case("ufo")
     {
-        LauncherLogo::Bytes(&ICON_SHIP)
+        "ship"
     } else {
-        LauncherLogo::Mark(&LOGO_LINTEL)
+        "lintel"
+    }
+}
+
+/// Step forward/backward through [`LAUNCHER_LOGO_NAMES`], wrapping at both ends.
+#[cfg(test)]
+pub fn step_launcher_logo(current: &str, delta: i8) -> &'static str {
+    let cur = canonical_launcher_logo(current);
+    let len = LAUNCHER_LOGO_NAMES.len() as i32;
+    let idx = LAUNCHER_LOGO_NAMES.iter().position(|&n| n == cur).unwrap_or(0) as i32;
+    let next = (idx + i32::from(delta)).rem_euclid(len) as usize;
+    LAUNCHER_LOGO_NAMES[next]
+}
+
+/// Paint a [`LauncherLogo`] centred inside `box_r` at `scale`.
+pub fn draw_launcher_logo(
+    cv: &mut crate::canvas::Canvas<'_>,
+    box_r: crate::msg::Rect,
+    logo: LauncherLogo,
+    scale: i32,
+    argb: u32,
+) {
+    let (art_w, art_h) = logo.size();
+    let (iw, ih) = (art_w * scale, art_h * scale);
+    let ix = box_r.x + (box_r.w - iw) / 2;
+    let iy = box_r.y + (box_r.h - ih) / 2;
+    match logo {
+        LauncherLogo::Mark(mark) => draw_icon_7x7_canvas(cv, ix, iy, mark, scale, argb),
+        LauncherLogo::Bytes(rows) => {
+            let widened = widen_u8_rows(rows);
+            draw_bits_canvas(cv, ix, iy, 8, &widened, scale, argb);
+        }
+        LauncherLogo::Bits { w, rows } => draw_bits_canvas(cv, ix, iy, w, rows, scale, argb),
+    }
+}
+
+pub fn launcher_logo(name: &str) -> LauncherLogo {
+    match canonical_launcher_logo(name) {
+        "niri" => LauncherLogo::Mark(&LOGO_NIRI),
+        "cachy" => LauncherLogo::Mark(&LOGO_CACHY),
+        "ghost" => LauncherLogo::Mark(&LOGO_GHOST),
+        "prompt" => LauncherLogo::Mark(&LOGO_PROMPT),
+        "reticle" => LauncherLogo::Mark(&LOGO_RETICLE),
+        "kai" => LauncherLogo::Bits { w: 9, rows: &ICON_KAI_9 },
+        "kanji" => LauncherLogo::Bits { w: 9, rows: &ICON_KANJI_KAI },
+        "rocket" => LauncherLogo::Bits { w: 11, rows: &ICON_LAUNCHER_ROCKET_11X11 },
+        "chip" => LauncherLogo::Bytes(&ICON_AI_CHIP),
+        "ship" => LauncherLogo::Bytes(&ICON_SHIP),
+        _ => LauncherLogo::Mark(&LOGO_LINTEL),
     }
 }
 
@@ -807,5 +862,21 @@ mod tests {
         // Running/finished must read as the filled variant of the idle outline.
         let lit = |icon: &[u8; 8]| icon.iter().map(|row| row.count_ones()).sum::<u32>();
         assert!(lit(&ICON_POMO_TIMER_ON) > lit(&ICON_POMO_TIMER_OFF));
+    }
+
+    #[test]
+    fn canonical_and_step_launcher_logo_wrap_cleanly() {
+        assert_eq!(canonical_launcher_logo("kai9"), "kai");
+        assert_eq!(canonical_launcher_logo("OPEN"), "kanji");
+        assert_eq!(canonical_launcher_logo("ai"), "chip");
+        assert_eq!(canonical_launcher_logo("ufo"), "ship");
+        assert_eq!(canonical_launcher_logo("spaceship"), "rocket");
+        assert_eq!(canonical_launcher_logo("cachyos"), "cachy");
+        assert_eq!(canonical_launcher_logo("does-not-exist"), "lintel");
+
+        assert_eq!(step_launcher_logo("kai", 1), "kanji");
+        assert_eq!(step_launcher_logo("kai", -1), "reticle");
+        assert_eq!(step_launcher_logo("reticle", 1), "kai");
+        assert_eq!(step_launcher_logo("kai9", 1), "kanji");
     }
 }

@@ -24,6 +24,11 @@ fn format_ws_label<'a>(ws: &'a Workspace, buf: &'a mut StackStr<24>) -> &'a str 
     buf.as_str()
 }
 
+#[inline]
+fn ws_visible(ws: &Workspace, out_name: &str, hide_empty: bool) -> bool {
+    ws.output == out_name && (!hide_empty || ws.occupied || ws.active || ws.focused || ws.urgent)
+}
+
 impl Module for WsMod {
     const ID: &'static str = "ws";
 
@@ -31,7 +36,9 @@ impl Module for WsMod {
         let (_, line_h) = f.line_metrics(st.set.font_px, scale, st.set.pixel_font);
         let mut total = 0i32;
 
-        for (count, ws) in st.ws.iter().filter(|w| w.output == out_name).enumerate() {
+        for (count, ws) in
+            st.ws.iter().filter(|w| ws_visible(w, out_name, st.set.hide_empty_ws)).enumerate()
+        {
             if count > 0 {
                 total += BADGE_GAP;
             }
@@ -52,7 +59,7 @@ impl Module for WsMod {
         let t = &st.set.theme;
         let mut pos = if vertical { r.y } else { r.x };
 
-        for ws in st.ws.iter().filter(|w| w.output == out_name) {
+        for ws in st.ws.iter().filter(|w| ws_visible(w, out_name, st.set.hide_empty_ws)) {
             let mut buf = StackStr::<24>::new();
             let label = format_ws_label(ws, &mut buf);
             let tw = ui.fonts.measure_text(label, st.set.font_px, ui.scale, st.set.pixel_font);
@@ -69,10 +76,10 @@ impl Module for WsMod {
 
             let fg = if ws.urgent {
                 ui.cv.rect(badge.x, badge.y, badge.w, badge.h, t.err);
-                t.bg
+                t.contrast_ink(t.err)
             } else if ws.focused {
                 ui.cv.rect(badge.x, badge.y, badge.w, badge.h, t.accent);
-                t.bg
+                t.contrast_ink(t.accent)
             } else if ws.active {
                 ui.cv.rect(badge.x, badge.y, badge.w, badge.h, t.panel);
                 ui.cv.outline(badge.x, badge.y, badge.w, badge.h, 1, t.accent);
@@ -112,6 +119,7 @@ mod tests {
                     active: true,
                     focused: true,
                     urgent: false,
+                    occupied: true,
                 },
                 Workspace {
                     id: 20,
@@ -121,6 +129,7 @@ mod tests {
                     active: false,
                     focused: false,
                     urgent: false,
+                    occupied: false,
                 },
                 Workspace {
                     id: 30,
@@ -130,6 +139,7 @@ mod tests {
                     active: true,
                     focused: false,
                     urgent: false,
+                    occupied: true,
                 },
             ],
             ..State::default()
@@ -148,5 +158,12 @@ mod tests {
 
         assert_eq!(zones.hit((15.0, 17.0)), Some(&Act::WsGo(10)));
         assert_eq!(zones.hit((12.0 + f64::from(w) - 3.0, 17.0)), Some(&Act::WsGo(20)));
+
+        // `hide_empty_ws` hides empty inactive workspace 20 while keeping focused 10.
+        let mut hidden_st = st;
+        hidden_st.set.hide_empty_ws = true;
+        let hw = WsMod::measure(&hidden_st, "DP-1", &fonts, 1, false);
+        assert!(hw < w);
+        assert_eq!(hw, BOX_SZ);
     }
 }
