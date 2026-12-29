@@ -55,15 +55,33 @@ pub struct BatPalette {
     pub on_empty: u32,
 }
 
+#[inline]
+fn is_light(argb: u32) -> bool {
+    let r = (argb >> 16) & 0xFF;
+    let g = (argb >> 8) & 0xFF;
+    let b = argb & 0xFF;
+    r * 299 + g * 587 + b * 114 >= 128_000
+}
+
 /// State priority: charging > low (discharging and `pct <= LOW_PCT`) > normal.
 pub fn bat_palette(t: &Theme, bat: Bat) -> BatPalette {
     if bat.charging {
-        BatPalette {
-            empty: t.panel,
-            border: mix(CHARGE_GREEN, t.panel, 55),
-            fill: CHARGE_GREEN,
-            on_fill: t.bg,
-            on_empty: CHARGE_GREEN,
+        if is_light(t.bg) {
+            BatPalette {
+                empty: t.panel,
+                border: mix(CHARGE_GREEN, t.text, 55),
+                fill: CHARGE_GREEN,
+                on_fill: t.text,
+                on_empty: mix(CHARGE_GREEN, t.text, 65),
+            }
+        } else {
+            BatPalette {
+                empty: t.panel,
+                border: mix(CHARGE_GREEN, t.panel, 55),
+                fill: CHARGE_GREEN,
+                on_fill: t.bg,
+                on_empty: CHARGE_GREEN,
+            }
         }
     } else if bat.pct <= LOW_PCT {
         BatPalette {
@@ -383,6 +401,16 @@ mod tests {
         let norm_pal = bat_palette(&vesper, Bat { pct: 50, charging: false });
         assert_eq!(norm_pal.fill, vesper.accent);
         assert_eq!(norm_pal.on_empty, vesper.accent);
+
+        // On light themes, charging keeps dark digits and a darker frame instead of washed-out
+        // pale-on-green contrast.
+        let light = Theme::seoulbones_light();
+        let light_chg = bat_palette(&light, Bat { pct: 100, charging: true });
+        assert_eq!(light_chg.fill, CHARGE_GREEN);
+        assert_eq!(light_chg.on_fill, light.text);
+        assert!(!is_light(light_chg.on_fill));
+        let lum = |c: u32| ((c >> 16) & 0xFF) * 299 + ((c >> 8) & 0xFF) * 587 + (c & 0xFF) * 114;
+        assert!(lum(light_chg.border) < lum(CHARGE_GREEN));
 
         // The label never changes shape: charging is a colour cue only.
         assert_eq!(bat_label(0).as_str(), "0%");

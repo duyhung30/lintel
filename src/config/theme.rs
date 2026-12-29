@@ -1,4 +1,4 @@
-//! Colour theme tokens, named presets (`yami`, `vesper`), hex parsing, and pixel conversions.
+//! Colour theme tokens, named presets (`yami`, `vesper`, `seoulbones-light`), hex parsing, and pixel conversions.
 
 use serde::{Deserialize, Deserializer};
 
@@ -66,12 +66,33 @@ impl Theme {
         }
     }
 
+    /// Seoulbones Light: muted paper-stone light theme with soft charcoal ink and botanical accents.
+    pub const fn seoulbones_light() -> Self {
+        Self {
+            bg: 0xFFE2_E2E2,
+            panel: 0xFFDA_DADA,
+            border: 0xFFBF_BABB,
+            text: 0xFF55_5555,
+            dim: 0xFF77_7777,
+            accent: 0xFF55_5555,
+            ok: 0xFF48_7249,
+            warn: 0xFFA7_6B48,
+            err: 0xFFBE_3C6D,
+        }
+    }
+
     /// Look up a built-in theme preset by name (case-insensitive).
     pub fn preset(name: &str) -> Option<Self> {
         if name.eq_ignore_ascii_case("yami") || name.eq_ignore_ascii_case("default") {
             Some(Self::yami())
         } else if name.eq_ignore_ascii_case("vesper") {
             Some(Self::vesper())
+        } else if name.eq_ignore_ascii_case("seoulbones light")
+            || name.eq_ignore_ascii_case("seoulbones-light")
+            || name.eq_ignore_ascii_case("seoulbones_light")
+            || name.eq_ignore_ascii_case("seoulbones")
+        {
+            Some(Self::seoulbones_light())
         } else {
             None
         }
@@ -214,6 +235,12 @@ mod tests {
         assert_eq!(vesper_ci.theme, Theme::vesper());
         let yami = Settings::from_json_str(r#"{"theme":"yami"}"#).unwrap();
         assert_eq!(yami.theme, Theme::default());
+        let sb_space = Settings::from_json_str(r#"{"theme":"seoulbones light"}"#).unwrap();
+        assert_eq!(sb_space.theme, Theme::seoulbones_light());
+        let sb_dash = Settings::from_json_str(r#"{"theme":"seoulbones-light"}"#).unwrap();
+        assert_eq!(sb_dash.theme, Theme::seoulbones_light());
+        let sb_short = Settings::from_json_str(r#"{"theme":"Seoulbones"}"#).unwrap();
+        assert_eq!(sb_short.theme, Theme::seoulbones_light());
         let unknown = Settings::from_json_str(r#"{"theme":"does-not-exist"}"#).unwrap();
         assert_eq!(unknown.theme, Theme::default());
         let custom =
